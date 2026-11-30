@@ -114,6 +114,10 @@ slow_down::SlowDownParameters to_slow_down_parameters(const Params & params)
   planning.moving_object_hysteresis_range = q.moving_object_hysteresis_range;
   planning.time_to_confirm_moving = q.time_to_confirm_moving;
   planning.time_to_confirm_stationary = q.time_to_confirm_stationary;
+  planning.reaction_range_deceleration = q.reaction_range_deceleration;
+  planning.reaction_range_jerk = q.reaction_range_jerk;
+  planning.reaction_range_delay_time = q.reaction_range_delay_time;
+  planning.reaction_range_margin = q.reaction_range_margin;
   const auto & classes = q.object_type_specified_params;
   auto & per_class = planning.object_type_specific_params;
   per_class[ObjectClassification::UNKNOWN] = to_object_type_specific_params(classes.unknown);

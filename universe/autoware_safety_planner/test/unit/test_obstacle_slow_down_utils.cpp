@@ -14,6 +14,7 @@
 
 #include "constraint_generator/obstacle_slow_down_utils.hpp"
 
+#include <autoware/motion_utils/distance/distance.hpp>
 #include <autoware/vehicle_info_utils/vehicle_info.hpp>
 
 #include <autoware_perception_msgs/msg/object_classification.hpp>
@@ -22,10 +23,12 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace
@@ -58,6 +61,7 @@ constexpr double CONFIRMATION_TIME_S = CONFIRMATION_CYCLES * CYCLE_S;
 // The ego slower than both nominal velocities at the clearance 0.5 m (stationary 5.5 m/s, moving
 // 4.3 m/s), so the output is the nominal velocity of the motion class
 constexpr double SLOW_EGO_VELOCITY = 3.0;
+// Close enough to start inside the reaction range of the slow ego (~13 m)
 constexpr double CLOSE_OBJECT_X = 20.0;
 constexpr double MOVING_SPEED = 1.0;     // above the threshold 0.5 + 0.1
 constexpr double CREEPING_SPEED = 0.45;  // between 0.4 and 0.6: keeps the current class
@@ -65,6 +69,8 @@ constexpr double CREEPING_SPEED = 0.45;  // between 0.4 and 0.6: keeps the curre
 constexpr double CLASS_BOUNDARY_VELOCITY = 4.9;
 // clearance 1.15 m: observed, but never enters the slow down condition (entry clearance 0.9 m)
 constexpr double OBSERVED_ONLY_Y = 1.15 + 1.9;
+constexpr double REACTION_RANGE_MARGIN_M = 7.0;
+constexpr double MAX_REACTION_RANGE_M = 100.0;
 
 // The legacy defaults of the X2 configuration, for CAR and UNKNOWN
 SlowDownParameters make_params()
@@ -89,6 +95,10 @@ SlowDownParameters make_params()
   s.moving_object_hysteresis_range = 0.1;
   s.time_to_confirm_moving = CONFIRMATION_TIME_S;
   s.time_to_confirm_stationary = CONFIRMATION_TIME_S;
+  s.reaction_range_deceleration = 1.0;
+  s.reaction_range_jerk = 3.0;
+  s.reaction_range_delay_time = 0.5;
+  s.reaction_range_margin = REACTION_RANGE_MARGIN_M;
   ObjectTypeSpecificParams class_params;
   for (const auto side : {Side::Left, Side::Right}) {
     auto & row = class_params.velocity_params[static_cast<std::size_t>(side)];
@@ -118,7 +128,7 @@ VehicleInfo make_vehicle_info()
 TrajectoryPoints make_straight_trajectory()
 {
   TrajectoryPoints trajectory;
-  for (double x = 0.0; x <= 100.0 + 1e-6; x += 1.0) {
+  for (double x = 0.0; x <= 150.0 + 1e-6; x += 1.0) {
     TrajectoryPoint point;
     point.pose.position.x = x;
     point.pose.orientation.w = 1.0;
@@ -155,6 +165,14 @@ PredictedObject make_car(
 std::vector<PredictedObject> close_car(const double speed, const double y = NEAR_Y)
 {
   return {make_car(CLOSE_OBJECT_X, y, 1, ObjectClassification::CAR, speed)};
+}
+
+//! [m] reaction range at the ego velocity, as obstacle_slow_down computes it
+double reaction_range_m(const double ego_velocity)
+{
+  const auto stop_distance =
+    autoware::motion_utils::calculate_stop_distance(ego_velocity, 0.0, 1.0, 3.0, 0.5);
+  return std::min(stop_distance.value() + REACTION_RANGE_MARGIN_M, MAX_REACTION_RANGE_M);
 }
 
 class ObstacleSlowDownUtilsTest : public ::testing::Test
@@ -248,6 +266,10 @@ TEST(ObstacleSlowDownValidateParameters, RejectsInconsistentParameters)
   auto negative_confirmation = make_params();
   negative_confirmation.slow_down_planning.time_to_confirm_stationary = -0.1;
   EXPECT_THROW(validate_parameters(negative_confirmation), std::invalid_argument);
+
+  auto no_deceleration = make_params();
+  no_deceleration.slow_down_planning.reaction_range_deceleration = 0.0;
+  EXPECT_THROW(validate_parameters(no_deceleration), std::invalid_argument);
 }
 
 TEST_F(ObstacleSlowDownUtilsTest, SlowsDownAfterSuccessiveEntryCycles)
@@ -392,4 +414,39 @@ TEST_F(ObstacleSlowDownUtilsTest, ForgetsMotionClassOfObjectsUnseenForLong)
   // longer than the 1 s retention after the last observation
   for (int k = 0; k < 11; ++k, ++cycle) plan({}, cycle);
   EXPECT_GT(enter(close_car(CREEPING_SPEED), cycle), CLASS_BOUNDARY_VELOCITY);
+}
+
+TEST_F(ObstacleSlowDownUtilsTest, StartsSlowDownOnlyWithinReactionRange)
+{
+  // on the straight path the start of the slow down is the car position minus a fixed offset
+  const auto reference = plan_until_entry({make_car(OBJECT_X, NEAR_Y, 1)});
+  ASSERT_EQ(reference.size(), 1U);
+  const double start_offset = OBJECT_X - reference.front().start_s;
+
+  for (const auto & [ego_velocity, id] : {std::pair{EGO_VELOCITY, 2}, std::pair{16.0, 4}}) {
+    // 16 m/s: the stopping distance is longer than the 100 m cap
+    const double range = reaction_range_m(ego_velocity);
+    const auto inside = static_cast<std::uint8_t>(id);
+    const auto outside = static_cast<std::uint8_t>(id + 1);
+    EXPECT_EQ(
+      plan_until_entry({make_car(range - 0.5 + start_offset, NEAR_Y, inside)}, ego_velocity).size(),
+      1U)
+      << "ego " << ego_velocity << " m/s, start 0.5 m inside the range " << range << " m";
+    EXPECT_TRUE(
+      plan_until_entry({make_car(range + 0.5 + start_offset, NEAR_Y, outside)}, ego_velocity)
+        .empty())
+      << "ego " << ego_velocity << " m/s, start 0.5 m beyond the range " << range << " m";
+  }
+
+  // stopped ego: only the margin 7 m; the slow down for a car at x = 40 would start ~26 m ahead
+  EXPECT_TRUE(plan_until_entry({make_car(OBJECT_X, NEAR_Y, 6)}, 0.0).empty());
+}
+
+TEST_F(ObstacleSlowDownUtilsTest, KeepsSlowDownWhenTheReactionRangeShrinks)
+{
+  const std::vector objects{make_car(OBJECT_X, NEAR_Y, 1)};
+  ASSERT_EQ(plan_until_entry(objects).size(), 1U);
+
+  // the ego has slowed down to a stop: the slow down already in progress is kept
+  EXPECT_EQ(plan(objects, 0, 0.0).size(), 1U);
 }

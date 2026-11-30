@@ -21,6 +21,10 @@
         moving_object_hysteresis_range: 0.1 # [m/s]
         time_to_confirm_moving: 0.5 # [s]
         time_to_confirm_stationary: 0.5 # [s]
+        reaction_range_deceleration: 1.0 # [m/s^2]
+        reaction_range_jerk: 3.0 # [m/s^3]
+        reaction_range_delay_time: 0.5 # [s]
+        reaction_range_margin: 7.0 # [m]
 
         object_type_specified_params:
           car:

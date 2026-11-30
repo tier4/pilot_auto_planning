@@ -14,6 +14,7 @@
 
 #include "obstacle_slow_down_utils.hpp"
 
+#include <autoware/motion_utils/distance/distance.hpp>
 #include <autoware/motion_utils/resample/resample.hpp>
 #include <autoware/motion_utils/trajectory/conversion.hpp>
 #include <autoware/motion_utils/trajectory/trajectory.hpp>
@@ -490,10 +491,24 @@ struct SlowdownCandidate
   double feasible_velocity;
 };
 
+//! [m] a slow down never starts farther ahead of the ego than this
+constexpr double MAX_REACTION_RANGE_M = 100.0;
+
+//! [m] how far ahead of the ego a new slow down may start: the stopping distance plus a margin
+double reaction_range(
+  const double ego_velocity, const double ego_acceleration, const SlowDownPlanningParam & p)
+{
+  const auto stop_distance = mu::calculate_stop_distance(
+    ego_velocity, std::max(ego_acceleration, 0.0), p.reaction_range_deceleration,
+    p.reaction_range_jerk, p.reaction_range_delay_time);
+  if (!stop_distance) return MAX_REACTION_RANGE_M;
+  return std::min(*stop_distance + p.reaction_range_margin, MAX_REACTION_RANGE_M);
+}
+
 std::optional<SlowdownCandidate> slowdown_candidate(
   Obstacle & object, const PreviousOutput * previous, const TrajectoryPoints & trajectory,
   const geometry_msgs::msg::Pose & ego_pose, double ego_velocity, double ego_acceleration,
-  const VehicleInfo & vehicle, const SlowDownPlanningParam & p)
+  const VehicleInfo & vehicle, const double reaction_range_m, const SlowDownPlanningParam & p)
 {
   const bool is_forward = mu::isDrivingForward(trajectory) != false;
   const double bumper = is_forward ? std::abs(vehicle.max_longitudinal_offset_m)
@@ -513,7 +528,8 @@ std::optional<SlowdownCandidate> slowdown_candidate(
   const double prepare = std::max(3.0, nominal * p.time_margin_on_target_velocity);
   const double start = front + offset - bumper - prepare;
   const double end = back + offset - bumper;
-  if (start > 100.0) return std::nullopt;
+  // a slow down already in progress is kept: the range shrinks while the ego slows down
+  if (!previous && start - ego_s > reaction_range_m) return std::nullopt;
 
   const auto smooth_arc = [&](double current, const std::optional<geometry_msgs::msg::Pose> & old) {
     if (!old) return current;
@@ -573,6 +589,8 @@ void validate_parameters(const SlowDownParameters & p)
     s.slow_down_min_jerk >= 0 || s.time_margin_on_target_velocity < 0 ||
     s.moving_object_speed_threshold < 0 || s.moving_object_hysteresis_range < 0 ||
     s.time_to_confirm_moving < 0 || s.time_to_confirm_stationary < 0 ||
+    s.reaction_range_deceleration <= 0 || s.reaction_range_jerk <= 0 ||
+    s.reaction_range_delay_time < 0 || s.reaction_range_margin < 0 ||
     !in_unit_interval(s.lpf_gain_slow_down_vel) || !in_unit_interval(s.lpf_gain_lateral_distance) ||
     !in_unit_interval(s.lpf_gain_dist_to_slow_down) || t.decimate_trajectory_step_length <= 0 ||
     t.ego_nearest_dist_threshold < 0 || t.ego_nearest_yaw_threshold < 0 ||
@@ -757,6 +775,7 @@ std::vector<SlowDownInterval> SlowDownPlanner::plan(
   }
   history_->previous_obstacles = std::move(accepted_ids);
 
+  const double reaction_range_m = reaction_range(ego_velocity, ego_acceleration, planning);
   auto working = trajectory;
   std::map<UuidKey, PreviousOutput> next_outputs;
   for (auto & object : accepted) {
@@ -765,7 +784,8 @@ std::vector<SlowDownInterval> SlowDownPlanner::plan(
     const PreviousOutput * old =
       old_it == history_->previous_outputs.end() ? nullptr : &old_it->second;
     const auto candidate = slowdown_candidate(
-      object, old, working, ego_pose, ego_velocity, ego_acceleration, vehicle_info, planning);
+      object, old, working, ego_pose, ego_velocity, ego_acceleration, vehicle_info,
+      reaction_range_m, planning);
     if (!candidate) continue;
 
     const auto insert = [&](double s) -> std::optional<size_t> {
