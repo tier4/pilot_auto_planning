@@ -72,7 +72,7 @@ constexpr double OBSERVED_ONLY_Y = 1.15 + 1.9;
 constexpr double REACTION_RANGE_MARGIN_M = 7.0;
 constexpr double MAX_REACTION_RANGE_M = 100.0;
 
-// The legacy defaults of the X2 configuration, for CAR and UNKNOWN
+// The X2 configuration before the 2026-11-30 tuning of the stationary curve, for CAR and UNKNOWN
 SlowDownParameters make_params()
 {
   SlowDownParameters p;
