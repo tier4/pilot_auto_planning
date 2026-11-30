@@ -19,6 +19,8 @@
         time_margin_on_target_velocity: 1.5 # [s]
         moving_object_speed_threshold: 0.5 # [m/s]
         moving_object_hysteresis_range: 0.1 # [m/s]
+        time_to_confirm_moving: 0.5 # [s]
+        time_to_confirm_stationary: 0.5 # [s]
 
         object_type_specified_params:
           car:

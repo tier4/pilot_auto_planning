@@ -76,6 +76,10 @@ struct SlowDownPlanningParam
   double time_margin_on_target_velocity{0.0};
   double moving_object_speed_threshold{0.0};
   double moving_object_hysteresis_range{0.0};
+  //! [s] the opposite motion class must hold this long before an object switches to moving
+  double time_to_confirm_moving{0.0};
+  //! [s] the opposite motion class must hold this long before an object switches to stationary
+  double time_to_confirm_stationary{0.0};
   // Key is ObjectClassification::label
   std::map<std::uint8_t, ObjectTypeSpecificParams> object_type_specific_params{};
 };

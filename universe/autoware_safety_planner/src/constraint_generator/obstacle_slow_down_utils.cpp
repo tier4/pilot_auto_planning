@@ -63,6 +63,7 @@ struct Obstacle
   geometry_msgs::msg::Point front{};
   geometry_msgs::msg::Point back{};
   Side side{Side::Right};
+  Motion motion{Motion::Static};
 };
 
 struct PreviousOutput
@@ -72,7 +73,17 @@ struct PreviousOutput
   double clearance{0.0};
   std::optional<geometry_msgs::msg::Pose> start_pose;
   std::optional<geometry_msgs::msg::Pose> end_pose;
+};
+
+//! [s] the motion class of an object not observed for longer than this is forgotten
+constexpr double MOTION_RETENTION_TIME_S = 1.0;
+
+struct MotionTrack
+{
   Motion motion{Motion::Static};
+  //! first stamp of the current run of observations opposite to `motion`
+  std::optional<rclcpp::Time> opposite_since;
+  rclcpp::Time last_seen;
 };
 
 using Box2d = bg::model::box<Point2d>;
@@ -421,28 +432,46 @@ double deceleration_velocity(
   return vel((-v1 + std::sqrt(discriminant)) / min_acc, 0.0, min_acc, v1);
 }
 
-Motion classify_motion(
-  const Obstacle & obstacle, const PreviousOutput * previous, const SlowDownPlanningParam & p)
+//! Motion class of the object after this observation: a switch needs the opposite class to hold
+//! for the confirmation time; the first observation is taken as it is
+Motion update_motion(
+  std::map<UuidKey, MotionTrack> & tracks, const UuidKey & id, const double speed,
+  const rclcpp::Time & stamp, const SlowDownPlanningParam & p)
 {
-  const double speed = std::hypot(obstacle.lon_velocity, obstacle.lat_velocity);
-  if (!previous) return speed > p.moving_object_speed_threshold ? Motion::Moving : Motion::Static;
-  if (previous->motion == Motion::Moving) {
-    return speed > p.moving_object_speed_threshold - p.moving_object_hysteresis_range
-             ? Motion::Moving
-             : Motion::Static;
+  const auto it = tracks.find(id);
+  if (it == tracks.end()) {
+    const auto motion = speed > p.moving_object_speed_threshold ? Motion::Moving : Motion::Static;
+    tracks.emplace(id, MotionTrack{motion, std::nullopt, stamp});
+    return motion;
   }
-  return speed > p.moving_object_speed_threshold + p.moving_object_hysteresis_range
-           ? Motion::Moving
-           : Motion::Static;
+  auto & track = it->second;
+  const double threshold = track.motion == Motion::Moving
+                             ? p.moving_object_speed_threshold - p.moving_object_hysteresis_range
+                             : p.moving_object_speed_threshold + p.moving_object_hysteresis_range;
+  const auto observed = speed > threshold ? Motion::Moving : Motion::Static;
+  const double confirmation_time =
+    observed == Motion::Moving ? p.time_to_confirm_moving : p.time_to_confirm_stationary;
+  // unobserved for as long as the confirmation itself: the opposite class did not hold in between
+  if ((stamp - track.last_seen).seconds() >= confirmation_time) track.opposite_since.reset();
+  track.last_seen = stamp;
+  if (observed == track.motion) {
+    track.opposite_since.reset();
+    return track.motion;
+  }
+  if (!track.opposite_since) track.opposite_since = stamp;
+  if ((stamp - *track.opposite_since).seconds() >= confirmation_time) {
+    track.motion = observed;
+    track.opposite_since.reset();
+  }
+  return track.motion;
 }
 
 double target_velocity(
-  Obstacle & obstacle, const PreviousOutput * previous, const SlowDownPlanningParam & p,
-  const Motion motion)
+  Obstacle & obstacle, const PreviousOutput * previous, const SlowDownPlanningParam & p)
 {
   const auto & cls = p.object_type_specific_params.at(obstacle.label);
-  const auto & limits =
-    cls.velocity_params.at(static_cast<size_t>(obstacle.side)).at(static_cast<size_t>(motion));
+  const auto & limits = cls.velocity_params.at(static_cast<size_t>(obstacle.side))
+                          .at(static_cast<size_t>(obstacle.motion));
   obstacle.filtered_clearance =
     previous ? autoware::signal_processing::lowpassFilter(
                  obstacle.clearance, previous->clearance, p.lpf_gain_lateral_distance)
@@ -462,16 +491,15 @@ struct SlowdownCandidate
 };
 
 std::optional<SlowdownCandidate> slowdown_candidate(
-  Obstacle & object, const PreviousOutput * previous, Motion motion,
-  const TrajectoryPoints & trajectory, const geometry_msgs::msg::Pose & ego_pose,
-  double ego_velocity, double ego_acceleration, const VehicleInfo & vehicle,
-  const SlowDownPlanningParam & p)
+  Obstacle & object, const PreviousOutput * previous, const TrajectoryPoints & trajectory,
+  const geometry_msgs::msg::Pose & ego_pose, double ego_velocity, double ego_acceleration,
+  const VehicleInfo & vehicle, const SlowDownPlanningParam & p)
 {
   const bool is_forward = mu::isDrivingForward(trajectory) != false;
   const double bumper = is_forward ? std::abs(vehicle.max_longitudinal_offset_m)
                                    : std::abs(vehicle.min_longitudinal_offset_m);
   const double ego_s = mu::calcSignedArcLength(trajectory, 0UL, ego_pose.position);
-  const double nominal = target_velocity(object, previous, p, motion);
+  const double nominal = target_velocity(object, previous, p);
   const double front = mu::calcSignedArcLength(trajectory, 0UL, object.front);
   const double back = mu::calcSignedArcLength(trajectory, 0UL, object.back);
 
@@ -544,6 +572,7 @@ void validate_parameters(const SlowDownParameters & p)
     f.successive_num_to_exit_slow_down_condition <= 0 || s.slow_down_min_acc >= 0 ||
     s.slow_down_min_jerk >= 0 || s.time_margin_on_target_velocity < 0 ||
     s.moving_object_speed_threshold < 0 || s.moving_object_hysteresis_range < 0 ||
+    s.time_to_confirm_moving < 0 || s.time_to_confirm_stationary < 0 ||
     !in_unit_interval(s.lpf_gain_slow_down_vel) || !in_unit_interval(s.lpf_gain_lateral_distance) ||
     !in_unit_interval(s.lpf_gain_dist_to_slow_down) || t.decimate_trajectory_step_length <= 0 ||
     t.ego_nearest_dist_threshold < 0 || t.ego_nearest_yaw_threshold < 0 ||
@@ -570,8 +599,10 @@ struct SlowDownPlanner::SlowDownHistory
   std::map<UuidKey, int> counters;
   // objects that caused a slow down in the previous cycle
   std::set<UuidKey> previous_obstacles;
-  // slow down result of the previous cycle (motion class, low-pass filtered velocity, section)
+  // slow down result of the previous cycle (low-pass filtered velocity, section)
   std::map<UuidKey, PreviousOutput> previous_outputs;
+  // motion class of every observed object, also while it causes no slow down
+  std::map<UuidKey, MotionTrack> motion_tracks;
 };
 
 SlowDownPlanner::SlowDownPlanner() : history_(std::make_unique<SlowDownHistory>())
@@ -586,6 +617,7 @@ void SlowDownPlanner::reset()
   history_->counters.clear();
   history_->previous_obstacles.clear();
   history_->previous_outputs.clear();
+  history_->motion_tracks.clear();
 }
 
 std::vector<SlowDownInterval> SlowDownPlanner::plan(
@@ -659,6 +691,9 @@ std::vector<SlowDownInterval> SlowDownPlanner::plan(
       clearance_to_trajectory(polygon, polygon_box, clearance_cache.at(scale));
     const auto id = key(object.object_id);
     observed.insert(id);
+    const auto & twist = object.kinematics.initial_twist_with_covariance.twist.linear;
+    const auto motion =
+      update_motion(history_->motion_tracks, id, std::hypot(twist.x, twist.y), stamp, planning);
     if (clearance <= filtering.min_lat_margin || bg::intersects(polygon, centerline)) continue;
 
     const auto [lon_velocity, lat_velocity] = velocity_relative_to_trajectory(object, trajectory);
@@ -703,6 +738,7 @@ std::vector<SlowDownInterval> SlowDownPlanner::plan(
     o.front = limits->first;
     o.back = limits->second;
     o.side = mu::calcLateralOffset(trajectory, o.pose.position) > 0.0 ? Side::Left : Side::Right;
+    o.motion = motion;
     accepted_ids.insert(id);
     accepted.push_back(std::move(o));
   }
@@ -710,6 +746,12 @@ std::vector<SlowDownInterval> SlowDownPlanner::plan(
   for (auto it = history_->counters.begin(); it != history_->counters.end();) {
     if (observed.count(it->first) == 0)
       it = history_->counters.erase(it);
+    else
+      ++it;
+  }
+  for (auto it = history_->motion_tracks.begin(); it != history_->motion_tracks.end();) {
+    if ((stamp - it->second.last_seen).seconds() > MOTION_RETENTION_TIME_S)
+      it = history_->motion_tracks.erase(it);
     else
       ++it;
   }
@@ -722,10 +764,8 @@ std::vector<SlowDownInterval> SlowDownPlanner::plan(
     const auto old_it = history_->previous_outputs.find(id);
     const PreviousOutput * old =
       old_it == history_->previous_outputs.end() ? nullptr : &old_it->second;
-    const auto motion = classify_motion(object, old, planning);
     const auto candidate = slowdown_candidate(
-      object, old, motion, working, ego_pose, ego_velocity, ego_acceleration, vehicle_info,
-      planning);
+      object, old, working, ego_pose, ego_velocity, ego_acceleration, vehicle_info, planning);
     if (!candidate) continue;
 
     const auto insert = [&](double s) -> std::optional<size_t> {
@@ -759,12 +799,8 @@ std::vector<SlowDownInterval> SlowDownPlanner::plan(
         mu::calcSignedArcLength(trajectory, 0UL, end_pose.position), stable, start_pose.position,
         end_pose.position});
     next_outputs[id] = PreviousOutput{
-      stable,
-      candidate->feasible_velocity,
-      object.filtered_clearance,
-      start_idx ? std::optional<geometry_msgs::msg::Pose>{start_pose} : std::nullopt,
-      end_pose,
-      motion};
+      stable, candidate->feasible_velocity, object.filtered_clearance,
+      start_idx ? std::optional<geometry_msgs::msg::Pose>{start_pose} : std::nullopt, end_pose};
   }
   history_->previous_outputs = std::move(next_outputs);
   return result;

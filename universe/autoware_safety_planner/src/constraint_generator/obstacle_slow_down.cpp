@@ -112,6 +112,8 @@ slow_down::SlowDownParameters to_slow_down_parameters(const Params & params)
   planning.time_margin_on_target_velocity = q.time_margin_on_target_velocity;
   planning.moving_object_speed_threshold = q.moving_object_speed_threshold;
   planning.moving_object_hysteresis_range = q.moving_object_hysteresis_range;
+  planning.time_to_confirm_moving = q.time_to_confirm_moving;
+  planning.time_to_confirm_stationary = q.time_to_confirm_stationary;
   const auto & classes = q.object_type_specified_params;
   auto & per_class = planning.object_type_specific_params;
   per_class[ObjectClassification::UNKNOWN] = to_object_type_specific_params(classes.unknown);

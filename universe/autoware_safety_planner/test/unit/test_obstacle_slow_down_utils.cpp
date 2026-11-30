@@ -24,6 +24,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -51,6 +52,19 @@ constexpr double OBJECT_X = 40.0;
 constexpr double NEAR_Y = 2.4;  // clearance 0.5 m: inside the entry clearance 0.9 m
 constexpr int ENTRY_NUM = 5;
 constexpr int EXIT_NUM = 5;
+constexpr double CYCLE_S = 0.1;
+constexpr int CONFIRMATION_CYCLES = 5;
+constexpr double CONFIRMATION_TIME_S = CONFIRMATION_CYCLES * CYCLE_S;
+// The ego slower than both nominal velocities at the clearance 0.5 m (stationary 5.5 m/s, moving
+// 4.3 m/s), so the output is the nominal velocity of the motion class
+constexpr double SLOW_EGO_VELOCITY = 3.0;
+constexpr double CLOSE_OBJECT_X = 20.0;
+constexpr double MOVING_SPEED = 1.0;     // above the threshold 0.5 + 0.1
+constexpr double CREEPING_SPEED = 0.45;  // between 0.4 and 0.6: keeps the current class
+// between the nominal velocities of the moving (4.3 m/s) and the stationary (5.5 m/s) class
+constexpr double CLASS_BOUNDARY_VELOCITY = 4.9;
+// clearance 1.15 m: observed, but never enters the slow down condition (entry clearance 0.9 m)
+constexpr double OBSERVED_ONLY_Y = 1.15 + 1.9;
 
 // The legacy defaults of the X2 configuration, for CAR and UNKNOWN
 SlowDownParameters make_params()
@@ -73,6 +87,8 @@ SlowDownParameters make_params()
   s.time_margin_on_target_velocity = 1.5;
   s.moving_object_speed_threshold = 0.5;
   s.moving_object_hysteresis_range = 0.1;
+  s.time_to_confirm_moving = CONFIRMATION_TIME_S;
+  s.time_to_confirm_stationary = CONFIRMATION_TIME_S;
   ObjectTypeSpecificParams class_params;
   for (const auto side : {Side::Left, Side::Right}) {
     auto & row = class_params.velocity_params[static_cast<std::size_t>(side)];
@@ -112,10 +128,10 @@ TrajectoryPoints make_straight_trajectory()
   return trajectory;
 }
 
-// 4 m x 2 m car standing still at (x, y), heading along the trajectory
+// 4 m x 2 m car at (x, y), heading and moving with `speed` along the trajectory
 PredictedObject make_car(
   const double x, const double y, const std::uint8_t id,
-  const std::uint8_t label = ObjectClassification::CAR)
+  const std::uint8_t label = ObjectClassification::CAR, const double speed = 0.0)
 {
   PredictedObject object;
   object.object_id.uuid.fill(id);
@@ -131,31 +147,70 @@ PredictedObject make_car(
   classification.label = label;
   classification.probability = 1.0;
   object.classification.push_back(classification);
+  object.kinematics.initial_twist_with_covariance.twist.linear.x = speed;
   return object;
+}
+
+//! The car near the slow ego that the motion class tests watch
+std::vector<PredictedObject> close_car(const double speed, const double y = NEAR_Y)
+{
+  return {make_car(CLOSE_OBJECT_X, y, 1, ObjectClassification::CAR, speed)};
 }
 
 class ObstacleSlowDownUtilsTest : public ::testing::Test
 {
 protected:
-  std::vector<SlowDownInterval> plan(const std::vector<PredictedObject> & objects)
+  std::vector<SlowDownInterval> plan(
+    const std::vector<PredictedObject> & objects, const int cycle = 0,
+    const double ego_velocity = EGO_VELOCITY)
   {
     PredictedObjects msg;
     msg.objects = objects;
+    // whole cycles in nanoseconds, so that the confirmation times are reached exactly
+    const rclcpp::Time stamp(
+      static_cast<int64_t>(cycle) * static_cast<int64_t>(CYCLE_S * 1e9), RCL_ROS_TIME);
+    msg.header.stamp = stamp;
     geometry_msgs::msg::Pose ego_pose;
     ego_pose.orientation.w = 1.0;
     return planner_.plan(
-      trajectory_, msg, ego_pose, EGO_VELOCITY, 0.0, vehicle_info_,
-      rclcpp::Time(0, 0, RCL_ROS_TIME), params_);  // the clock of a stamp in a message
+      trajectory_, msg, ego_pose, ego_velocity, 0.0, vehicle_info_, stamp, params_);
+  }
+
+  //! Velocity of the single slow down of the cycle, NaN when there is none
+  double planned_velocity(
+    const std::vector<PredictedObject> & objects, const int cycle,
+    const double ego_velocity = SLOW_EGO_VELOCITY)
+  {
+    const auto intervals = plan(objects, cycle, ego_velocity);
+    return intervals.size() == 1U ? intervals.front().velocity
+                                  : std::numeric_limits<double>::quiet_NaN();
   }
 
   //! Runs the cycles needed to enter the slow down condition and returns the last output
-  std::vector<SlowDownInterval> plan_until_entry(const std::vector<PredictedObject> & objects)
+  std::vector<SlowDownInterval> plan_until_entry(
+    const std::vector<PredictedObject> & objects, const double ego_velocity = EGO_VELOCITY)
   {
     std::vector<SlowDownInterval> intervals;
     for (int i = 0; i < ENTRY_NUM; ++i) {
-      intervals = plan(objects);
+      intervals = plan(objects, 0, ego_velocity);
     }
     return intervals;
+  }
+
+  //! Enters the slow down condition from `cycle` on and returns the velocity of the entry cycle;
+  //! `cycle` is left at the next cycle
+  double enter(const std::vector<PredictedObject> & objects, int & cycle)
+  {
+    for (int k = 0; k < ENTRY_NUM - 1; ++k, ++cycle) planned_velocity(objects, cycle);
+    return planned_velocity(objects, cycle++);
+  }
+
+  //! Observes the car moving beside the slow down band for three cycles from `cycle` on
+  void observe_moving_beside(int & cycle)
+  {
+    for (int k = 0; k < 3; ++k, ++cycle) {
+      EXPECT_TRUE(plan(close_car(MOVING_SPEED, OBSERVED_ONLY_Y), cycle).empty());
+    }
   }
 
   const VehicleInfo & vehicle_info() const { return vehicle_info_; }
@@ -189,6 +244,10 @@ TEST(ObstacleSlowDownValidateParameters, RejectsInconsistentParameters)
     .velocity_params[0][0]
     .max_lat_margin = 0.1;
   EXPECT_THROW(validate_parameters(inverted_margin), std::invalid_argument);
+
+  auto negative_confirmation = make_params();
+  negative_confirmation.slow_down_planning.time_to_confirm_stationary = -0.1;
+  EXPECT_THROW(validate_parameters(negative_confirmation), std::invalid_argument);
 }
 
 TEST_F(ObstacleSlowDownUtilsTest, SlowsDownAfterSuccessiveEntryCycles)
@@ -243,4 +302,94 @@ TEST_F(ObstacleSlowDownUtilsTest, KeepsSlowingDownInsideHysteresis)
   for (int i = 0; i < EXIT_NUM + 1; ++i) {
     EXPECT_EQ(plan(between).size(), 1U) << "cycle " << i;
   }
+}
+
+TEST_F(ObstacleSlowDownUtilsTest, SwitchesToMovingOnlyAfterConfirmationTime)
+{
+  int cycle = 0;
+  const double stationary_velocity = enter(close_car(0.0), cycle);
+  ASSERT_GT(stationary_velocity, CLASS_BOUNDARY_VELOCITY);
+
+  for (int k = 0; k < CONFIRMATION_CYCLES; ++k, ++cycle) {
+    EXPECT_NEAR(planned_velocity(close_car(MOVING_SPEED), cycle), stationary_velocity, 1e-6)
+      << "cycle " << k;
+  }
+  EXPECT_LT(planned_velocity(close_car(MOVING_SPEED), cycle), CLASS_BOUNDARY_VELOCITY);
+}
+
+TEST_F(ObstacleSlowDownUtilsTest, IgnoresSingleCycleSpeedSpike)
+{
+  int cycle = 0;
+  const double stationary_velocity = enter(close_car(0.0), cycle);
+  ASSERT_GT(stationary_velocity, CLASS_BOUNDARY_VELOCITY);
+
+  EXPECT_NEAR(planned_velocity(close_car(2.0), cycle++), stationary_velocity, 1e-6);
+  for (int k = 0; k < 2 * CONFIRMATION_CYCLES; ++k, ++cycle) {
+    EXPECT_NEAR(planned_velocity(close_car(0.0), cycle), stationary_velocity, 1e-6)
+      << "cycle " << k;
+  }
+}
+
+TEST_F(ObstacleSlowDownUtilsTest, SwitchesToStationaryOnlyAfterConfirmationTime)
+{
+  int cycle = 0;  // moving from the first observation
+  const double moving_velocity = enter(close_car(MOVING_SPEED), cycle);
+  ASSERT_LT(moving_velocity, CLASS_BOUNDARY_VELOCITY);
+
+  for (int k = 0; k < CONFIRMATION_CYCLES; ++k, ++cycle) {
+    EXPECT_NEAR(planned_velocity(close_car(0.0), cycle), moving_velocity, 1e-6) << "cycle " << k;
+  }
+  EXPECT_GT(planned_velocity(close_car(0.0), cycle), CLASS_BOUNDARY_VELOCITY);
+}
+
+TEST_F(ObstacleSlowDownUtilsTest, RestartsConfirmationWhenTheSpeedComesBack)
+{
+  int cycle = 0;
+  enter(close_car(MOVING_SPEED), cycle);
+
+  for (int k = 0; k < CONFIRMATION_CYCLES - 1; ++k, ++cycle)
+    planned_velocity(close_car(0.0), cycle);
+  EXPECT_LT(planned_velocity(close_car(MOVING_SPEED), cycle++), CLASS_BOUNDARY_VELOCITY);
+  for (int k = 0; k < CONFIRMATION_CYCLES; ++k, ++cycle) {
+    EXPECT_LT(planned_velocity(close_car(0.0), cycle), CLASS_BOUNDARY_VELOCITY) << "cycle " << k;
+  }
+  EXPECT_GT(planned_velocity(close_car(0.0), cycle), CLASS_BOUNDARY_VELOCITY);
+}
+
+TEST_F(ObstacleSlowDownUtilsTest, DoesNotConfirmAcrossObservationGaps)
+{
+  // two speed spikes with the car unobserved in between for the confirmation time
+  int cycle = 0;
+  plan(close_car(0.0), cycle++);
+  plan(close_car(2.0), cycle++);
+  for (int k = 0; k < CONFIRMATION_CYCLES - 1; ++k, ++cycle) plan({}, cycle);
+  plan(close_car(2.0), cycle++);
+  // the car re-enters the slow down condition while standing still: still stationary
+  for (int k = 0; k < ENTRY_NUM - 2; ++k, ++cycle) planned_velocity(close_car(0.0), cycle);
+  EXPECT_GT(planned_velocity(close_car(0.0), cycle), CLASS_BOUNDARY_VELOCITY);
+}
+
+TEST_F(ObstacleSlowDownUtilsTest, KeepsMotionClassWhileNoSlowDownIsPlanned)
+{
+  int cycle = 0;
+  observe_moving_beside(cycle);
+  // a creeping speed keeps the moving class, it would be stationary for a new object
+  EXPECT_LT(enter(close_car(CREEPING_SPEED), cycle), CLASS_BOUNDARY_VELOCITY);
+}
+
+TEST_F(ObstacleSlowDownUtilsTest, KeepsMotionClassOverShortObservationGaps)
+{
+  int cycle = 0;
+  observe_moving_beside(cycle);
+  cycle += CONFIRMATION_CYCLES;  // not observed for 0.5 s
+  EXPECT_LT(enter(close_car(CREEPING_SPEED), cycle), CLASS_BOUNDARY_VELOCITY);
+}
+
+TEST_F(ObstacleSlowDownUtilsTest, ForgetsMotionClassOfObjectsUnseenForLong)
+{
+  int cycle = 0;
+  observe_moving_beside(cycle);
+  // longer than the 1 s retention after the last observation
+  for (int k = 0; k < 11; ++k, ++cycle) plan({}, cycle);
+  EXPECT_GT(enter(close_car(CREEPING_SPEED), cycle), CLASS_BOUNDARY_VELOCITY);
 }

@@ -549,6 +549,20 @@ safety_planner:
         description: "[m/s] hysteresis on moving_object_speed_threshold"
         validation:
           gt_eq<>: [0.0]
+      time_to_confirm_moving:
+        type: double
+        default_value: 0.5
+        read_only: true
+        description: "[s] a stationary object counts as moving after its speed has stayed above the threshold this long"
+        validation:
+          gt_eq<>: [0.0]
+      time_to_confirm_stationary:
+        type: double
+        default_value: 0.5
+        read_only: true
+        description: "[s] a moving object counts as stationary after its speed has stayed below the threshold this long"
+        validation:
+          gt_eq<>: [0.0]
       # Velocity interpolated from min_ego_velocity at min_lat_margin to max_ego_velocity at max_lat_margin
       object_type_specified_params:
         car: &slow_down_class_params
