@@ -258,8 +258,8 @@ private:
   // is true, otherwise a callback subscription that triggers planning on each message.
   using TrackedObjectsPoller =
     autoware::agnocast_wrapper::polling::PollingSubscriber<TrackedObjects>::SharedPtr;
-  std::variant<TrackedObjectsPoller, AUTOWARE_SUBSCRIPTION_PTR(TrackedObjects)>
-    sub_tracked_objects_;
+  using TrackedObjectsSubscription = AUTOWARE_SUBSCRIPTION_PTR(TrackedObjects);
+  std::variant<TrackedObjectsPoller, TrackedObjectsSubscription> sub_tracked_objects_;
   autoware::agnocast_wrapper::polling::PollingSubscriber<
     autoware_perception_msgs::msg::TrafficLightGroupArray,
     autoware_utils::polling_policy::All>::SharedPtr sub_traffic_signals_ =
