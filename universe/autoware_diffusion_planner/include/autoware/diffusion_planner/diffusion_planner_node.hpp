@@ -143,7 +143,8 @@ private:
   void load_model();
 
   /**
-   * @brief Timer callback for periodic processing and publishing.
+   * @brief Plan and publish, on the timer or, with plan_on_timer false, on each tracked-objects
+   * message.
    */
   void on_timer();
 
@@ -275,6 +276,7 @@ private:
       LaneletMapBin, autoware_utils::polling_policy::Newest>(
       this, "~/input/vector_map", rclcpp::QoS{1}.transient_local());
   AUTOWARE_SUBSCRIPTION_PTR(HADMapBin) sub_map_;
+  AUTOWARE_SUBSCRIPTION_PTR(TrackedObjects) sub_planning_trigger_;
   UUID generator_uuid_;
   VehicleInfo vehicle_info_;
 
