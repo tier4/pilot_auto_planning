@@ -19,6 +19,7 @@
 #include "autoware/mppi_optimizer/first_order_dubins_mppi_kinematic_limits_conversion.hpp"
 #include "autoware/mppi_optimizer/first_order_dubins_mppi_vehicle_params_ros.hpp"
 #include "autoware/mppi_optimizer/input_collision_gate.hpp"
+#include "autoware/mppi_optimizer/mppi_costmap_grid.hpp"
 #include "autoware/mppi_optimizer/mppi_debug_markers.hpp"
 #include "autoware/mppi_optimizer/tracked_objects_obstacles.hpp"
 
@@ -56,6 +57,12 @@ namespace
 using autoware::trajectory_modifier::plugin::ProcessingResult;
 using autoware_planning_msgs::msg::Trajectory;
 using autoware_utils_geometry::Segment2d;
+
+/** A negative longitudinal margin inherits the lateral one. */
+double resolve_longitudinal_margin(const double lateral, const double longitudinal)
+{
+  return longitudinal < 0.0 ? lateral : longitudinal;
+}
 
 double squared_distance_to_reference(
   const double x, const double y, const autoware_planning_msgs::msg::Trajectory & trajectory,
@@ -147,10 +154,26 @@ void validate_cost_parameter_combinations(const trajectory_mppi_optimizer::Param
   if (params.max_iter < 1 || params.max_iter > kMaxMppiIterations) {
     throw std::invalid_argument("mppi_optimizer.max_iter must be in [1, 100]");
   }
-  if (params.obstacle_safe_margin < params.obstacle_collision_margin) {
+  if (params.obstacle_safe_margin_lateral < params.obstacle_collision_margin_lateral) {
     throw std::invalid_argument(
-      "mppi_optimizer.obstacle_safe_margin must be greater than or equal to "
-      "mppi_optimizer.obstacle_collision_margin");
+      "mppi_optimizer.obstacle_safe_margin_lateral must be greater than or equal to "
+      "mppi_optimizer.obstacle_collision_margin_lateral");
+  }
+  if (
+    !std::isfinite(params.obstacle_collision_margin_longitudinal) ||
+    !std::isfinite(params.obstacle_safe_margin_longitudinal)) {
+    throw std::invalid_argument(
+      "mppi_optimizer.obstacle_{collision,safe}_margin_longitudinal must be finite");
+  }
+  if (
+    resolve_longitudinal_margin(
+      params.obstacle_safe_margin_lateral, params.obstacle_safe_margin_longitudinal) <
+    resolve_longitudinal_margin(
+      params.obstacle_collision_margin_lateral, params.obstacle_collision_margin_longitudinal)) {
+    throw std::invalid_argument(
+      "mppi_optimizer.obstacle_safe_margin_longitudinal must be greater than or equal to "
+      "mppi_optimizer.obstacle_collision_margin_longitudinal (a negative value inherits the "
+      "lateral margin)");
   }
   if (params.road_border_safe_margin < params.road_border_collision_margin) {
     throw std::invalid_argument(
@@ -221,9 +244,14 @@ FirstOrderDubinsMppiCostParams make_cost_params(const trajectory_mppi_optimizer:
   output.lateral_acceleration_coeff = static_cast<float>(params.lateral_acceleration_coeff);
   output.lateral_jerk_coeff = static_cast<float>(params.lateral_jerk_coeff);
   output.longitudinal_jerk_coeff = static_cast<float>(params.longitudinal_jerk_coeff);
-  output.obstacle_collision_margin = static_cast<float>(params.obstacle_collision_margin);
+  output.obstacle_collision_margin_lateral =
+    static_cast<float>(params.obstacle_collision_margin_lateral);
+  output.obstacle_collision_margin_longitudinal =
+    static_cast<float>(params.obstacle_collision_margin_longitudinal);
   output.road_border_collision_margin = static_cast<float>(params.road_border_collision_margin);
-  output.obstacle_safe_margin = static_cast<float>(params.obstacle_safe_margin);
+  output.obstacle_safe_margin_lateral = static_cast<float>(params.obstacle_safe_margin_lateral);
+  output.obstacle_safe_margin_longitudinal =
+    static_cast<float>(params.obstacle_safe_margin_longitudinal);
   output.vegetation_collision_margin = static_cast<float>(params.vegetation_collision_margin);
   output.vegetation_safe_margin = static_cast<float>(params.vegetation_safe_margin);
   output.road_border_safe_margin = static_cast<float>(params.road_border_safe_margin);
@@ -240,8 +268,10 @@ FirstOrderDubinsMppiRuntimeOptions make_runtime_options(
   FirstOrderDubinsMppiRuntimeOptions output;
   output.enable_debug_trajectory_log = params.enable_debug_trajectory_log;
   output.debug_trajectory_log_directory = params.debug_trajectory_log_directory;
-  output.enable_distance_map_texture_debug = params.enable_distance_map_texture_debug;
+  output.enable_static_costmap_debug = params.enable_static_costmap_debug;
   output.enable_iteration_rollout_debug = params.enable_iteration_rollout_debug;
+  output.enable_obstacle_costmap_debug = params.enable_obstacle_costmap_debug;
+  output.obstacle_costmap_time_step = static_cast<int>(params.obstacle_costmap_time_step);
   output.ignore_obstacles = params.ignore_obstacles;
   output.dynamic_obstacle_horizon_s = static_cast<float>(params.dynamic_obstacle_horizon_s);
   output.ignore_road_borders = params.ignore_road_borders;
@@ -339,18 +369,37 @@ float input_activation_margin(
   return static_cast<float>(margin);
 }
 
+/** Obstacle activation margin per obstacle axis: lateral (sides) and longitudinal (front/back). */
+ObstacleMargin input_activation_obstacle_margin(const trajectory_mppi_optimizer::Params & params)
+{
+  return ObstacleMargin{
+    input_activation_margin(
+      params.obstacle_collision_margin_lateral, params.obstacle_safe_margin_lateral,
+      params.use_soft_margins_for_input_collision),
+    input_activation_margin(
+      resolve_longitudinal_margin(
+        params.obstacle_collision_margin_lateral, params.obstacle_collision_margin_longitudinal),
+      resolve_longitudinal_margin(
+        params.obstacle_safe_margin_lateral, params.obstacle_safe_margin_longitudinal),
+      params.use_soft_margins_for_input_collision)};
+}
+
 InputCollisionResult check_input_collision_triggers(
   const Trajectory & input, const TrackedObjects & static_objects,
-  const std::vector<Segment> & road_borders, const std::vector<VegetationPoint> & vegetation_points,
-  const std::string & map_frame, const FirstOrderDubinsMppiVehicleParams & vehicle,
+  const PredictedObjects & predicted_objects, const std::vector<Segment> & road_borders,
+  const std::vector<VegetationPoint> & vegetation_points, const std::string & map_frame,
+  const FirstOrderDubinsMppiVehicleParams & vehicle,
   const trajectory_mppi_optimizer::Params & params)
 {
-  if (!params.trigger_on_road_border_collision && !params.trigger_on_static_object_collision) {
+  if (
+    !params.trigger_on_road_border_collision && !params.trigger_on_static_object_collision &&
+    !params.trigger_on_dynamic_object_collision) {
     return {};
   }
   if (
     (params.trigger_on_road_border_collision && params.ignore_road_borders) ||
-    (params.trigger_on_static_object_collision && params.ignore_obstacles)) {
+    ((params.trigger_on_static_object_collision || params.trigger_on_dynamic_object_collision) &&
+     params.ignore_obstacles)) {
     throw std::invalid_argument(
       "An enabled MPPI input collision trigger cannot use ignored collision geometry");
   }
@@ -359,23 +408,25 @@ InputCollisionResult check_input_collision_triggers(
     (params.trigger_on_road_border_collision && !map_frame.empty() &&
      input.header.frame_id != map_frame) ||
     (params.trigger_on_static_object_collision && !static_objects.header.frame_id.empty() &&
-     input.header.frame_id != static_objects.header.frame_id)) {
+     input.header.frame_id != static_objects.header.frame_id) ||
+    (params.trigger_on_dynamic_object_collision && !predicted_objects.header.frame_id.empty() &&
+     input.header.frame_id != predicted_objects.header.frame_id)) {
     throw std::invalid_argument("MPPI input collision geometry has mismatched coordinate frames");
   }
 
   const auto collision = checkInputTrajectoryCollisions(
-    input, static_objects, road_borders, vehicle,
-    input_activation_margin(
-      params.obstacle_collision_margin, params.obstacle_safe_margin,
-      params.use_soft_margins_for_input_collision),
+    input, static_objects, road_borders, vehicle, input_activation_obstacle_margin(params),
     input_activation_margin(
       params.road_border_collision_margin, params.road_border_safe_margin,
       params.use_soft_margins_for_input_collision),
-    {params.trigger_on_road_border_collision, params.trigger_on_static_object_collision},
+    {params.trigger_on_road_border_collision, params.trigger_on_static_object_collision,
+     params.trigger_on_dynamic_object_collision},
     vegetation_points,
     input_activation_margin(
       params.vegetation_collision_margin, params.vegetation_safe_margin,
-      params.use_soft_margins_for_input_collision));
+      params.use_soft_margins_for_input_collision),
+    params.trigger_on_dynamic_object_collision ? &predicted_objects : nullptr,
+    static_cast<float>(params.dynamic_obstacle_horizon_s));
   return collision;
 }
 
@@ -503,6 +554,12 @@ void TrajectoryMppiOptimizer::on_initialize(
     make_publisher<Trajectory>("~/debug/mppi/velocity_limit_trajectory", 1);
   markers_pub_ = make_publisher<MarkerArray>("~/debug/mppi/markers", 1);
   rollouts_pub_ = make_publisher<MarkerArray>("~/debug/mppi/rollouts", 1);
+  obstacle_costmap_pub_ =
+    make_publisher<nav_msgs::msg::OccupancyGrid>("~/debug/mppi/obstacle_costmap", 1);
+  road_border_costmap_pub_ =
+    make_publisher<nav_msgs::msg::OccupancyGrid>("~/debug/mppi/road_border_costmap", 1);
+  drivable_area_costmap_pub_ =
+    make_publisher<nav_msgs::msg::OccupancyGrid>("~/debug/mppi/drivable_area_costmap", 1);
   enabled_pub_ =
     make_publisher<std_msgs::msg::Bool>("~/debug/mppi/enabled", rclcpp::QoS{1}.transient_local());
   publish_enabled(false);
@@ -543,6 +600,9 @@ ProcessingResult TrajectoryMppiOptimizer::process(
     reset_optimizer();
   }
   pending_debug_.reset();
+  pending_costmap_ = {};
+  pending_road_border_costmap_ = {};
+  pending_drivable_area_costmap_ = {};
   pending_markers_.markers.clear();
   debug_pending_ = false;
 
@@ -567,7 +627,7 @@ ProcessingResult TrajectoryMppiOptimizer::process(
 
     if (
       params_.optimize_only_on_input_collision && !params_.trigger_on_road_border_collision &&
-      !params_.trigger_on_static_object_collision) {
+      !params_.trigger_on_static_object_collision && !params_.trigger_on_dynamic_object_collision) {
       constexpr auto level = diagnostic_msgs::msg::DiagnosticStatus::OK;
       return skip_optimization(
         level, "MPPI skipped: no input collision conditions enabled", data.candidate_header);
@@ -716,8 +776,15 @@ ProcessingResult TrajectoryMppiOptimizer::process(
         return skip_optimization(
           level, "MPPI input trajectory has fewer than 2 points", input.header);
       }
+      PredictedObjects dynamic_predictions;
+      if (params_.trigger_on_dynamic_object_collision) {
+        const PredictedObjects empty_predictions;
+        const auto & predictions_in =
+          data.predicted_objects ? *data.predicted_objects : empty_predictions;
+        dynamic_predictions = predictionsForTrackedObjects(driving_along_targets, predictions_in);
+      }
       const auto collision = check_input_collision_triggers(
-        input, avoidance_targets, mppi_road_borders, vegetation_points,
+        input, avoidance_targets, dynamic_predictions, mppi_road_borders, vegetation_points,
         data.lanelet_map_bin->header.frame_id, *vehicle_params_, params_);
       const auto activation_source = input_collision_activation_hold_.update(
         collision.triggered(), get_clock()->now().seconds(),
@@ -737,6 +804,7 @@ ProcessingResult TrajectoryMppiOptimizer::process(
         if (collision.road_border) append_reason("road border");
         if (collision.static_object) append_reason("stationary avoidance target");
         if (collision.vegetation) append_reason("vegetation");
+        if (collision.dynamic_object) append_reason("dynamic object prediction");
         RCLCPP_WARN(get_logger(), "MPPI activated by input collision with %s", reasons.c_str());
       }
     }
@@ -858,6 +926,10 @@ ProcessingResult TrajectoryMppiOptimizer::process(
         result.debug.standstill_steering_hold_command_rad);
     }
 
+    pending_costmap_ = std::move(result.debug.obstacle_costmap);
+    pending_road_border_costmap_ = std::move(result.debug.road_border_costmap);
+    pending_drivable_area_costmap_ = std::move(result.debug.drivable_area_costmap);
+    pending_costmap_z_ = data.current_odometry->pose.pose.position.z;
     pending_debug_ = result.debug;
     pending_debug_header_ = input.header;
     pending_markers_ = createMppiDebugMarkers(
@@ -1030,22 +1102,33 @@ void TrajectoryMppiOptimizer::prepare_scene_parameters()
   const double max_lateral_offset = std::max(
     std::abs(context_->vehicle_info.min_lateral_offset_m),
     std::abs(context_->vehicle_info.max_lateral_offset_m));
+  // The object filter is radial, so bound the direction-dependent margins by their larger axis.
+  const double max_collision_margin = std::max(
+    static_cast<double>(cost_params.obstacle_collision_margin_lateral),
+    resolve_longitudinal_margin(
+      cost_params.obstacle_collision_margin_lateral,
+      cost_params.obstacle_collision_margin_longitudinal));
+  const double max_safe_margin = std::max(
+    static_cast<double>(cost_params.obstacle_safe_margin_lateral),
+    resolve_longitudinal_margin(
+      cost_params.obstacle_safe_margin_lateral, cost_params.obstacle_safe_margin_longitudinal));
   const double collision_envelope_radius = std::hypot(
-    max_longitudinal_offset + cost_params.obstacle_collision_margin,
-    max_lateral_offset + cost_params.obstacle_collision_margin);
+    max_longitudinal_offset + max_collision_margin, max_lateral_offset + max_collision_margin);
   const double barrier_envelope_radius =
-    std::hypot(max_longitudinal_offset, max_lateral_offset) + cost_params.obstacle_safe_margin;
+    std::hypot(max_longitudinal_offset, max_lateral_offset) + max_safe_margin;
   object_filter_margin_m_ = std::max(collision_envelope_radius, barrier_envelope_radius);
   vegetation_filter_margin_m_ = std::hypot(max_longitudinal_offset, max_lateral_offset) +
                                 static_cast<double>(cost_params.vegetation_collision_margin) +
                                 static_cast<double>(cost_params.vegetation_safe_margin) +
                                 params_.boundary_threshold + 0.5;
   if (
-    params_.optimize_only_on_input_collision && params_.trigger_on_static_object_collision &&
+    params_.optimize_only_on_input_collision &&
+    (params_.trigger_on_static_object_collision || params_.trigger_on_dynamic_object_collision) &&
     params_.use_soft_margins_for_input_collision) {
-    const double activation_margin = input_activation_margin(
-      params_.obstacle_collision_margin, params_.obstacle_safe_margin,
-      params_.use_soft_margins_for_input_collision);
+    const auto obstacle_activation_margin = input_activation_obstacle_margin(params_);
+    const double activation_margin = std::max(
+      static_cast<double>(obstacle_activation_margin.lateral),
+      static_cast<double>(obstacle_activation_margin.longitudinal));
     const double activation_envelope_radius = std::hypot(
       max_longitudinal_offset + activation_margin, max_lateral_offset + activation_margin);
     object_filter_margin_m_ = std::max(object_filter_margin_m_, activation_envelope_radius);
@@ -1111,6 +1194,25 @@ void TrajectoryMppiOptimizer::publish_debug_data(const std::string &) const
   velocity_limit_trajectory_pub_(velocity_limits);
   markers_pub_(pending_markers_);
   rollouts_pub_(pending_rollouts_);
+  // Layers are stacked a few centimeters apart so overlapping grids never z-fight.
+  const auto publish_layer = [this](
+                               const FirstOrderDubinsMppiCostmapSnapshot & layer,
+                               const PublisherHandle<nav_msgs::msg::OccupancyGrid> & publisher,
+                               const double height_offset) {
+    // Converting a layer to a heatmap is O(cells); skip it when nobody is looking.
+    if (
+      layer.valid && publisher &&
+      (publisher.get_subscription_count() > 0U ||
+       publisher.get_intra_process_subscription_count() > 0U)) {
+      publisher(makeCostmapGrid(layer, pending_costmap_z_ + height_offset));
+    }
+  };
+  publish_layer(pending_costmap_, obstacle_costmap_pub_, 0.06);
+  publish_layer(pending_road_border_costmap_, road_border_costmap_pub_, 0.04);
+  publish_layer(pending_drivable_area_costmap_, drivable_area_costmap_pub_, 0.02);
+  pending_costmap_ = {};
+  pending_road_border_costmap_ = {};
+  pending_drivable_area_costmap_ = {};
   debug_pending_ = false;
 }
 
@@ -1438,6 +1540,21 @@ void TrajectoryMppiOptimizer::clear_markers(const std_msgs::msg::Header & header
   markers.markers.push_back(marker);
   markers_pub_(markers);
   rollouts_pub_(markers);
+  // A single transparent cell replaces the last heatmap while MPPI is not running.
+  nav_msgs::msg::OccupancyGrid grid;
+  grid.header = header;
+  grid.info.resolution = 1.0F;
+  grid.info.width = 1U;
+  grid.info.height = 1U;
+  grid.info.origin.orientation.w = 1.0;
+  grid.data.assign(1U, static_cast<std::int8_t>(0));
+  if (params_.enable_obstacle_costmap_debug && obstacle_costmap_pub_) {
+    obstacle_costmap_pub_(grid);
+  }
+  if (params_.enable_static_costmap_debug) {
+    if (road_border_costmap_pub_) road_border_costmap_pub_(grid);
+    if (drivable_area_costmap_pub_) drivable_area_costmap_pub_(grid);
+  }
 }
 
 }  // namespace autoware::mppi_optimizer::plugin
