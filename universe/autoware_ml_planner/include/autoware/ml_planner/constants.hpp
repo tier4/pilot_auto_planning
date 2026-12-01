@@ -18,11 +18,6 @@
 namespace autoware::ml_planner::constants
 {
 
-// Velocity thresholds
-constexpr float MOVING_VELOCITY_THRESHOLD_MPS = 0.2f;
-
-// Time constants
-constexpr double PREDICTION_TIME_STEP_S = 0.1;
 constexpr int LOG_THROTTLE_INTERVAL_MS = 5000;
 
 }  // namespace autoware::ml_planner::constants

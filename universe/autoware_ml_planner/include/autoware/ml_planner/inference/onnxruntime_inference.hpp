@@ -54,7 +54,7 @@ public:
     const std::string & model_path, const std::string & execution_provider,
     const std::string & plugins_path);
 
-  InferenceResult infer(const preprocess::TensorMap & input_data_map) override;
+  InferenceResult infer(const ::diffusion_planner::adapter::TensorMap & input_data_map) override;
 
 private:
   OrtModel model_;

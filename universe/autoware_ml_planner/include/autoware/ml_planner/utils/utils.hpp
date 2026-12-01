@@ -23,6 +23,7 @@
 
 #include <lanelet2_core/Forward.h>
 
+#include <filesystem>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -30,6 +31,7 @@
 
 namespace autoware::ml_planner::utils
 {
+std::filesystem::path scene_config_path();
 
 /// Return each route segment's preferred lane ID in route order.
 std::vector<lanelet::Id> preferred_lane_ids(

@@ -13,13 +13,16 @@
 // limitations under the License.
 
 #include "autoware/ml_planner/ml_planner_core.hpp"
+#include "autoware/ml_planner/utils/utils.hpp"
 
 #include <autoware/lanelet2_utils/conversion.hpp>
 #include <autoware_test_utils/autoware_test_utils.hpp>
 #include <diffusion_planner_adapter/map.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <t4scene_generation/generator.hpp>
 
 #include <autoware_map_msgs/msg/lanelet_map_bin.hpp>
+#include <autoware_perception_msgs/msg/traffic_light_group_array.hpp>
 
 #include <gtest/gtest.h>
 #include <lanelet2_core/LaneletMap.h>
@@ -29,6 +32,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <string>
@@ -327,15 +331,13 @@ int main(int argc, char ** argv)
   return result;
 }
 
-TEST(LaneletRouteTrafficLightIntegration, ReturnsMappedLightAndMarksExpiredReportsUnknown)
+TEST(LaneletRouteTrafficLightIntegration, UsesTheOnlinePerGroupSelection)
 {
   using autoware::ml_planner::LaneletRoute;
   using autoware::ml_planner::MLPlannerCore;
   using autoware::ml_planner::MLPlannerParams;
   using autoware::ml_planner::Odometry;
-  using autoware::ml_planner::SteeringReport;
   using autoware::ml_planner::TrackedObjects;
-  using autoware::ml_planner::TurnIndicatorsReport;
   using autoware_perception_msgs::msg::TrafficLightElement;
   using autoware_perception_msgs::msg::TrafficLightGroupArray;
 
@@ -354,35 +356,95 @@ TEST(LaneletRouteTrafficLightIntegration, ReturnsMappedLightAndMarksExpiredRepor
   MLPlannerParams params{};
   params.batch_size = 1;
   params.noise_scale_list = {0.0};
-  params.traffic_light_group_msg_timeout_seconds = 0.2;
+  params.traffic_light_group_msg_timeout_seconds = 6.0;
   MLPlannerCore core(params, {});
   core.set_map(map);
 
   auto route = std::make_shared<LaneletRoute>();
-  route->segments.emplace_back().preferred_primitive.id = lane.id();
+  route->header.frame_id = "map";
+  route->header.stamp.sec = 1;
+  route->goal_pose.orientation.w = 1.0;
+  auto & segment = route->segments.emplace_back();
+  segment.preferred_primitive.id = lane.id();
+  segment.primitives = {segment.preferred_primitive};
   auto odometry = std::make_shared<Odometry>();
+  odometry->header.frame_id = "map";
+  odometry->child_frame_id = "base_link";
   odometry->header.stamp.sec = 1;
+  odometry->header.stamp.nanosec = 200'000'000;
   odometry->pose.pose.orientation.w = 1.0;
-  auto reports = std::make_shared<TrafficLightGroupArray>();
-  reports->stamp.sec = 1;
-  auto & group = reports->traffic_light_groups.emplace_back();
-  group.traffic_light_group_id = light_id;
-  auto & element = group.elements.emplace_back();
-  element.color = TrafficLightElement::GREEN;
-  element.shape = TrafficLightElement::CIRCLE;
-  element.status = TrafficLightElement::SOLID_ON;
-  element.confidence = 0.9F;
+  const auto report = [](int64_t id, uint32_t nanosec, uint8_t color) {
+    TrafficLightGroupArray msg;
+    msg.stamp.sec = 1;
+    msg.stamp.nanosec = nanosec;
+    auto & group = msg.traffic_light_groups.emplace_back();
+    group.traffic_light_group_id = id;
+    auto & element = group.elements.emplace_back();
+    element.color = color;
+    element.shape = TrafficLightElement::CIRCLE;
+    element.status = TrafficLightElement::SOLID_ON;
+    element.confidence = 0.9F;
+    return msg;
+  };
+  const auto other = report(lanelet::utils::getId(), 100'000'000, TrafficLightElement::RED);
+  const auto on_route = report(light_id, 0, TrafficLightElement::GREEN);
+  const auto future = report(light_id, 250'000'000, TrafficLightElement::RED);
+  t4scene::ros2::generation::SceneBuilder builder(autoware::ml_planner::utils::scene_config_path());
+  const auto anchor = rclcpp::Time(odometry->header.stamp).nanoseconds();
+  // The route group arrives after another group's newer-stamped report.
+  ASSERT_TRUE(builder.ingest(other, anchor));
+  ASSERT_TRUE(builder.ingest(on_route, anchor));
+  ASSERT_TRUE(builder.ingest(future, anchor));
+  ASSERT_TRUE(builder.ingest(*route, anchor));
+  ASSERT_TRUE(builder.ingest(*odometry, anchor));
+  const auto signals =
+    builder.build_window(anchor, {"online"}, anchor).current_frame().traffic_lights;
+  ASSERT_TRUE(signals && signals->group_ids && signals->element_timestamps_ns);
+  ASSERT_EQ(signals->group_ids->size(), 2U);
+  EXPECT_EQ(signals->element_timestamps_ns->at(0), 1'100'000'000);
+  EXPECT_EQ(signals->element_timestamps_ns->at(1), 1'000'000'000);
+  constexpr t4scene::Transform3D identity{1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+                                          0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0};
+  const auto compute = [&](const Odometry::ConstSharedPtr & current) {
+    const auto time = rclcpp::Time(current->header.stamp).nanoseconds();
+    builder.discard_before(time - builder.window_retention_ns());
+    auto scene = builder.build_window(time, {"route-traffic-light"}, time);
+    scene.global_origin_3d = identity;
+    scene.ego->shape.emplace();
+    scene.ego->shape->length = 4.5;
+    scene.ego->shape->width = 2.0;
+    scene.ego->shape->wheel_base = 2.8;
+    scene.ego->shape->base_link_to_front = 3.5;
+    scene.map.emplace();
+    scene.map->global_origin_3d = identity;
+    scene.map->lanelet_map = map;
+    return core.create_input_data(scene, current, TrackedObjects{}, route);
+  };
+  const auto first = compute(odometry);
+  ASSERT_TRUE(first.has_value()) << first.error();
+  EXPECT_FLOAT_EQ(first->at("lane_traffic_light_past")(0, 0, 30, 0), 1.0F);  // GREEN
+  EXPECT_EQ(core.get_first_traffic_light_on_route(), on_route.traffic_light_groups.front());
 
-  ASSERT_TRUE(core.update_buffer(
-    {odometry}, {std::make_shared<TrackedObjects>()}, {reports},
-    {std::make_shared<TurnIndicatorsReport>()}, {std::make_shared<SteeringReport>()}, route));
-  EXPECT_EQ(core.get_first_traffic_light_on_route(), group);
+  const auto expect_unknown = [&](const Odometry::ConstSharedPtr & current) {
+    const auto result = compute(current);
+    ASSERT_TRUE(result.has_value()) << result.error();
+    EXPECT_FLOAT_EQ(result->at("lane_traffic_light_past")(0, 0, 30, 3), 1.0F);  // UNKNOWN
+    const auto expired = core.get_first_traffic_light_on_route();
+    EXPECT_EQ(expired.traffic_light_group_id, light_id);
+    ASSERT_EQ(expired.elements.size(), 1U);
+    EXPECT_EQ(expired.elements.front().color, TrafficLightElement::UNKNOWN);
+  };
 
+  // The runtime timeout may be stricter than the online profile.
+  auto stricter = params;
+  stricter.traffic_light_group_msg_timeout_seconds = 0.1;
+  core.update_params(stricter);
+  expect_unknown(odometry);
+
+  // A long runtime timeout cannot extend the profile's 200 ms validity.
+  core.update_params(params);
   auto later = std::make_shared<Odometry>(*odometry);
-  later->header.stamp.sec = 2;
-  ASSERT_TRUE(core.update_buffer({later}, {}, {}, {}, {}, nullptr));
-  const auto expired = core.get_first_traffic_light_on_route();
-  EXPECT_EQ(expired.traffic_light_group_id, light_id);
-  ASSERT_EQ(expired.elements.size(), 1U);
-  EXPECT_EQ(expired.elements.front().color, TrafficLightElement::UNKNOWN);
+  ++later->header.stamp.nanosec;
+  ASSERT_TRUE(builder.ingest(*later, anchor + 1));
+  expect_unknown(later);
 }

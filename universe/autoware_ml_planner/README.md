@@ -127,6 +127,12 @@ Parameters can be set via YAML (see `config/ml_planner.param.yaml`).
 | `~/input/turn_indicators` | autoware_vehicle_msgs/msg/TurnIndicatorsReport      | Turn indicator information                                                                                             |
 | `~/input/steering_status` | autoware_vehicle_msgs/msg/SteeringReport            | Measured steering angle (ego history preprocessing and trajectory optimization; major version 6 models do not read it) |
 
+### Online sampling
+
+The node polls its ROS subscriptions at each planning tick and anchors the T4Scene window to the latest accepted odometry. The adapter's `config/online.yaml` profile resamples the polled history and current sample at 100 ms intervals. Periodic inputs keep the first accepted payload at each measurement stamp, except traffic-light reports, which are selected by group with a 200 ms maximum age. The `traffic_light_group_msg_timeout_seconds` parameter can impose a shorter age limit. The most recently polled route stays active, even when its header stamp is older than the previous route. Planning skips a tick if no eligible tracking, steering or turn indicator observation supports the current row. The original acceleration sample still goes directly to the trajectory optimizer.
+
+Use a fresh planner instance when seeking backward or restarting bag playback with simulated time.
+
 ## Services
 
 | Service           | Type                 | Description                                                                                                                                                                                                                                                  |
