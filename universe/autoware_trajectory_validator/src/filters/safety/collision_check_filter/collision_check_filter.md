@@ -155,6 +155,15 @@ flowchart TD
 
 object_assumed_accelerationにerror_threshold.ego_accelerationよりも強い減速度を設定すると、停止位置よりも手前での衝突リスクが考慮できないことに注意
 
+### デバッグマーカー
+
+SAFE以外と判定された物体について、衝突判定に用いたポリゴンをデバッグマーカーとして出力する。
+
+| namespace                        | 内容                                                                       | 色  |
+| -------------------------------- | -------------------------------------------------------------------------- | --- |
+| `rss_collision/ego_footprint`    | 物体と最初に重なった自車経路区間のfootprint（`ego_footprint_margin` 込み） | 青  |
+| `rss_collision/object_footprint` | 衝突判定に用いた物体のfootprint（現在位置）                                | 赤  |
+
 ### 疑似コード
 
 ```text

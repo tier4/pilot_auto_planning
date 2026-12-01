@@ -64,6 +64,47 @@ Color resolve_trajectory_color(const std::string & trajectory_id)
   return Color{0.2F, 1.0F, 0.2F};
 }
 
+constexpr Color kEgoPolygonColor{0.0F, 0.0F, 1.0F};
+constexpr Color kObjectPolygonColor{1.0F, 0.0F, 0.0F};
+
+void add_polygon_marker(
+  visualization_msgs::msg::MarkerArray & debug_markers, const rclcpp::Time & stamp,
+  const std::string & ns, const Polygon2d & poly, const Color & color)
+{
+  if (poly.outer().empty()) {
+    return;
+  }
+
+  visualization_msgs::msg::Marker m;
+  m.header.frame_id = "map";
+  m.header.stamp = stamp;
+  m.ns = ns;
+  m.id = next_marker_id(debug_markers);
+  m.type = visualization_msgs::msg::Marker::LINE_STRIP;
+  m.action = visualization_msgs::msg::Marker::ADD;
+  m.scale.x = 0.05;
+  m.color.r = color.r;
+  m.color.g = color.g;
+  m.color.b = color.b;
+  m.color.a = 0.9;
+
+  for (const auto & p : poly.outer()) {
+    geometry_msgs::msg::Point pt;
+    pt.x = p.x();
+    pt.y = p.y();
+    pt.z = 0.0;
+    m.points.push_back(pt);
+  }
+
+  geometry_msgs::msg::Point first_point;
+  first_point.x = poly.outer().front().x();
+  first_point.y = poly.outer().front().y();
+  first_point.z = 0.0;
+  m.points.push_back(first_point);
+
+  debug_markers.markers.push_back(std::move(m));
+}
+
 autoware_internal_planning_msgs::msg::SafetyFactorArray make_safety_factor_array(
   const builtin_interfaces::msg::Time & stamp, const CollisionDetail & collision_detail,
   const std::string & collision_type, double time_resolution)
@@ -217,7 +258,9 @@ void process_drac_artifacts(
     drac_artifact.risk, format_finding_count(findings.size(), "DRAC collision"), findings_text);
 }
 
-void process_rss_artifacts(const RssArtifact & rss_artifact, VisualizationData & artifacts)
+void process_rss_artifacts(
+  const rclcpp::Time & current_time, const RssArtifact & rss_artifact,
+  VisualizationData & artifacts, visualization_msgs::msg::MarkerArray & debug_markers)
 {
   if (rss_artifact.risk == RiskLevel::SAFE) {
     return;
@@ -230,14 +273,26 @@ void process_rss_artifacts(const RssArtifact & rss_artifact, VisualizationData &
       continue;
     }
     const auto & detail = evaluation.detail;
+    const auto distance_text = detail.collision.has_value()
+                                 ? fmt::format("{:.2f} m", detail.collision->distance)
+                                 : std::string{"n/a"};
 
     findings.push_back(
       fmt::format(
         "  [{}] {} {}\n"
-        "      result: {}, ego req. acc = {:.2f} m/s^2 | stamp {}",
+        "      result: {}, ego req. acc = {:.2f} m/s^2, dist to collision = {} | stamp {}",
         findings.size() + 1, detail.object_identification.classification,
         detail.object_identification.object_id_string(), format_risk_level(evaluation.risk),
-        detail.rss_acceleration, format_stamp(detail.object_identification.stamp)));
+        detail.rss_acceleration, distance_text, format_stamp(detail.object_identification.stamp)));
+
+    if (detail.collision.has_value()) {
+      add_polygon_marker(
+        debug_markers, current_time, "rss_collision/ego_footprint", detail.collision->ego_hull,
+        kEgoPolygonColor);
+      add_polygon_marker(
+        debug_markers, current_time, "rss_collision/object_footprint",
+        detail.collision->object_footprint, kObjectPolygonColor);
+    }
   }
 
   if (findings.empty()) {
@@ -257,44 +312,11 @@ void add_debug_markers(
   const PoseTrajectory & object_trajectory, const Polygon2d & ego_hull,
   const Polygon2d & object_hull)
 {
+  add_polygon_marker(debug_markers, stamp, ns + "/ego_worst_pet", ego_hull, kEgoPolygonColor);
+  add_polygon_marker(debug_markers, stamp, ns + "/obj_worst_pet", object_hull, kObjectPolygonColor);
+
   int id = next_marker_id(debug_markers);
   const auto trajectory_color = resolve_trajectory_color(trajectory_id);
-
-  auto add_poly_marker =
-    [&](const Polygon2d & poly, const std::string & local_namespace, float r, float g, float b) {
-      if (poly.outer().empty()) {
-        return;
-      }
-
-      visualization_msgs::msg::Marker m;
-      m.header.frame_id = "map";
-      m.header.stamp = stamp;
-      m.ns = ns + "/" + local_namespace;
-      m.id = id++;
-      m.type = visualization_msgs::msg::Marker::LINE_STRIP;
-      m.action = visualization_msgs::msg::Marker::ADD;
-      m.scale.x = 0.05;
-      m.color.r = r;
-      m.color.g = g;
-      m.color.b = b;
-      m.color.a = 0.9;
-
-      for (const auto & p : poly.outer()) {
-        geometry_msgs::msg::Point pt;
-        pt.x = p.x();
-        pt.y = p.y();
-        pt.z = 0.0;
-        m.points.push_back(pt);
-      }
-
-      geometry_msgs::msg::Point first_point;
-      first_point.x = poly.outer().front().x();
-      first_point.y = poly.outer().front().y();
-      first_point.z = 0.0;
-      m.points.push_back(first_point);
-
-      debug_markers.markers.push_back(std::move(m));
-    };
 
   auto add_trajectory_marker = [&](
                                  const PoseTrajectory & trajectory,
@@ -324,8 +346,6 @@ void add_debug_markers(
     }
   };
 
-  add_poly_marker(ego_hull, "ego_worst_pet", 0.0F, 0.0F, 1.0F);
-  add_poly_marker(object_hull, "obj_worst_pet", 1.0F, 0.0F, 0.0F);
   add_trajectory_marker(ego_trajectory, "ego_trajectory", 1.0F, 1.0F, 1.0F, 0.9F);
   add_trajectory_marker(
     object_trajectory, "object_trajectory", trajectory_color.r, trajectory_color.g,
@@ -388,7 +408,7 @@ autoware_internal_planning_msgs::msg::PlanningFactorArray process_collision_arti
 
   process_drac_artifacts(
     odometry, current_time, drac_artifact, visualization_data, debug_markers, time_resolution);
-  process_rss_artifacts(rss_artifact, visualization_data);
+  process_rss_artifacts(current_time, rss_artifact, visualization_data, debug_markers);
 
   if (!visualization_data.error_msg.empty()) {
     add_error_text_marker(
