@@ -29,6 +29,7 @@
 namespace autoware::ml_planner::postprocess
 {
 namespace bg = boost::geometry;
+using autoware_utils_geometry::Box2d;
 using autoware_utils_geometry::LinearRing2d;
 using autoware_utils_geometry::LineString2d;
 using autoware_utils_geometry::Point2d;
@@ -81,14 +82,34 @@ NearestPoint nearest_point_on_border(const RoadBorder & border, const Point2d & 
   return nearest;
 }
 
+// The box checks below only skip a boost::geometry call whose result is certain: boxes farther
+// apart than this cannot intersect, and a box farther than radius + this is beyond the radius.
+// The margin is far above boost's floating-point tolerance at map coordinates (~1e-9 m), so
+// touching and at-radius cases always go to the exact test.
+constexpr double k_prefilter_margin_m = 1e-3;
+
+/// Box around the footprint, grown by the margin: a border box disjoint from it is more than the
+/// margin away from the footprint.
+Box2d get_footprint_box(const LinearRing2d & footprint)
+{
+  Box2d box;
+  bg::buffer(bg::return_envelope<Box2d>(footprint), box, k_prefilter_margin_m);
+  return box;
+}
+
+template <typename GetBorderBox>
 const RoadBorder * find_nearest_overlapping_border(
   const std::vector<const RoadBorder *> & borders, const LinearRing2d & footprint,
-  const Point2d & position)
+  const Point2d & position, const GetBorderBox & get_border_box)
 {
   const RoadBorder * nearest_border = nullptr;
   double min_sq_dist = std::numeric_limits<double>::max();
+  const Box2d footprint_box = get_footprint_box(footprint);
   for (const RoadBorder * border : borders) {
-    if (!bg::intersects(footprint, border->line)) {
+    // Boxes disjoint: the exact bg::intersects test would be false, so it is skipped.
+    if (
+      bg::disjoint(footprint_box, get_border_box(border)) ||
+      !bg::intersects(footprint, border->line)) {
       continue;
     }
     const double sq_dist = bg::comparable_distance(position, border->line);
@@ -197,6 +218,12 @@ void RoadBorderAvoidance::set_road_borders(std::vector<RoadBorder> road_borders)
           LineString2d{border.line[i], border.line[i + 1]}, {border.z[i], border.z[i + 1]}});
     }
   }
+  // Computed once per map, so adjust() can skip the exact checks a box already decides.
+  road_border_boxes_.clear();
+  road_border_boxes_.reserve(road_borders_.size());
+  for (const auto & border : road_borders_) {
+    road_border_boxes_.push_back(bg::return_envelope<Box2d>(border.line));
+  }
 }
 
 void RoadBorderAvoidance::set_road_borders(const std::vector<LineString2d> & road_borders)
@@ -221,7 +248,13 @@ RoadBorderAvoidanceResult RoadBorderAvoidance::adjust(
   // Pre-filter borders reachable within the horizon.
   const Point2d ego_point(ego_pose.position.x, ego_pose.position.y);
   std::vector<const RoadBorder *> nearby_borders;
-  for (const auto & border : road_borders_) {
+  const double skip_sq_dist = std::pow(params_.search_radius_m + k_prefilter_margin_m, 2);
+  for (size_t i = 0; i < road_borders_.size(); ++i) {
+    const RoadBorder & border = road_borders_[i];
+    // The segment lies inside its box, so it is beyond the radius too: skip bg::distance.
+    if (bg::comparable_distance(ego_point, road_border_boxes_[i]) > skip_sq_dist) {
+      continue;
+    }
     if (bg::distance(ego_point, border.line) <= params_.search_radius_m) {
       nearby_borders.push_back(&border);
     }
@@ -233,10 +266,20 @@ RoadBorderAvoidanceResult RoadBorderAvoidance::adjust(
   // Borders at the height of the current trajectory point (updated per point).
   std::vector<const RoadBorder *> same_level_borders;
   double reference_z = ego_pose.position.z;
-  const auto intersects_any = [&same_level_borders](const LinearRing2d & footprint) {
+  // Bounding box of a segment in road_borders_.
+  const auto get_border_box = [this](const RoadBorder * border) -> const Box2d & {
+    return road_border_boxes_[static_cast<size_t>(border - road_borders_.data())];
+  };
+  const auto intersects_any = [&same_level_borders,
+                               &get_border_box](const LinearRing2d & footprint) {
+    const Box2d footprint_box = get_footprint_box(footprint);
     return std::any_of(
       same_level_borders.begin(), same_level_borders.end(),
-      [&footprint](const RoadBorder * border) { return bg::intersects(footprint, border->line); });
+      [&footprint, &footprint_box, &get_border_box](const RoadBorder * border) {
+        // Same skip as in find_nearest_overlapping_border().
+        return !bg::disjoint(footprint_box, get_border_box(border)) &&
+               bg::intersects(footprint, border->line);
+      });
   };
 
   // Signed lateral offset from the raw position (positive = left of the heading). With
@@ -288,7 +331,7 @@ RoadBorderAvoidanceResult RoadBorderAvoidance::adjust(
 
     // The nearest overlapping border (if any) decides the shift direction.
     const RoadBorder * offending_border =
-      find_nearest_overlapping_border(same_level_borders, footprint, position);
+      find_nearest_overlapping_border(same_level_borders, footprint, position, get_border_box);
     if (offending_border == nullptr) {
       if (offset != 0.0) {
         apply_offset(offset);

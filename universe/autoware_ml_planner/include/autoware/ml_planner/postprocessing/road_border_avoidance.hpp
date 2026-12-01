@@ -116,6 +116,8 @@ private:
   autoware_utils_geometry::LinearRing2d base_footprint_;
   // Road border segments (two points each) in map frame.
   std::vector<RoadBorder> road_borders_;
+  // Bounding box of each segment in road_borders_ (same index).
+  std::vector<autoware_utils_geometry::Box2d> road_border_boxes_;
 };
 
 }  // namespace autoware::ml_planner::postprocess
