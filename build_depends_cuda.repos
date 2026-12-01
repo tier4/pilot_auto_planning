@@ -14,4 +14,4 @@ repositories:
   vendor/DiffusionPlanner2:
     type: git
     url: https://github.com/xtk8532704/DiffusionPlanner2.git
-    version: 7db8f7c6b50f72588d7cc0f4f46fc28ce9cffcb1
+    version: 2112b8c48f06ae57ac644a47163c3e61e4462c01
