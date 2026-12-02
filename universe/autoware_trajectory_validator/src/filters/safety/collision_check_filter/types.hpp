@@ -127,10 +127,18 @@ struct DracArtifact
   }
 };
 
+struct RssCollision
+{
+  double distance;             // distance along the ego trajectory to the first overlap [m]
+  Polygon2d ego_hull;          // ego footprint hull of the first overlapping segment
+  Polygon2d object_footprint;  // object footprint used for the overlap check
+};
+
 struct RssDetail
 {
   TrajectoryIdentification object_identification;
   double rss_acceleration;
+  std::optional<RssCollision> collision;  // nullopt when the object does not overlap ego path
 };
 
 struct RssEvaluation

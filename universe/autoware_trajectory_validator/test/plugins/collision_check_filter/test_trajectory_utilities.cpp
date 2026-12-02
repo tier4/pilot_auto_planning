@@ -561,12 +561,12 @@ TEST(TrajectoryUtilitiesTest, ComputeDistanceToCollisionAccountsForTheExtraPerce
   footprint_point.z = 0.0F;
   shape.footprint.points.push_back(footprint_point);
 
-  const auto distance = rss_deceleration::compute_distance_to_collision(
+  const auto collision = rss_deceleration::compute_distance_to_collision(
     ego_trajectory, create_predicted_object(object_pose, create_twist(0.0), shape, {}));
 
-  ASSERT_TRUE(distance.has_value());
-  EXPECT_GT(distance.value(), 0.0);
-  EXPECT_LT(distance.value(), times.back());
+  ASSERT_TRUE(collision.has_value());
+  EXPECT_GT(collision->distance, 0.0);
+  EXPECT_LT(collision->distance, times.back());
 }
 
 TEST(TrajectoryUtilitiesTest, ObjectIdentificationClassificationConstructorSetsDefaults)
