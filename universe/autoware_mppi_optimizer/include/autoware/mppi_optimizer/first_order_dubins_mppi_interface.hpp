@@ -509,7 +509,7 @@ struct FirstOrderDubinsMppiCostmapSnapshot
   double origin_y{0.0};
   int time_step_index{0};
   float time_offset_s{0.0F};
-  /** True when no obstacle was active; clearance is then the "empty" distance everywhere. */
+  /** True when no obstacle was active; obstacle clearance is then 1 (zero heat) everywhere. */
   bool empty{true};
   float footprint_circle_radius_m{0.0F};
   /**

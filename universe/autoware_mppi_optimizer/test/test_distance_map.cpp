@@ -215,6 +215,24 @@ __global__ void sampleVegetationRolloutSafetyKernel(
   output[0] = unsafe;
 }
 
+struct GradualSafetySample
+{
+  float drivable, obstacle, road;
+  bool unsafe;
+  int status;
+};
+
+__global__ void sampleGradualSafetyKernel(
+  const TestCost * cost, float x, float y, int mode, GradualSafetySample * result)
+{
+  if (threadIdx.x != 0) return;
+  result->unsafe = false;
+  result->status = mppi::safety::event(1, 2);
+  cost->computeGradualCrashCosts(
+    x, y, 0.0F, 7, result->drivable, result->obstacle, result->road,
+    mode == 1 ? nullptr : &result->unsafe, mode == 0 ? nullptr : &result->status);
+}
+
 __global__ void sampleObstacleTextureKernel(
   const cudaTextureObject_t texture, const DistanceMapTextureGrid grid, const float world_x,
   const float world_y, const int timestep, float * output)
@@ -1087,6 +1105,65 @@ TEST_F(DistanceMapGpuTest, VegetationRolloutSafetyMatchesExactFootprintNearClear
   EXPECT_TRUE(sampleVegetationRolloutSafety(*cost_, 8.0F, 0.0F, stream()));
 }
 
+TEST_F(DistanceMapGpuTest, ZeroSoftWeightsPreserveEnvironmentalSafety)
+{
+  auto params = distanceOnlyParams();
+  params.ego_length = params.ego_width = 1.0F;
+  params.ego_axle_to_box_center = 0.0F;
+  params.obstacle_collision_margin_lateral_static = 0.25F;
+  params.obstacle_collision_margin_lateral_dynamic = 0.25F;
+  params.obstacle_collision_margin_longitudinal_static = 0.25F;
+  params.obstacle_collision_margin_longitudinal_dynamic = 0.25F;
+  params.refreshObstacleMarginProfiles();
+  params.road_border_collision_margin = params.vegetation_collision_margin = 0.25F;
+  params.obstacle_barrier_weight = params.road_border_barrier_weight = 0.0F;
+  params.vegetation_barrier_weight = 0.0F;
+  cost_->setParams(params);
+  constexpr float x = 5.0F, y = 0.0F, yaw = 0.0F, extent = 0.5F;
+  DeviceBuffer<GradualSafetySample> device_result(1);
+  for (int geometry = 0; geometry < 3; ++geometry) {
+    SCOPED_TRACE(geometry);
+    if (geometry == 0) cost_->setOrientedBoxObstacles(&x, &y, &yaw, &extent, &extent, 1);
+    if (geometry == 1) cost_->setRoadBorderSegments({{0.0F, 0.0F, 10.0F, 0.0F}});
+    if (geometry == 2) cost_->setVegetationPoints({{5.0, 0.0}});
+    const float boundary = geometry == 0 ? 1.25F : 0.75F;
+    for (bool cleared : {false, true}) {
+      if (cleared) {
+        cost_->setOrientedBoxObstacles(nullptr, nullptr, nullptr, nullptr, nullptr, 0);
+        cost_->clearRoadBorders();
+        cost_->setVegetationPoints({});
+      }
+      for (float offset : {boundary - 0.01F, boundary, boundary + 0.01F}) {
+        SCOPED_TRACE(offset);
+        const bool collision = !cleared && offset <= boundary;
+        const int event =
+          collision ? mppi::safety::event(geometry == 1 ? 3 : 2, 7, geometry == 2 ? -1 : 0) : 0;
+        const int prior = mppi::safety::event(1, 2);
+        for (int mode = 0; mode < 3; ++mode) {
+          GradualSafetySample cpu{};
+          cpu.status = prior;
+          cost_->computeGradualCrashCosts(
+            x, offset, yaw, 7, cpu.drivable, cpu.obstacle, cpu.road,
+            mode == 1 ? nullptr : &cpu.unsafe, mode == 0 ? nullptr : &cpu.status);
+          sampleGradualSafetyKernel<<<1, 32, 0, stream()>>>(
+            cost_->cost_d_, x, offset, mode, device_result.get());
+          CUDA_CHECK(cudaGetLastError());
+          GradualSafetySample gpu{};
+          device_result.copyToHost(&gpu, stream());
+          CUDA_CHECK(cudaStreamSynchronize(stream()));
+          for (const auto & sample : {cpu, gpu}) {
+            EXPECT_EQ(sample.drivable, 0.0F);
+            EXPECT_EQ(sample.obstacle, 0.0F);
+            EXPECT_EQ(sample.road, 0.0F);
+            EXPECT_EQ(sample.unsafe, mode == 1 ? false : collision);
+            EXPECT_EQ(sample.status, mode == 0 ? prior : mppi::safety::merge(prior, event));
+          }
+        }
+      }
+    }
+  }
+}
+
 TEST_F(DistanceMapGpuTest, SingleSegmentProducesExpectedDistances)
 {
   cost_->setRoadBorderSegments({Segment{0.0F, 0.0F, 0.0F, 10.0F}});
@@ -1666,16 +1743,20 @@ std::pair<std::size_t, std::pair<float, float>> cellAt(
 }
 }  // namespace costmap_test
 
-TEST_F(DistanceMapGpuTest, ObstacleCostmapIsTheTextureSliceTheRolloutsSample)
+TEST_F(DistanceMapGpuTest, ObstacleCostmapShowsNormalizedAnisotropicViolation)
 {
   using costmap_test::cellAt;
   TestParams params = distanceOnlyParams();
   params.ego_length = 4.0F;
   params.ego_width = 2.0F;
   params.obstacle_collision_margin_lateral_static = 0.2F;
+  params.obstacle_collision_margin_longitudinal_static = 0.2F;
   params.obstacle_collision_margin_lateral_dynamic = 0.2F;
+  params.obstacle_collision_margin_longitudinal_dynamic = 0.2F;
   params.obstacle_safe_margin_lateral_static = 1.0F;
+  params.obstacle_safe_margin_longitudinal_static = 1.0F;
   params.obstacle_safe_margin_lateral_dynamic = 1.0F;
+  params.obstacle_safe_margin_longitudinal_dynamic = 1.0F;
   params.obstacle_barrier_weight = 3.0F;
   params.refreshObstacleMarginProfiles();
   cost_->setParams(params);
@@ -1699,41 +1780,68 @@ TEST_F(DistanceMapGpuTest, ObstacleCostmapIsTheTextureSliceTheRolloutsSample)
   ASSERT_GT(costmap.width, 0);
   ASSERT_GT(costmap.height, 0);
   ASSERT_EQ(costmap.clearance_m.size(), static_cast<std::size_t>(costmap.width * costmap.height));
-  // Obstacle costmap stores 1 - anisotropic soft violation with unit safety margin / weight so
-  // OccupancyGrid heat maps linearly from the collision boundary to the soft outer box.
-  EXPECT_NEAR(costmap.safety_margin_m, 1.0F, 1.0E-6F);
-  EXPECT_NEAR(costmap.barrier_weight, 1.0F, 1.0E-6F);
-  EXPECT_NEAR(costmap.full_scale_violation_m, 1.0F, 1.0E-6F);
-  EXPECT_NEAR(costmap.referenceCost(), 1.0F, 1.0E-4F);
-  EXPECT_NEAR(costmap.footprint_circle_radius_m, 0.0F, 1.0E-6F);
+  EXPECT_EQ(costmap.safety_margin_m, 1.0F);
+  EXPECT_EQ(costmap.barrier_weight, 1.0F);
+  EXPECT_EQ(costmap.full_scale_violation_m, 1.0F);
+  EXPECT_EQ(costmap.referenceCost(), 1.0F);
+  EXPECT_EQ(costmap.footprint_circle_radius_m, 0.0F);
 
-  float circle_x[kEgoSpineCircleCount];
-  float circle_y[kEgoSpineCircleCount];
-  float circle_radius = 0.0F;
-  computeEgoSpineCircles(0.0F, 0.0F, 1.0F, 0.0F, 2.0F, 1.0F, circle_x, circle_y, circle_radius);
-  const auto margins = params.obstacleMarginProfile(true);
-  const auto expected_clearance = [&](const std::pair<float, float> & center) {
-    return 1.0F - mppi::cost::detail::anisotropicSoftViolation(
-                    center.first, center.second, obstacle_x, obstacle_y, 1.0F, 0.0F, half_length,
-                    half_width, margins.collision_lon + circle_radius,
-                    margins.collision_lat + circle_radius, margins.safe_lon, margins.safe_lat);
-  };
-  // Points beside the box in +x and in +y differ so a transposed grid fails.
+  // Independent axis-aligned shell oracle at cell centers. The circle radius is folded
+  // into the collision box, while clearance stores normalized soft-zone progress.
+  const float radius =
+    std::hypot(params.ego_length / (2.0F * kEgoSpineCircleCount), params.ego_width * 0.5F);
+  const float collision_extent = half_length + params.obstacle_collision_margin_lateral_static + radius;
   for (const auto & [x, y] :
        {std::pair{12.0F, 5.0F}, std::pair{10.0F, 8.0F}, std::pair{4.0F, 1.0F}}) {
     const auto [index, center] = cellAt(costmap, x, y);
-    EXPECT_NEAR(costmap.clearance_m[index], expected_clearance(center), 0.05F) << x << ", " << y;
+    const float outside =
+      std::max(std::abs(center.first - obstacle_x), std::abs(center.second - obstacle_y)) -
+      collision_extent;
+    const float expected = std::clamp(outside / params.obstacle_safe_margin_lateral, 0.0F, 1.0F);
+    EXPECT_NEAR(costmap.clearance_m[index], expected, 1.0E-6F) << x << ", " << y;
+    EXPECT_NEAR(
+      costmap.barrierCost(costmap.clearance_m[index]), (1.0F - expected) * (1.0F - expected),
+      1.0E-6F);
   }
-  // On the obstacle: soft violation saturates at 1, so stored clearance is 0 and barrier is full.
   const std::size_t on_obstacle = cellAt(costmap, obstacle_x, obstacle_y).first;
-  EXPECT_NEAR(costmap.clearance_m[on_obstacle], 0.0F, 1.0E-5F);
-  EXPECT_NEAR(
-    costmap.barrierCost(costmap.clearance_m[on_obstacle]), costmap.referenceCost(), 1.0E-4F);
+  EXPECT_EQ(costmap.clearance_m[on_obstacle], 0.0F);
+  EXPECT_EQ(costmap.barrierCost(costmap.clearance_m[on_obstacle]), costmap.referenceCost());
+}
 
-  const std::size_t beside = cellAt(costmap, 10.0F, 7.0F).first;
-  EXPECT_NEAR(
-    costmap.barrierCost(costmap.clearance_m[beside]),
-    costmap.barrierCost(expected_clearance(cellAt(costmap, 10.0F, 7.0F).second)), 1.0E-3F);
+TEST_F(DistanceMapGpuTest, ObstacleHeatmapPreservesRotatedDirectionalMargins)
+{
+  auto params = distanceOnlyParams();
+  params.ego_length = 4.0F;
+  params.ego_width = 2.0F;
+  params.obstacle_collision_margin_longitudinal_static = 0.4F;
+  params.obstacle_collision_margin_longitudinal_dynamic = 0.4F;
+  params.obstacle_collision_margin_lateral_static = 0.2F;
+  params.obstacle_collision_margin_lateral_dynamic = 0.2F;
+  params.obstacle_safe_margin_longitudinal_static = 2.0F;
+  params.obstacle_safe_margin_longitudinal_dynamic = 2.0F;
+  params.obstacle_safe_margin_lateral_static = 0.75F;
+  params.obstacle_safe_margin_lateral_dynamic = 0.75F;
+  params.refreshObstacleMarginProfiles();
+  cost_->setParams(params);
+  const float radius = std::hypot(0.5F, 1.0F);
+  const float x = 10.0F, y = 5.0F, half_length = 1.0F, half_width = 0.5F;
+  for (float yaw : {0.0F, kPi * 0.5F}) {
+    cost_->setOrientedBoxObstacles(&x, &y, &yaw, &half_length, &half_width, 1);
+    autoware::mppi_optimizer::FirstOrderDubinsMppiCostmapSnapshot map;
+    ASSERT_TRUE(cost_->enqueueObstacleCostmap(0));
+    ASSERT_TRUE(cost_->collectObstacleCostmap(map));
+    for (float dx : {0.0F, 2.0F, 3.0F, 5.0F}) {
+      for (float dy : {0.0F, 2.0F, 3.0F, 5.0F}) {
+        const auto [index, center] = costmap_test::cellAt(map, x + dx, y + dy);
+        // A quarter turn swaps world axes. This oracle does not call the production helper.
+        const float local_x = std::abs((yaw == 0.0F ? center.first - x : center.second - y));
+        const float local_y = std::abs((yaw == 0.0F ? center.second - y : center.first - x));
+        const float lon = (local_x - half_length - radius - 0.4F) / 2.0F;
+        const float lat = (local_y - half_width - radius - 0.2F) / 0.75F;
+        EXPECT_NEAR(map.clearance_m[index], std::clamp(std::max(lon, lat), 0.0F, 1.0F), 1.0E-6F);
+      }
+    }
+  }
 }
 
 TEST_F(DistanceMapGpuTest, ObstacleCostmapReturnsTheRequestedTimeSlice)
@@ -1755,14 +1863,12 @@ TEST_F(DistanceMapGpuTest, ObstacleCostmapReturnsTheRequestedTimeSlice)
   ASSERT_TRUE(cost_->collectObstacleCostmap(costmap));
   EXPECT_EQ(costmap.time_step_index, 10);
   const std::size_t at_ten = cellAt(costmap, 10.0F, 0.0F).first;
-  // Soft violation is saturated on the obstacle body at the requested time slice.
-  EXPECT_NEAR(costmap.clearance_m[at_ten], 0.0F, 1.0E-5F);
+  EXPECT_EQ(costmap.clearance_m[at_ten], 0.0F);
 
   ASSERT_TRUE(cost_->enqueueObstacleCostmap(0));
   ASSERT_TRUE(cost_->collectObstacleCostmap(costmap));
   EXPECT_EQ(costmap.time_step_index, 0);
-  // At t=0 the obstacle is near x=0, so the cell at x=10 is outside the soft shell (clearance 1).
-  EXPECT_NEAR(costmap.clearance_m[at_ten], 1.0F, 0.05F);
+  EXPECT_EQ(costmap.clearance_m[at_ten], 1.0F);
 
   // Out-of-range requests are clamped to the last slice.
   ASSERT_TRUE(cost_->enqueueObstacleCostmap(10 * kTestHorizon));
@@ -1823,11 +1929,8 @@ TEST_F(DistanceMapGpuTest, ObstacleCostmapIsEmptyWithoutObstaclesAndNeverReadsSt
   autoware::mppi_optimizer::FirstOrderDubinsMppiCostmapSnapshot costmap;
   ASSERT_TRUE(cost_->collectObstacleCostmap(costmap));
   EXPECT_TRUE(costmap.empty);
-  // Soft-violation costmap uses clearance 1 (no violation) when empty; it must not leak the
-  // previous obstacle texture.
-  EXPECT_TRUE(std::all_of(costmap.clearance_m.begin(), costmap.clearance_m.end(), [](float v) {
-    return v == 1.0F;
-  }));
+  EXPECT_TRUE(std::all_of(
+    costmap.clearance_m.begin(), costmap.clearance_m.end(), [](float v) { return v == 1.0F; }));
 }
 
 TEST_F(DistanceMapGpuTest, StaticCostmapsAreTheTextureTheRolloutsSample)
