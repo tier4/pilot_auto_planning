@@ -37,6 +37,26 @@
 namespace autoware::safety_planner
 {
 
+namespace
+{
+
+void add_planning_factors(
+  autoware::planning_factor_interface::PlanningFactorInterface & planning_factor_interface,
+  const PlanningFactorData & data)
+{
+  planning_factor_interface.add(
+    data.distance, data.control_point_pose, PlanningFactor::STOP, data.safety_factors, true, 0.0,
+    0.0, data.detail);
+  for (const auto & slow_down : data.slow_downs) {
+    planning_factor_interface.add(
+      slow_down.start_distance, slow_down.end_distance, slow_down.start_pose, slow_down.end_pose,
+      PlanningFactor::SLOW_DOWN, slow_down.safety_factors, true, slow_down.velocity_mps,
+      slow_down.velocity_mps, 0.0, 0.0, slow_down.detail);
+  }
+}
+
+}  // namespace
+
 SafetyPlannerNode::SafetyPlannerNode(const rclcpp::NodeOptions & options)
 : rclcpp::Node("safety_planner_node", options),
   normal_generator_uuid_(autoware_utils_uuid::generate_uuid()),
@@ -216,20 +236,13 @@ void SafetyPlannerNode::on_timer()
     publish_debug_markers(result.debug);
 
     if (result.normal_planning_factor_data) {
-      normal_planning_factor_interface_->add(
-        result.normal_planning_factor_data->distance,
-        result.normal_planning_factor_data->control_point_pose, PlanningFactor::STOP,
-        result.normal_planning_factor_data->safety_factors, true, 0.0, 0.0,
-        result.normal_planning_factor_data->detail);
+      add_planning_factors(*normal_planning_factor_interface_, *result.normal_planning_factor_data);
       normal_planning_factor_interface_->publish();
     }
 
     if (result.cautious_planning_factor_data) {
-      cautious_planning_factor_interface_->add(
-        result.cautious_planning_factor_data->distance,
-        result.cautious_planning_factor_data->control_point_pose, PlanningFactor::STOP,
-        result.cautious_planning_factor_data->safety_factors, true, 0.0, 0.0,
-        result.cautious_planning_factor_data->detail);
+      add_planning_factors(
+        *cautious_planning_factor_interface_, *result.cautious_planning_factor_data);
       cautious_planning_factor_interface_->publish();
     }
   }
