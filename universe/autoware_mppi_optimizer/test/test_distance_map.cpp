@@ -1282,6 +1282,40 @@ TEST_F(DistanceMapGpuTest, ReferenceOnlyProjectionUsesTheSameGlobalSearch)
     *cost_, {make_float2(1, 0), make_float2(1, 9), make_float2(-1000, 9)}, stream());
 }
 
+TEST_F(DistanceMapGpuTest, ZeroSoftWeightsPreserveHostLateralSafety)
+{
+  auto params = distanceOnlyParams();
+  params.boundary_threshold = 0.5F;
+  cost_->setParams(params);
+  const float x[] = {0.0F, 10.0F};
+  const float y[] = {0.0F, 0.0F};
+  cost_->setLateralCorridor(x, y, 2);
+  using Output = FirstOrderDubinsBicycleParams::OutputIndex;
+  const TestCost::control_array control = TestCost::control_array::Zero();
+  constexpr int timestep = 7;
+  for (float sign : {-1.0F, 1.0F}) {
+    for (float offset : {std::nextafter(0.5F, 0.0F), 0.5F, std::nextafter(0.5F, 1.0F)}) {
+      SCOPED_TRACE(sign * offset);
+      TestCost::output_array state = TestCost::output_array::Zero();
+      state[static_cast<int>(Output::BASELINK_POS_I_X)] = 5.0F;
+      state[static_cast<int>(Output::BASELINK_POS_I_Y)] = sign * offset;
+      const int expected = offset >= 0.5F ? mppi::safety::event(1, timestep) : 0;
+      int state_status = 0;
+      EXPECT_EQ(cost_->computeStateCost(state, timestep, &state_status), 0.0F);
+      EXPECT_EQ(state_status, expected);
+      int breakdown_status = 0;
+      const auto breakdown =
+        cost_->computeRunningCostBreakdown(state, control, timestep, &breakdown_status);
+      EXPECT_EQ(breakdown.lateral_boundary, 0.0F);
+      EXPECT_EQ(breakdown_status, expected);
+      const int prior = mppi::safety::event(2, timestep - 1, 3);
+      state_status = prior;
+      cost_->computeStateCost(state, timestep, &state_status);
+      EXPECT_EQ(state_status, mppi::safety::merge(prior, expected));
+    }
+  }
+}
+
 TEST_F(DistanceMapGpuTest, PreparedProjectionMatchesOriginalDeviceArithmeticAndSafety)
 {
   auto params = distanceOnlyParams();
