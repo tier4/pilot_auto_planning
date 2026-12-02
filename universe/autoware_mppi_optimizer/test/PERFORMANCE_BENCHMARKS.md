@@ -5,12 +5,17 @@ ROS graph, simulator, rosbag, map server, or display. It uses the real optimizer
 requires its normal runtime libraries and a compatible CUDA GPU. It does not provide a CPU MPPI
 backend or measure plugin activation, route queries, publication, or whole-system scheduling.
 
-Review basis: universe `55e194d90e` and vendor `perf/GPU-usage-improvements` at `ffbc443`.
-This package requires that vendor's recorder/NVTX and cooperative-store APIs even with benchmarks
-disabled; vendor `main` at `32aaff5` is insufficient. The historical results linked below predate
-the latest constraint barrier, partial-block handling, and yaw comparison. Those changes still need
-user-run validation and fresh measurements. No commands in this guide were executed for the
-2026-11-27 documentation review.
+Current review basis (2026-12-02): planning `226ba3407` and vendor `ffbc443`. This package requires
+that vendor's recorder/NVTX and cooperative-store APIs even with benchmarks disabled; historical
+vendor `main` at `32aaff5` is insufficient. The supplied target results compare planning `113c3992a`
+with `226ba3407`, using vendor `ffbc443` in both. Five successful scenarios and the hairpin traces
+are analyzed in the [target findings](../GPU_PERFORMANCE_REVIEW.md#target-hardware-findings-2026-12-02).
+
+Use the [current optimization plan](../GPU_PERFORMANCE_REVIEW.md#prioritized-recommendations) and
+[next profiling runbook](GPU_PROFILING_MEMO.md) for new work. Dated experiment instructions below
+remain historical context. Dedicated constraint-barrier, partial-block and yaw-invalidation tests
+and sanitizer results are still required; successful performance cases do not replace them.
+No builds, tests, benchmarks or profilers were run during this documentation update.
 
 ## Explicit build and execution
 
