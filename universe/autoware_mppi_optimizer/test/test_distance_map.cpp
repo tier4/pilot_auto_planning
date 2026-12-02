@@ -220,6 +220,24 @@ __global__ void sampleVegetationRolloutSafetyKernel(
   output[0] = unsafe;
 }
 
+struct GradualSafetySample
+{
+  float drivable, obstacle, road;
+  bool unsafe;
+  int status;
+};
+
+__global__ void sampleGradualSafetyKernel(
+  const TestCost * cost, float x, float y, int mode, GradualSafetySample * result)
+{
+  if (threadIdx.x != 0) return;
+  result->unsafe = false;
+  result->status = mppi::safety::event(1, 2);
+  cost->computeGradualCrashCosts(
+    x, y, 0.0F, 7, result->drivable, result->obstacle, result->road,
+    mode == 1 ? nullptr : &result->unsafe, mode == 0 ? nullptr : &result->status);
+}
+
 __global__ void sampleObstacleTextureKernel(
   const cudaTextureObject_t texture, const DistanceMapTextureGrid grid, const float world_x,
   const float world_y, const int timestep, float * output)
@@ -1090,6 +1108,61 @@ TEST_F(DistanceMapGpuTest, VegetationRolloutSafetyMatchesExactFootprintNearClear
   cost_->setVegetationPoints({{8.0, 0.0}});
   EXPECT_FALSE(sampleVegetationCollision(*cost_, 5.0F, 0.0F, stream()));
   EXPECT_TRUE(sampleVegetationRolloutSafety(*cost_, 8.0F, 0.0F, stream()));
+}
+
+TEST_F(DistanceMapGpuTest, ZeroSoftWeightsPreserveEnvironmentalSafety)
+{
+  auto params = distanceOnlyParams();
+  params.ego_length = params.ego_width = 1.0F;
+  params.ego_axle_to_box_center = 0.0F;
+  params.obstacle_collision_margin = 0.25F;
+  params.road_border_collision_margin = params.vegetation_collision_margin = 0.25F;
+  params.obstacle_barrier_weight = params.road_border_barrier_weight = 0.0F;
+  params.vegetation_barrier_weight = 0.0F;
+  cost_->setParams(params);
+  constexpr float x = 5.0F, y = 0.0F, yaw = 0.0F, extent = 0.5F;
+  DeviceBuffer<GradualSafetySample> device_result(1);
+  for (int geometry = 0; geometry < 3; ++geometry) {
+    SCOPED_TRACE(geometry);
+    if (geometry == 0) cost_->setOrientedBoxObstacles(&x, &y, &yaw, &extent, &extent, 1);
+    if (geometry == 1) cost_->setRoadBorderSegments({{0.0F, 0.0F, 10.0F, 0.0F}});
+    if (geometry == 2) cost_->setVegetationPoints({{5.0, 0.0}});
+    const float boundary = geometry == 0 ? 1.25F : 0.75F;
+    for (bool cleared : {false, true}) {
+      if (cleared) {
+        cost_->setOrientedBoxObstacles(nullptr, nullptr, nullptr, nullptr, nullptr, 0);
+        cost_->clearRoadBorders();
+        cost_->setVegetationPoints({});
+      }
+      for (float offset : {boundary - 0.01F, boundary, boundary + 0.01F}) {
+        SCOPED_TRACE(offset);
+        const bool collision = !cleared && offset <= boundary;
+        const int event =
+          collision ? mppi::safety::event(geometry == 1 ? 3 : 2, 7, geometry == 2 ? -1 : 0) : 0;
+        const int prior = mppi::safety::event(1, 2);
+        for (int mode = 0; mode < 3; ++mode) {
+          GradualSafetySample cpu{};
+          cpu.status = prior;
+          cost_->computeGradualCrashCosts(
+            x, offset, yaw, 7, cpu.drivable, cpu.obstacle, cpu.road,
+            mode == 1 ? nullptr : &cpu.unsafe, mode == 0 ? nullptr : &cpu.status);
+          sampleGradualSafetyKernel<<<1, 32, 0, stream()>>>(
+            cost_->cost_d_, x, offset, mode, device_result.get());
+          CUDA_CHECK(cudaGetLastError());
+          GradualSafetySample gpu{};
+          device_result.copyToHost(&gpu, stream());
+          CUDA_CHECK(cudaStreamSynchronize(stream()));
+          for (const auto & sample : {cpu, gpu}) {
+            EXPECT_EQ(sample.drivable, 0.0F);
+            EXPECT_EQ(sample.obstacle, 0.0F);
+            EXPECT_EQ(sample.road, 0.0F);
+            EXPECT_EQ(sample.unsafe, mode == 1 ? false : collision);
+            EXPECT_EQ(sample.status, mode == 0 ? prior : mppi::safety::merge(prior, event));
+          }
+        }
+      }
+    }
+  }
 }
 
 TEST_F(DistanceMapGpuTest, SingleSegmentProducesExpectedDistances)
