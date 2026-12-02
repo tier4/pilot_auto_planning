@@ -19,9 +19,14 @@
 #include <autoware_trajectory_modifier/trajectory_modifier_param.hpp>
 #include <rclcpp/rclcpp.hpp>
 
+#include <visualization_msgs/msg/marker_array.hpp>
+
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <chrono>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace
@@ -182,4 +187,93 @@ TEST_F(ModelPlanningFactorIDIntegrationTest, StopDisabledSkipsStopFactor)
 
   EXPECT_EQ(plugin_->process(trajectory, data), ProcessingResult::Unchanged);
   EXPECT_TRUE(plugin_->get_planning_factors().empty());
+}
+
+namespace
+{
+using visualization_msgs::msg::MarkerArray;
+
+constexpr const char * kWallTopic =
+  "/test_model_planning_factor_id_node/model_planning_factor_id/virtual_wall";
+
+std::vector<std::string> collect_wall_texts(const MarkerArray::ConstSharedPtr & msg)
+{
+  std::vector<std::string> texts;
+  if (!msg) return texts;
+  for (const auto & m : msg->markers) {
+    if (m.type == visualization_msgs::msg::Marker::TEXT_VIEW_FACING) texts.push_back(m.text);
+  }
+  return texts;
+}
+
+// Wait for DDS discovery so a single volatile publish is not dropped.
+bool wait_for_connection(const std::shared_ptr<rclcpp::Node> & node)
+{
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (node->count_publishers(kWallTopic) > 0 && node->count_subscribers(kWallTopic) > 0) {
+      rclcpp::spin_some(node);
+      return true;
+    }
+    rclcpp::spin_some(node);
+  }
+  return false;
+}
+}  // namespace
+
+TEST_F(ModelPlanningFactorIDIntegrationTest, PublishesLabeledVirtualWalls)
+{
+  MarkerArray::ConstSharedPtr received;
+  auto sub = node_->create_subscription<MarkerArray>(
+    kWallTopic, rclcpp::QoS{1}, [&](MarkerArray::ConstSharedPtr msg) { received = msg; });
+  ASSERT_TRUE(wait_for_connection(node_));
+
+  // Slowdown run at x=1..2, then stop at x=3 held for >1s.
+  TrajectoryPoints trajectory;
+  trajectory.push_back(make_point(0.0, 0.0, 5.0f, 0.0f));
+  trajectory.push_back(make_point(0.5, 1.0, 3.0f, -1.0f));
+  trajectory.push_back(make_point(1.0, 2.0, 1.0f, -1.0f));
+  trajectory.push_back(make_point(1.5, 3.0, 0.0f, 0.0f));
+  trajectory.push_back(make_point(2.0, 4.0, 0.0f, 0.0f));
+  trajectory.push_back(make_point(3.0, 5.0, 0.0f, 0.0f));
+  TrajectoryModifierData data;
+  data.candidate_index = 0U;
+
+  EXPECT_EQ(plugin_->process(trajectory, data), ProcessingResult::Unchanged);
+
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (!received && std::chrono::steady_clock::now() < deadline) {
+    rclcpp::spin_some(node_);
+  }
+  ASSERT_TRUE(received);
+
+  const auto texts = collect_wall_texts(received);
+  EXPECT_NE(std::find(texts.begin(), texts.end(), "diffusion_planner(stop)"), texts.end());
+  EXPECT_NE(std::find(texts.begin(), texts.end(), "diffusion_planner(slow_down)"), texts.end());
+}
+
+TEST_F(ModelPlanningFactorIDIntegrationTest, NonPrimaryCandidateDoesNotPublishWalls)
+{
+  MarkerArray::ConstSharedPtr received;
+  auto sub = node_->create_subscription<MarkerArray>(
+    kWallTopic, rclcpp::QoS{1}, [&](MarkerArray::ConstSharedPtr msg) { received = msg; });
+  ASSERT_TRUE(wait_for_connection(node_));
+
+  TrajectoryPoints trajectory;
+  trajectory.push_back(make_point(0.0, 0.0, 3.0f, 0.0f));
+  trajectory.push_back(make_point(1.5, 3.0, 0.0f, 0.0f));
+  trajectory.push_back(make_point(2.5, 4.0, 0.0f, 0.0f));
+  trajectory.push_back(make_point(3.5, 5.0, 0.0f, 0.0f));
+  TrajectoryModifierData data;
+  data.candidate_index = 1U;
+
+  EXPECT_EQ(plugin_->process(trajectory, data), ProcessingResult::Unchanged);
+  // Factors are still produced for every candidate; only walls are restricted.
+  EXPECT_FALSE(plugin_->get_planning_factors().empty());
+
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+  while (std::chrono::steady_clock::now() < deadline) {
+    rclcpp::spin_some(node_);
+  }
+  EXPECT_FALSE(received);
 }

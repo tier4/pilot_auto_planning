@@ -14,6 +14,8 @@
 
 #include "autoware/trajectory_modifier/trajectory_modifier_plugins/model_planning_factor_id.hpp"
 
+#include <autoware/motion_utils/trajectory/trajectory.hpp>
+
 #include <autoware_internal_planning_msgs/msg/safety_factor_array.hpp>
 
 #include <memory>
@@ -33,6 +35,8 @@ void ModelPlanningFactorID::apply_params(const TrajectoryModifierParams & params
 void ModelPlanningFactorID::on_initialize(const TrajectoryModifierParams & params)
 {
   init_planning_factor_interface("diffusion_planner");
+  virtual_wall_pub_ = make_publisher<visualization_msgs::msg::MarkerArray>(
+    "~/model_planning_factor_id/virtual_wall", rclcpp::QoS{1});
   apply_params(params);
 }
 
@@ -43,7 +47,8 @@ void ModelPlanningFactorID::update_params(const TrajectoryModifierParams & param
 
 void ModelPlanningFactorID::add_detected_factors(const TrajectoryPoints & traj_points)
 {
-  const auto result = utils::detect_planning_factors(traj_points, detection_config_);
+  last_detection_ = utils::detect_planning_factors(traj_points, detection_config_);
+  const auto & result = last_detection_;
 
   if (params_.enable_stop && result.stop) {
     const auto & stop = *result.stop;
@@ -61,13 +66,67 @@ void ModelPlanningFactorID::add_detected_factors(const TrajectoryPoints & traj_p
   }
 }
 
-ProcessingResult ModelPlanningFactorID::process(
-  TrajectoryPoints & traj_points, [[maybe_unused]] TrajectoryModifierData & input)
+void ModelPlanningFactorID::add_virtual_walls(const TrajectoryPoints & traj_points)
 {
+  using autoware::motion_utils::VirtualWall;
+  using autoware::motion_utils::VirtualWallType;
+
+  // Factor poses are base_link poses; shift the wall to the vehicle front like other modules.
+  const double front_offset = context_ ? context_->vehicle_info.max_longitudinal_offset_m : 0.0;
+  const bool is_driving_forward =
+    autoware::motion_utils::isDrivingForward(traj_points).value_or(true);
+
+  auto make_wall = [&](
+                     const geometry_msgs::msg::Pose & pose, const char * detail, const char * ns,
+                     const VirtualWallType style) {
+    VirtualWall wall;
+    wall.pose = pose;
+    wall.text = kWallModuleName;
+    wall.detail = detail;
+    wall.ns = ns;
+    wall.style = style;
+    wall.longitudinal_offset = front_offset;
+    wall.is_driving_forward = is_driving_forward;
+    return wall;
+  };
+
+  if (params_.enable_stop && last_detection_.stop) {
+    virtual_wall_creator_.add_virtual_wall(make_wall(
+      last_detection_.stop->stop_pose, kStopWallDetail, kStopWallNamespace, VirtualWallType::stop));
+  }
+  if (params_.enable_slowdown && last_detection_.slowdown) {
+    virtual_wall_creator_.add_virtual_wall(make_wall(
+      last_detection_.slowdown->start_pose, kSlowdownWallDetail, kSlowdownWallNamespace,
+      VirtualWallType::slowdown));
+  }
+}
+
+void ModelPlanningFactorID::publish_virtual_walls()
+{
+  if (!virtual_wall_pub_) {
+    return;
+  }
+  // Always publish: with no walls queued this emits DELETE markers for stale walls.
+  virtual_wall_pub_(virtual_wall_creator_.create_markers(now()));
+}
+
+ProcessingResult ModelPlanningFactorID::process(
+  TrajectoryPoints & traj_points, TrajectoryModifierData & input)
+{
+  const bool draw_walls = input.candidate_index == 0U;
+
   if (!enabled_ || traj_points.empty()) {
+    if (draw_walls) {
+      publish_virtual_walls();
+    }
     return ProcessingResult::Unchanged;
   }
+
   add_detected_factors(traj_points);
+  if (draw_walls) {
+    add_virtual_walls(traj_points);
+    publish_virtual_walls();
+  }
   return ProcessingResult::Unchanged;
 }
 
