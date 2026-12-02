@@ -166,6 +166,8 @@ option(BUILD_VELOCITY_LIMIT_SIMULATION_TESTS
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
+  find_package(ament_cmake_gtest REQUIRED)
+  find_package(ament_cmake_ros REQUIRED)
   ament_lint_auto_find_test_dependencies()
 
   set(NODE_TEST_SOURCES
@@ -197,6 +199,10 @@ if(BUILD_TESTING)
     autoware_trajectory_optimizer_plugins
     autoware_trajectory_modifier_plugins
     autoware_trajectory_modifier_utils
+  )
+  set(_tm_optimizer_libs
+    autoware_trajectory_optimizer_plugins
+    autoware_trajectory_modifier_utils
     acados_interface_time_seq
   )
 
@@ -213,10 +219,18 @@ if(BUILD_TESTING)
   endif()
 
   if(BUILD_VELOCITY_LIMIT_SIMULATION_TESTS)
+    ament_add_ros_isolated_gtest(test_velocity_limit_simulation
+      tests/test_velocity_limit_simulation.cpp
+      tests/test_velocity_limit_plugin_simulation.cpp
+    )
+    target_link_libraries(test_velocity_limit_simulation
+      ${_tm_plugin_libs}
+      ${_tm_optimizer_libs}
+    )
     # Closed-loop simulations write CSV data here (overridden at run time by the
     # VELOCITY_LIMIT_SIMULATION_OUTPUT_DIR environment variable); the plot test renders it.
     set(VELOCITY_LIMIT_SIMULATION_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/velocity_limit_simulation")
-    target_compile_definitions(test_autoware_trajectory_modifier PRIVATE
+    target_compile_definitions(test_velocity_limit_simulation PRIVATE
       VELOCITY_LIMIT_SIMULATION_OUTPUT_DIR="${VELOCITY_LIMIT_SIMULATION_OUTPUT_DIR}"
     )
     add_test(NAME plot_velocity_limit_simulation
@@ -224,7 +238,7 @@ if(BUILD_TESTING)
         ${VELOCITY_LIMIT_SIMULATION_OUTPUT_DIR}
     )
     set_tests_properties(plot_velocity_limit_simulation PROPERTIES
-      DEPENDS test_autoware_trajectory_modifier
+      DEPENDS test_velocity_limit_simulation
     )
   endif()
 endif()
