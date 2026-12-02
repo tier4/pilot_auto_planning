@@ -2,24 +2,24 @@
 
 ## Scope and assessment
 
-Statically cross-checked on **2026-11-27** against universe
-`55e194d90e590716811d16ca08eb669fea3e2ecd`, including the changes since
-`3b835cbbc0240803a814ac628841d0e56a91aa75`, and the user-selected MPPI-Generic vendor branch
-`perf/GPU-usage-improvements` at `ffbc4432f8957b0413268da6e1580b17336c5f08`.
-The vendor branch was inspected without changing the checkout. **No builds, tests, simulations,
-benchmarks, sanitizers, or profiling were run for this review.**
+Updated on **2026-12-02** using the supplied target-hardware base/candidate results and source at
+planning `226ba3407`, with MPPI-Generic vendor
+`ffbc4432f8957b0413268da6e1580b17336c5f08`. The earlier static review used planning `55e194d90e`.
+**No builds, tests, simulations, benchmarks, sanitizers, or profiling were run by the reviewer.**
+The findings below come from source inspection and read-only analysis of supplied JSON and SQLite
+artifacts. This update changes Markdown documentation only.
 
-This package revision requires the vendor performance recorder, stream-aware NVTX ranges, and
-cooperative output-store APIs. Vendor `main` at `32aaff5`, still checked out during this review,
-does not provide them. Disabling `MPPI_BUILD_PERFORMANCE_BENCHMARKS` does not remove these library
-references; use the compatible vendor revision when building.
+This package requires the vendor performance recorder, stream-aware NVTX ranges, and cooperative
+output-store APIs, including when `MPPI_BUILD_PERFORMANCE_BENCHMARKS` is disabled. Use the compatible
+vendor revision above; the historical vendor `main` revision `32aaff5` lacks these APIs.
 
 The architecture retains persistent CUDA resources and cuFFT plans, batched scene updates,
 cached distance textures, device-side weighting/control updates, and final result download.
 Projection pruning, scalar derivatives, cooperative output stores, and obstacle-axis caching are
-now implemented. Remaining opportunities include overlapping-path traversal, dense map rebuilds,
-sampling/reduction memory access, single-block weighting, and host/debug work. Their priority
-must follow representative measurements; the original projection-first recommendation is historical.
+now implemented. Target measurements show a 48% hairpin median reduction, but only 9% for the
+64-obstacle scene. The next priority is to separate dense-obstacle running cost from map rebuilding,
+then investigate dynamics and sampling. See the [target findings](#target-hardware-findings-2026-12-02),
+[optimization roadmap](#prioritized-recommendations), and [profiling runbook](test/GPU_PROFILING_MEMO.md).
 
 The preserved feedback and later directions in the [requirements inventory](FEATURE_REQUIREMENTS_REVIEW.md)
 record accepted behavior and open decisions. Preserve primary-only processing, all highest-confidence
@@ -37,7 +37,7 @@ transactional history. Percentile normalization and cycle-level ESS adaptation a
 | Exact obstacle axes            | A device-generated 40 KiB sine/cosine cache is retained. The historical static-64 comparison reports 6.65% complete-call median reduction, not a current-head or deployment-wide result. Latest yaw invalidation distinguishes signed zero and invalidates every NaN comparison.                                              |
 | Circle-coordinate scalar calls | Experiment reverted after failing to remove the targeted stores; the current code retains circle arrays.                                                                                                                                                                                                                      |
 | Register cap                   | `--maxrregcount=64` retained; a higher-cap experiment remains deferred for target compatibility.                                                                                                                                                                                                                              |
-| Latest correctness changes     | The constraint publication barrier, partial-rollout support, and yaw comparison have regression source coverage. Their build/test/sanitizer execution and performance remain pending; prior results do not validate these revisions.                                                                                          |
+| Latest correctness changes     | The supplied candidate benchmarks cover five successful scenarios at planning `226ba3407`. Dedicated barrier, partial-block, yaw-invalidation and sanitizer results are still needed; benchmark success does not establish those regression checks. |
 
 The dated sections below are an **experiment history**: “current”, “next”, source matches, and
 validation results within them refer to that experiment's snapshot. Saved binary hashes and manifests
@@ -49,7 +49,121 @@ The final recommendations and practical sequence describe work remaining at the 
 Source links identify supporting files; obsolete line anchors have been removed. The original
 seven-case benchmark is available in the universe `48a3a7223f` snapshot, not in today's replaced
 benchmark file. `I` below means the [CUDA interface](src/first_order_dubins/first_order_dubins_mppi_interface.cu);
-vendor references use the selected `ffbc443` source basis even while the local checkout is on `main`.
+vendor references use the selected `ffbc443` source basis.
+
+## Target-hardware findings (2026-12-02)
+
+### Evidence and comparison scope
+
+The supplied artifacts identify planning **`113c3992a` → `226ba3407`**, with vendor **`ffbc443`
+in both builds**. This comparison measures planning changes on top of the same vendor optimizations;
+it does not isolate cooperative stores or device-only weighting as new candidate gains.
+
+| Property | Matched configuration |
+| --- | --- |
+| GPU | NVIDIA RTX 4000 SFF Ada, 48 SMs, 20 GB, compute capability 8.9 |
+| CPU / OS | Intel Core i9-12900E, 24 logical CPUs; Linux 6.8.0-100-generic |
+| Build | Release, GNU 13.3.0; CUDA compiler 12.8.93, runtime 12080, driver 13020 |
+| CUDA policy | Same flags, including `--maxrregcount=64`; no blanket fast math |
+| Work | 16,384 rollouts × 80 steps × 10 iterations, dt 0.1 s, seed 1 |
+| Sampling | 10 warmup calls, then 100 measured calls per scene; phase timing off |
+| Rollouts | Split dynamics/cost in both; cooperative stores confirmed by trace specialization |
+| Inputs | Matching runtime, cost and vehicle settings |
+
+Artifact roots are local to the supplied machine:
+
+- [Base JSON directory](/home/maximeclement/Downloads/base/mppi_benchmark_results_base/):
+  five files with process suffix `102548`.
+- [Candidate JSON directory](/home/maximeclement/Downloads/cand/mppi_benchmark_results/):
+  five files with process suffix `152581`.
+- [Base trace](/home/maximeclement/Downloads/base/nsys_out/base_hairpin.sqlite), paired with
+  [profile JSON](/home/maximeclement/Downloads/base/profiles/base_json/Hairpin256Cached_1796197816308874429_113802.json).
+- [Candidate trace](/home/maximeclement/Downloads/cand/nsys_out/cand_hairpin.sqlite), paired with
+  [profile JSON](/home/maximeclement/Downloads/cand/profiles/cand_json/Hairpin256Cached_1796199096884610264_156927.json).
+
+The base trace copied into the candidate directory is byte-identical to the original, not a second
+run. The other base profile JSON, process `112222`, is not paired with the provided trace.
+
+### Complete-call latency
+
+These are **unprofiled** warm-call statistics in milliseconds. Reduction is
+`100 × (base median − candidate median) / base median`.
+
+| Scenario | Base median | Candidate median | Reduction | Base p95 | Candidate p95 | Base max | Candidate max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| FreeSpaceCached | 55.615 | 44.437 | 20.1% | 62.278 | 49.004 | 63.411 | 51.916 |
+| Hairpin256Cached | 92.752 | 48.238 | 48.0% | 97.542 | 50.991 | 100.466 | 66.313 |
+| StaticObstacles64Cached | 110.406 | 100.046 | 9.4% | 111.627 | 106.615 | 113.263 | 113.773 |
+| StaticObstacleGeometryUpdates | 75.255 | 63.840 | 15.2% | 81.542 | 65.736 | 88.468 | 70.094 |
+| GridBoundaryCrossings | 94.806 | 82.549 | 12.9% | 96.562 | 84.171 | 101.776 | 87.447 |
+
+All 500 measured calls in each build passed the success gates and completed ten iterations.
+Recorded non-timing sample fields match exactly across paired samples and the separately recorded
+first calls. The files do not contain complete controls/trajectories, so this is not an equivalence proof.
+
+The hairpin median is **1.92× faster**. Dense obstacles remain the slowest supplied scene, and its
+maximum did not improve. In that scene, 100/100 base calls and 53/100 candidate calls exceeded
+100 ms. This is a reference threshold, **not an established application deadline**.
+
+Only one sequential run per build is available; environment notes are empty. Clocks, power,
+temperature and competing activity were not recorded. Candidate free-space quartile medians drift
+from about 42.9 to 46.7 ms. Balanced repeats are needed before assigning confidence to small gains
+or tail changes. Do not pool older development-machine results with this hardware. The separately
+recorded first call is not a full process/CUDA cold-start measurement.
+
+### Warm hairpin GPU attribution
+
+The trace analysis selects the final **20 measured optimizer calls**, starting at the 11th
+`MPPI/prepare_reference` range and including the last call's completion wait. Constructor kernel
+selection, ten warmup calls and teardown are excluded. Each window has 1,800 kernels: 200 launches
+of each of nine families. Both use one observed stream without kernel overlap, so summing durations
+is meaningful for these windows.
+
+| Kernel or group | Base ms/call | Candidate ms/call | Candidate kernel share |
+| --- | ---: | ---: | ---: |
+| `rolloutCostKernel` | 57.411 | 17.617 | 44.3% |
+| `rolloutDynamicsKernel` | 14.084 | 11.120 | 27.9% |
+| Sampling, total | 8.935 | 8.730 | 21.9% |
+| Sampling: `configureFrequencyNoise` | 4.023 | 3.951 | 9.9% |
+| Sampling: `rearrangeNoise` | 1.903 | 1.905 | 4.8% |
+| Sampling: cuRAND `gen_sequenced` | 0.911 | 0.876 | 2.2% |
+| Sampling: cuFFT `regular_fft_c2r` | 0.705 | 0.686 | 1.7% |
+| Sampling: `setGaussianControls` | 1.393 | 1.313 | 3.3% |
+| `minMaxWeightKernel` | 1.836 | 1.731 | 4.3% |
+| `weightedReductionKernel` | 0.644 | 0.597 | 1.5% |
+| **All kernels** | **82.910** | **39.795** | **100%** |
+| Profiled complete-call mean | 90.016 | 46.927 | — |
+
+Sampling subrows are components, not additional time. Profiled means are separate from unprofiled
+medians. Cost accounts for **39.794 ms of the 43.116 ms kernel saving (92.3%)**. Cost duration falls
+69.3%; dynamics falls 21.0%. These observations locate the gain without isolating each source change.
+
+The candidate's approximately 7.13 ms difference between wall time and summed kernels needs further
+decomposition. Host replay ranges total about 2.36 ms/call, preparation 1.05 ms and validation
+0.53 ms. Host ranges can overlap GPU work; do not simply add them to kernel time. The final stream
+wait, about 39.35 ms, primarily waits for already counted GPU work.
+
+- Inter-kernel gaps total about 0.07 ms/call between the first and last warm kernel. CUDA Graphs
+  are a lower priority until another workload demonstrates substantial launch gaps.
+- Warm copies total approximately 0.016 ms/call. H2D payload rises from 81,436 to 84,796 bytes/call;
+  D2H is 1,360 bytes/call. Large transfer-elimination claims are unsupported for this cached scene.
+- Cost uses 64 registers/thread in both traces; dynamics changes from 59 to 60. Recorded zero
+  local-memory allocation does not prove zero local loads/stores or spills. Kernel counters are needed.
+- No map-rebuild kernels appear in warm cached hairpin calls. This trace does not attribute the
+  geometry-update or grid-crossing latency.
+- Nsight Systems 2025.6.3 used software tracing; the unavailable hardware-tracing diagnostic does
+  not invalidate these traces. No target Nsight Compute report was supplied.
+
+### Remaining uncertainty
+
+The analytical soft obstacle penalty scans active obstacles and four ego circles per running-state
+evaluation. At 64 obstacles, the fixed workload implies up to approximately **3.36 billion
+circle/obstacle evaluations per call**, excluding terminal work. This is a source work estimate,
+not a measured instruction count. Dense-obstacle timelines and counters must establish its share.
+
+The [roadmap](#prioritized-recommendations) and [profiling runbook](test/GPU_PROFILING_MEMO.md)
+prioritize that investigation. Dedicated correctness/sanitizer results for the latest synchronization,
+partial-block and yaw-invalidation changes remain outstanding.
 
 ## Execution path and scale
 
@@ -1855,202 +1969,216 @@ performed; builds, tests, sanitizers and profiling remain for user execution usi
 
 ## Prioritized recommendations
 
-The list below retains the original static-review workstreams. Recommendation 1 led to the prepared
-and grouped projection changes assessed above. For the current pruned implementation, the
-derivative-storage and cooperative output-store changes have now been implemented and measured;
-the [controlled store comparison](#controlled-store-comparison-results-2026-11-07) is the primary
-evidence for the latter. The [cost investigation](#cost-local-memory-and-remaining-geometry-2026-11-07)
-above identifies register pressure, circle-array fast-path storage and repeated obstacle orientation.
-The earlier obstacle-axis cache revision passed the supplied correctness/sanitizer checks and showed an
-[obstacle-scene performance gain](#obstacle-axis-cache-performance-results-2026-11-07). The
-[scalar-call circle experiment](#circle-coordinate-scalar-call-experiment-2026-11-09-reverted)
-failed to remove the target stores and was reverted; the register-cap experiment remains deferred
-for 64-register targets.
-The latest constraint barrier, partial-block support, and yaw comparison still need user-run validation; the older pass/timing results do not cover them. Projection traversal and sampling remain further workstreams.
-The remaining workstreams are conditional on their workload and profiling
-evidence. Effort estimates assume an engineer familiar with the package and include implementation
-and regression work: small is roughly 1–3 days, medium roughly 1–2 weeks, large several weeks.
-GPU access and review time are additional dependencies.
-
-### 1. Profile remaining projection work after the retained exact pruning
-
-**Implemented and historically measured.** [`path_tracking_geometry.cuh`](include/mppi/cost_functions/path_tracking_geometry.cuh)
-contains the independent original projector, prepared exhaustive projector, and conservative
-pruned device projector. The [cost caller](include/mppi/cost_functions/dubins/first_order_dubins_bicycle_cost.cu)
-uses groups of eight, with texture/previous-query hints to seed a good candidate. A group is excluded
-only when its conservatively rounded distance lower bound is strictly greater than the best
-computed distance. Equal-distance candidates retain lowest-index ties.
-
-CPU queries remain exhaustive. Device queries also fall back when pruning is disabled, math flags
-are unsupported, bounds are invalid, the path has at most eight segments, or query coordinates are
-outside the supported finite range. In exhaustive operation, one projection per running state on a
-256-point corridor implies about **3.34 billion segment evaluations per ten-iteration cycle**.
-That is an upper-work illustration, not the actual evaluation count of the pruned implementation.
-Hard lateral safety remains active with zero lateral soft weights.
-
-**Remaining work:** overlapping group bounds can still require most segments. Measure representative
-query distributions, candidate counts, bound-build/upload costs, and nearest-texture construction
-before adding a hierarchy or changing group layout. The existing synthetic work-count diagnostic
-is not a production query counter. The texture alone is not an exclusion proof, but its hint can
-improve pruning by finding a close candidate earlier. Prepared deltas and grouped bounds are
-completed steps, not proposals still awaiting implementation.
-
-Further acceleration must preserve finite-segment coverage, endpoint extensions, degenerate
-segments, lowest-index ties, and exact safety decisions. A hierarchy adds storage, build work,
-and traversal divergence. Independent parity and cache-lifecycle checks remain necessary for any
-new implementation. Relevant rows: REF-08, OBJ-03, OBJ-09, VAL-01.
-
-### 2. Reduce dense map rebuild work while retaining conservative coverage
-
-**Confirmed scaling; scene-dependent impact.** The obstacle generator visits all **20,971,520 cells** in the 512 × 512 × 80 volume on a nonempty rebuild and loops over active hypotheses in each cell. At 64 active hypotheses that is up to **1.34 billion box-distance evaluations per rebuild**, before any rollout. Static hypotheses repeat the same distance calculations in all layers. A dynamic cutoff skips inactive hypotheses but still writes the corresponding layers. See [obstacle kernel](include/mppi/cost_functions/dubins/first_order_dubins_distance_map.cu) and [launch](include/mppi/cost_functions/dubins/first_order_dubins_distance_map.cu).
-
-Static-map construction likewise scans each road/drivable segment for each of 1,048,576 cells; 256 segments mean roughly 268 million point-segment evaluations per rebuilt channel ([first_order_dubins_distance_map.cu](include/mppi/cost_functions/dubins/first_order_dubins_distance_map.cu)). Preferred-centerline construction has the same dense structure ([first_order_dubins_distance_map.cu](include/mppi/cost_functions/dubins/first_order_dubins_distance_map.cu)). Both environment grids cover a 153.6 m square, regardless of the smaller area a particular rollout population visits.
-
-Existing caching matters: scene updates are batched; dirty geometry and snapped grid origin control rebuilds; empty obstacles skip the kernel. The ego-local frame is persistent and only recenters after a 32 m coordinate displacement or frame change, not every cycle ([local frame](include/autoware/mppi_optimizer/detail/local_frame.hpp)). Reference/grid movement and prediction changes can nevertheless invalidate caches ([grid update](include/mppi/cost_functions/dubins/first_order_dubins_distance_map.cu), [refresh](include/mppi/cost_functions/dubins/first_order_dubins_distance_map.cu)). Vegetation is an exception to geometry-equality caching: every nonempty `setVegetationPoints` call marks it dirty, even for identical input. Measure cache hits and invalidation reasons before redesigning them.
-
-**Consequence:** changing scenes can have a much larger setup cost than repeated-input benchmarks reveal. Equal-confidence ties increase hypothesis count and therefore map/exact-collision work even when physical object count stays constant.
-
-**Direction and tradeoffs:** separate static-obstacle distance from genuinely moving layers; share identical layers or represent an inactive dynamic tail without computing every box distance again. Preserve the minimum of all active hypotheses. Evaluate tile-level candidate lists with conservative bounds, a retained larger map with an interior update margin, and lazy allocation for disabled channels. Any cropped/adaptive region needs a conservative exact fallback outside it. Coarser resolution or raster approximations change distance errors and broad-phase behavior and require additional clearance analysis; reducing resolution is not a free optimization. The current exact fallback already protects out-of-map obstacle queries ([cost](include/mppi/cost_functions/dubins/first_order_dubins_bicycle_cost.cu)), but its performance must be included.
-
-**Dependencies / effort / risk:** changing-scene and all-ties workloads, cache telemetry, map-query parity near boundaries; medium for static-layer reuse, large for tiled/adaptive maps, medium/high safety risk. Relevant rows: SCN-04, SCN-06, SCN-08, SCN-15–17, OBJ-09, VAL-04. Do not drop tied paths, shorten the approved obstacle horizon, or let zero soft weights disable hard checks.
-
-### 3. Parallelize percentile weighting beyond one CUDA block if profiling confirms its cost
-
-**Confirmed serialization; measured importance unknown.** [The launch](../../../../vendor/mppi_generic_vendor/include/mppi/core/mppi_common.cu) uses exactly one block for the entire rollout population. It performs shared reductions, four radix-histogram passes to select an exact float percentile, exponential weighting, another reduction and normalization. Each radix pass scans the rollout array; histogram updates use shared atomics and one thread chooses the selected bin ([mppi_common.cu](../../../../vendor/mppi_generic_vendor/include/mppi/core/mppi_common.cu)). Equal eligible costs bypass percentile selection. Concentrated float prefixes can concentrate histogram atomics; that is a profiling hypothesis, not an observed stall measurement.
-
-**Consequence:** each iteration has a stage that exposes only one block of GPU parallelism, and the next control update depends on it. The implementation already avoids a host round trip here; adding one would lose that advantage.
-
-**Direction and tradeoffs:** compare the current fused kernel against multi-block partial statistics/histograms with a small final reduction, and against a device selection primitive plus parallel weighting. Reuse scratch buffers and keep results on device. Preserve exact rank selection, signed costs/zeros, all-equal costs, nonfinite exclusion, encoded crash eligibility, normalization bounds, ESS and failure semantics. Multiple kernels and scratch traffic can lose to the current fusion for smaller populations; an approximate histogram would change the MPPI variant and requires a separate decision.
-
-**Dependencies / effort / risk:** isolated timing and cost-distribution cases, then numerical/status regression; medium effort and medium numerical risk. Relevant rows: OBJ-10, WGT-01–07, SMP-06. Renaming or changing unsafe-rollout policy is not part of this performance change.
-
-### 4. Improve control-buffer locality and fuse noise postprocessing before replacing colored noise
-
-**Confirmed access pattern; bandwidth impact needs counters.** The active sampler uses 32,768 length-160 inverse transforms for an 80-step horizon. The plan and buffers are persistent, not recreated per iteration. Each iteration still generates about 5.31 million normal float values, writes reordered noise into the 10 MiB control buffer and launches a separate Gaussian rewrite of that buffer ([sampler](../../../../vendor/mppi_generic_vendor/include/mppi/sampling_distributions/colored_noise/colored_noise.cu)).
-
-Controls are stored `[rollout][time][control]`. The weighted reduction uses `sum_strides=32`: at a fixed loop iteration adjacent reduction threads access rollouts 32 apart. With 160 floats per rollout, their control loads are **20,480 bytes apart**. Within one thread, successive rollout controls are 640 bytes apart. See [reduction](../../../../vendor/mppi_generic_vendor/include/mppi/core/mppi_common.cu) and [interface configuration](src/first_order_dubins/first_order_dubins_mppi_interface.cu). This is poor contiguous access at the instruction level, although caches and reuse across time blocks may reduce actual DRAM traffic.
-
-**Consequence:** sampling and mean update may consume bandwidth and launch time that does not improve the rollout model or objective. The reduction also reuses the same weights across time blocks.
-
-**Direction and tradeoffs:** first fuse reorder/normalization/offset handling with the nominal-or-pure-noise rewrite, preserving the nominal rollout, 1% pure-noise population, per-iteration decay and first-command variance. Then compare tiled reduction or a transposed scratch view against a wholesale storage change. A new layout may help reduction while hurting rollout consumption or cuFFT output conversion; evaluate the whole iteration. Merely reducing FFT length or replacing colored noise with white/IIR noise changes covariance and can affect control quality, so it belongs to a separately evaluated algorithm experiment.
-
-**Dependencies / effort / risk:** sampler statistical regressions, both control dimensions, stride/delay cases and memory transaction measurements; medium effort, medium risk. Relevant rows: SMP-01–05, REF-04, WGT-03. The existing persistent cuFFT plan should be retained.
-
-### 5. Tune rollout execution using representative scenes and measured resource use
-
-**Selection limitations remain; historical measurements use split rollouts.** The constructor chooses combined versus split kernels before the interface has uploaded the current scene. Selection queries device **0**, uses `sharedMemPerBlock`, includes the visualization kernel's shared-memory requirement when judging the combined path, and measures combined then split with synchronized calls ([controller](../../../../vendor/mppi_generic_vendor/include/mppi/controllers/MPPI/mppi_controller.cu)). The interface sets launch dimensions before construction, correctly avoiding the vendor's trivial default dimensions ([I](src/first_order_dubins/first_order_dubins_mppi_interface.cu)).
-
-The split path writes roughly 65 MiB of model outputs and reads them for cost evaluation each iteration; the combined path avoids that materialization but carries dynamics and cost state together. Split cost uses 80-thread blocks; dynamics uses `(32,2,1)`. The model has 27 state entries, including delay queues, and several state operations execute only in the `threadIdx.y == 0` lane. The device step retains three block barriers; `computeDynamics` now calculates six scalar derivatives before partitioned stores. `enforceConstraints` additionally synchronizes after the parent clamps, then Y worker zero applies state-aware filters ([model](include/mppi/dynamics/dubins/first_order_dubins_bicycle.cu)). The new constraint barrier is not covered by the older performance results. Padded rollout workers participate in barriers even though their sampler/output accesses are masked.
-
-The package also globally caps registers at 64 ([CMake](CMakeLists.txt)). The historical profiles demonstrate spills/local traffic under that cap; removing the cap is deferred for target compatibility. CUDA-array fetch latency, pruning effectiveness, exact near-collision geometry and register pressure may change the preferred kernel by scene. Cooperative split output stores are already implemented and measured; the benchmark reports kernel/store mode and forces split for either store setting after constructor selection.
-
-**Direction and tradeoffs:** use the existing kernel/store reporting, and add a controlled combined/split comparison after representative scene upload or offline device/profile-specific selection. Query the current CUDA device and account for actual supported opt-in shared memory separately from disabled visualization. Sweep a small set of valid block shapes within the retained 64-register constraint; inspect compiled register/spill counts, occupancy, barrier stalls and global transactions. Consider a specialized one-thread-per-rollout dynamics implementation only after measuring the current cooperative model. Preserve delay queues, state-dependent constraints and all synchronization dependencies.
-
-**Dependencies / effort / risk:** profiling on deployment GPU(s), split/combined parity including near collisions; medium effort, medium/high risk for model/kernel restructuring. Relevant rows: REF-01, REF-03–07, OBJ-01, OBJ-09. Portable architecture selection is a build concern; compiling fewer GPU architectures shortens builds but does not itself speed the selected device kernel.
-
-### 6. Remove avoidable synchronization outside the iteration loop, then assess graph replay
-
-**Confirmed host synchronization sites; impact depends on outstanding work.** The normal controller loop does not download per-iteration costs or means unless raw iteration diagnostics are enabled. It queues the statistics and final mean before one final synchronization ([controller](../../../../vendor/mppi_generic_vendor/include/mppi/controllers/MPPI/mppi_controller.cu)). This should not be described as an unfixed per-iteration host-copy problem.
-
-Outside that loop, `syncDelayStepsToModel` and `syncKinematicLimitsToModel` call `model.setParams` ([I](src/first_order_dubins/first_order_dubins_mppi_interface.cu)). The vendor setter invokes `paramsToDevice()` with its default `synchronize=true`, uploading parameters/ranges and synchronizing ([declaration](../../../../vendor/mppi_generic_vendor/include/mppi/dynamics/dynamics.cuh), [implementation](../../../../vendor/mppi_generic_vendor/include/mppi/dynamics/dynamics.cu)). The interface supplies no explicit controller stream, so the default execution stream is used ([I](src/first_order_dubins/first_order_dubins_mppi_interface.cu), [vendor constructor](../../../../vendor/mppi_generic_vendor/include/mppi/controllers/controller.cuh)). Default-stream coupling with other same-process CUDA users is a deployment hypothesis requiring a trace.
-
-Launch wrappers also call `cudaFuncSetAttribute` for dynamics/combined kernels on each launch despite fixed shapes ([kernel wrappers](../../../../vendor/mppi_generic_vendor/include/mppi/core/mppi_common.cu)).
-
-**Direction and tradeoffs:** combine model updates, upload only dirty parameters, and stage asynchronous copies in storage with a documented lifetime. Configure kernel attributes once per device/configuration. Consider an owned nonblocking execution stream with explicit dependencies and teardown ordering. After measuring host launch gaps, evaluate graph replay of a steady-state iteration/cycle; cuRAND state, cuFFT capture support, library versions, debug mode, pointer lifetime and runtime reconfiguration all need verification. A graph does not reduce the arithmetic or memory volume of the expensive kernels. Do not add streams without preserving upload → map → rollout → weight → control dependencies.
-
-**Dependencies / effort / risk:** Nsight Systems trace and stream/resource ownership audit; small for dirty-update/attribute cleanup, medium/large for stream/graph changes, medium concurrency risk. Relevant rows: INT-13–14, REF-04, PAR-05.
-
-### 7. Treat rollout visualization and logging as separate performance modes
-
-**Confirmed conditional overhead; CSV logging ships enabled.** `enable_debug_trajectory_log=true` in the shipped YAML enables CPU selected/nominal cost reconstruction and synchronous CSV output. The generated/API default is false, and the benchmark explicitly disables logging. Iteration debug and the texture viewer are separate options and default off.
-
-Per-iteration debug downloads the entire 16,384-float cost array and synchronizes in the vendor callback path, then copies 128 complete control sequences and synchronizes again in the interface ([controller](../../../../vendor/mppi_generic_vendor/include/mppi/controllers/MPPI/mppi_controller.cu), [I](src/first_order_dubins/first_order_dubins_mppi_interface.cu)). That is about **144 KiB and two synchronization points per iteration**, plus host reconstruction of up to 128 trajectories per iteration. At 10 iterations, roughly 1,280 debug rollouts are replayed on the CPU ([I](src/first_order_dubins/first_order_dubins_mppi_interface.cu)). The plugin profile leaves iteration debug disabled.
-
-The separate full visualization path, exposed by the interface's `setRolloutVisualizationEnabled` API rather than a generated plugin parameter, selects up to 256 best and 128 worst rollouts, then calls synchronous `cudaMemcpy` once per selected rollout: up to **384 copies of 640 bytes** ([I](src/first_order_dubins/first_order_dubins_mppi_interface.cu), [first_order_dubins_mppi_interface.cu](src/first_order_dubins/first_order_dubins_mppi_interface.cu), [first_order_dubins_mppi_interface.cu](src/first_order_dubins/first_order_dubins_mppi_interface.cu)). This path must not be confused with the already-contiguous 128-rollout iteration capture. CSV logging additionally opens/writes many per-frame files synchronously ([logger](include/autoware/mppi_optimizer/mppi_debug_trajectory_logger.hpp)).
-
-**Consequence:** enabling diagnostics can materially change scheduling and mask the behavior being investigated; low transfer byte counts do not imply low synchronization overhead.
-
-**Direction and tradeoffs:** gather selected rollout controls on device into one contiguous staging buffer, copy once, and capture per-iteration snapshots into a bounded device buffer for a final asynchronous download. Decimate captures independently from optimization. Move serialization and marker reconstruction to a bounded worker queue with an explicit drop policy; retain cycle IDs, configuration and scene ownership so delayed diagnostics cannot describe a different cycle. More buffering consumes memory, and diagnostic results arrive later. Keep failure counts/reasons available on the normal path.
-
-**Dependencies / effort / risk:** separately profile each debug mode, immutable snapshots and queue lifetime; small/medium for gathered copies, medium for asynchronous diagnostics, low/medium risk. Relevant rows: DBG-01–07, INT-13. Do not alter control or execution history to accommodate visualization.
-
-### 8. Reduce CPU critical-path work before attributing all cycle time to the GPU
-
-**Confirmed redundant replay and optional host costs.** The vendor smooths and projects the control sequence, then computes its state trajectory; the interface discards that smoothed sequence, restores the already-downloaded raw device mean, computes states, constrains controls and computes states again ([controller](../../../../vendor/mppi_generic_vendor/include/mppi/controllers/MPPI/mppi_controller.cu), [I](src/first_order_dubins/first_order_dubins_mppi_interface.cu)). Generic postprocessing, dynamics projection, and a velocity profile that actually lowers an acceleration command can cause further replay ([I](src/first_order_dubins/first_order_dubins_mppi_interface.cu)). The interface comment mentioning a vendor “zero-state constraint pass” is stale: the current vendor uses an evolving state. The duplicate/discarded work remains real, but that old correctness explanation should not motivate a new change.
-
-Vegetation is another host boundary: a full 1,024² distance field is allocated/computed by CPU row/column transforms and copied into staging before a 4 MiB H2D upload and channel-write kernel ([map code](include/mppi/cost_functions/dubins/first_order_dubins_distance_map.cu)). Every nonempty vegetation setter call sorts/uploads local point positions and marks the field dirty, including identical input; this can recur on every cycle when vegetation is enabled. The uploader waits before reusing pinned storage and may grow its device allocation. Near-contact GPU checks search the sorted list by x before testing the inflated footprint. Vegetation is disabled in the shipped profile, so include these costs only for enabled workloads. CPU final validation scans geometry analytically and can add up to 79 × 99 = **7,821 intermediate poses** at interpolation setting 100 for an 80-point output ([validator](include/autoware/mppi_optimizer/detail/trajectory_validator.hpp)).
-
-Selected and nominal cost reconstruction is conditional on CSV logging (enabled in the shipped YAML) ([I](src/first_order_dubins/first_order_dubins_mppi_interface.cu)). The interface formats a detailed cost string before its INFO call, and records `total_ms` before that log call, fallback handling and plugin publication ([I](src/first_order_dubins/first_order_dubins_mppi_interface.cu)). Thus that timing is neither pure GPU time nor complete publication latency.
-
-**Direction and tradeoffs:** add a vendor finalization policy/hook so this interface can request the unsmoothed device result and perform one authoritative constrained replay, while retaining default vendor behavior for other clients. Avoid dirtying unchanged vegetation and reuse sort/EDT scratch memory; consider GPU EDT only if enabled deployments show a host bottleneck. Guard expensive log formatting by the configured log level and measure validation separately. An exact CPU spatial index may help validation before a GPU rewrite; moving small final-validation workloads to the GPU adds transfer/synchronization and common-mode implementation risk.
-
-**Dependencies / effort / risk:** host phase timings and unchanged final controls/states; small/medium for replay/logging cleanup, medium/large for EDT/validation redesign, medium safety risk. Relevant rows: OUT-08–10, VAL-01–04, DBG-03, SCN-12. Interpolation is an accepted optional check; reducing it for speed is a product setting decision, not an invisible optimization.
-
-### 9. Avoid spending the remaining iteration budget after an unrecoverable cycle failure
-
-**Confirmed wasted work on a conditional path.** Any iteration with no eligible rollout or invalid normalization rejects the entire cycle, even if later iterations recover. However, that decision is checked only after all iterations have completed and their statistics are downloaded ([controller](../../../../vendor/mppi_generic_vendor/include/mppi/controllers/MPPI/mppi_controller.cu)). Under the present policy, later work cannot make the candidate publishable.
-
-**Consequence:** difficult or impossible scenes can incur nearly a full optimization cost before returning the accepted upstream fallback. Such cases can matter more to tail latency than free-space means.
-
-**Direction and tradeoffs:** add a device failure latch so subsequent rollout/weight/update work can safely become a no-op while preserving the first failure and restoring the seed. An ordinary early return must not strand other threads at a barrier. Library cuRAND/cuFFT work cannot be assumed to obey a custom latch; avoiding those launches may require a host check, supported conditional graph execution, or another design. Compare their cost against the benefit before adding per-iteration synchronization. Define what subsequent debug snapshots and RNG advancement should mean. Per-rollout early termination after collision is a separate optimization: it changes raw unsafe-cost diagnostics and split-kernel opportunities and needs its own contract.
-
-**Dependencies / effort / risk:** failure-heavy profiles, DBG diagnostics requirements, WGT-07/VAL-06 preserved; medium/large effort and medium/high control-flow risk. It must not silently turn “any failed iteration rejects” into “last iteration decides,” or change whether unsafe rollouts are eligible.
-
-### 10. Make computational budgets explicit before scaling capacity or changing optimizer quality
-
-**Confirmed fixed dimensions; optional policy-dependent optimization.** The horizon and rollout count are compile-time constants; iterations are configurable. Hypothesis capacity is still 64, and every tied highest-confidence path consumes a slot ([I](src/first_order_dubins/first_order_dubins_mppi_interface.cu), [prediction selection/count](include/autoware/mppi_optimizer/predicted_objects_obstacles.hpp)). Increasing that limit increases geometry buffers, per-block map staging, map-construction loops and exact-collision work. It is not simply a harmless host-vector resize.
-
-Near obstacles or map edges, rollout safety calls exact geometry after a conservative distance-field broad phase ([cost](include/mppi/cost_functions/dubins/first_order_dubins_bicycle_cost.cu)). More unsafe samples, more tied paths, changed first-command exploration or out-of-map poses can increase this work; the size of that effect is unknown without counters. Never remove exact checks merely because the texture generally agrees with them.
-
-**Direction and tradeoffs:** define deployment deadline, target GPU, allowable diagnostic load and required hypothesis coverage. If exact implementation optimizations are insufficient, evaluate a small set of rollout-count/iteration profiles and objective-quality gates. Adaptive stopping or smaller populations can reduce cost but change convergence, risk of no eligible solutions, and the quality of first controls. Keep the accepted 80-step/0.1 s time contract unless separately approved. Capacity expansion should follow spatial/map acceleration work and a storage design with explicit overflow behavior. Primary-only processing remains the current scope; allocating a separate controller per secondary candidate is not part of this plan.
-
-**Dependencies / effort / risk:** a quality/latency evaluation plan and decisions on SCN-04; medium to large effort, high behavioral risk if sample budgets change. Relevant rows: INT-02, SCN-04/08, REF-01, SMP-05, WGT-01–07. Exact sampling/geometry optimizations can proceed before those policy decisions.
-
-## Measurement plan and missing performance cases
-
-The standalone harness now provides optional host timings, CUDA events, map-rebuild counts, and separate split dynamics/cost ranges. Events are collected after the final synchronization. The retained optimizations have historical measurements; the latest constraint/synchronization changes need user-run validation and a refreshed performance baseline. The cases below describe broader coverage needs. Do not insert a synchronization after every measured phase into the production baseline. CPU launch-range duration is not GPU kernel duration.
-
-Record end-to-end time from the primary candidate's processing entry to selected output/publication, together with scene preparation, map build, each sampling/rollout/weight/reduction phase, download wait, host replay, validation and debug serialization. Separate first initialization, parameter/route/map-reset cycles, conditional skips, normal warm cycles and failure/fallback cycles. Initialization occurs before collision gating, so first-ready skipped cycles can pay setup and constructor kernel-selection costs. Record active GPU, clock/power state, build flags, vendor/package revisions, kernel choice, profile, iteration count, seed, debug options and concurrent same-process GPU clients. Report distributions and deadline misses; an average alone is insufficient.
-
-The original coverage matrix below is partly addressed by the new harness: stationary-object counts/geometry updates, cached straight/hairpin cases, snapped-grid crossings, and no-eligible-rollout rejection are covered. Moving/tied predictions, deployment profiles, closed-loop history and the other dimensions remain incomplete; see the [current scenario inventory](test/PERFORMANCE_BENCHMARKS.md#scenarios-and-workload-checks).
-
-| Missing or weakly represented case                                                       | What it distinguishes                                                                             |
-| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Real product vehicle and parameter profile, 10 iterations, ROS plugin path               | Synthetic interface latency versus deployment latency and selected-output quality                 |
-| Advancing timestamps and changing object poses/predictions each cycle                    | Obstacle map rebuild cost hidden by identical-input caching                                       |
-| 1/16/64 hypotheses; all tied paths; 65-hypothesis rejection                              | Map/collision scaling and explicit capacity failure; count paths separately from physical objects |
-| Static-only, moving-only, mixed, and dynamic cutoff transitions                          | Potential static-layer reuse and time-tail savings                                                |
-| Straight/hairpin/self-near/degenerate corridors, 2/80/256 points                         | Exact projection scaling, tie behavior and acceleration-structure correctness                     |
-| Snapped-grid boundary crossing, local-frame recenter, out-of-map rollouts                | Cache invalidation bursts and exact-fallback frequency                                            |
-| Dense near-contact scenes, zero soft weights with hard checks enabled                    | Broad-phase hit rate, exact geometry cost and safety coverage                                     |
-| All eligible, sparse eligible, no eligible, nonfinite and equal-cost populations         | Single-block weighting behavior and failed-iteration tail latency                                 |
-| Debug off; iteration capture; full rollout visualization; CSV; texture viewer separately | Diagnostic synchronization and CPU overhead                                                       |
-| Vegetation absent/identical nonempty/changing; validation substeps 1/4/100               | CPU EDT/upload and validation scaling                                                             |
-| Split/combined kernels, block shapes, register caps, target GPU and co-running workloads | Occupancy, spills, memory transactions, default-stream interference and deployment portability    |
-
-The historical benchmark's `completedOptimization` helper did not require `validation.isValid()` or successful plugin application. The current harness requires validated, unrejected output in successful cases and the expected rejection in its infeasible case, but does not exercise closed-loop/plugin application. Neither harness has a universal latency regression threshold. Preserve functional/parity tests and stable workload counters; use hardware-specific performance baselines. Reducing sample counts or changing geometry semantics requires a separate quality decision.
-
-Use a timeline profiler first to identify GPU/CPU gaps and the largest phases, then kernel counters on the identified kernels. Counter collection changes execution timing; retain an unprofiled baseline. In particular, measure map rebuild counts, projection segment evaluations, exact-collision fallback counts, hypothesis count, eligible fraction, and debug copy counts alongside time. Avoid interpreting the current INFO `total_ms` as either kernel time or the complete scheduling budget.
-
-## Practical sequence and decisions
-
-1. Have the user validate the latest package/vendor pair, including collective constraints, partial rollout blocks, and yaw invalidation. Refresh the eight-scene latency/phase baseline with the retained pruning, scalar derivatives, cooperative stores, and axis cache; record actual binary identities and build settings.
-2. Keep the failed circle-coordinate experiment reverted and retain the 64-register cap. Re-rank remaining costs from that baseline instead of repeating completed projection or derivative work.
-3. Investigate overlapping-path traversal, sampling/reduction access, exact-contact local traffic, changing-scene maps, and host finalization as separate experiments. Preserve diagnostics and complete outputs when evaluating equivalence.
-4. Extend measurements to the deployment GPU/product configuration, actual logging settings, moving/tied hypotheses, vegetation, and ROS publication path. Historical synthetic gains do not establish the deployment deadline.
-5. Assess owned streams, graph replay, and failure-latch execution once buffers and launches are stable. Preserve reset, teardown, debug, failure, and history semantics.
-6. Consider higher capacity or changed rollout/iteration budgets only with explicit quality criteria and the required policy decisions.
-
-The few decisions that materially change this sequence are: **the deployment latency/GPU budget**, **whether 64 hypotheses must be exceeded while retaining every highest-confidence tie**, **which diagnostics must be available every cycle**, and **whether changes to weighting/eligibility or optimizer sampling budgets are authorized**. Prediction-age policy (SCN-07) affects representative scene preparation; engage/final-output policy (OUT-06, VAL-11) affects the output-quality gate. None of these requires postponing profiling or exact implementation optimizations.
+This is the active plan as of 2026-12-02. Dated experiments above remain historical evidence.
+Use planning `226ba3407` / vendor `ffbc443` as the next baseline. Change one mechanism per
+experiment, retain fixed optimizer work, and evaluate complete-call latency as well as kernel time.
+
+### Priority and decision gates
+
+| Order | Workstream | Evidence and gate | Proposed first experiment |
+| --- | --- | --- | --- |
+| 0 | Reproducibility and missing profiles | Single runs; only hairpin has a timeline | Balanced latency repeats, dense-obstacle/update timelines, targeted kernel counters |
+| 1 | Analytical obstacle cost | Static-64 median 100.046 ms; repeated obstacle/circle arithmetic in source | Cache invariant soft-penalty transforms, then conservative zero-contribution rejection if counters support it |
+| 2 | Dynamics and sampling | Hairpin: 11.120 and 8.730 ms/call respectively | Tune the measured limiter in dynamics; remap sampling accesses and assess a reorder/control fusion |
+| 3 | Map updates | Geometry updates 63.840 ms; crossings 82.549 ms, attribution missing | Optimize only after rebuild counts and kernel durations identify the dominant map |
+| 4 | Remaining projection | Hairpin cost still 17.617 ms; overlap behavior unmeasured on target | Measure actual candidate work before changing group layout or adding a hierarchy |
+| 5 | Host finalization | 7.13 ms wall/kernel residual; three replay ranges total 2.36 ms | Identify redundant replay and dependency waits on the critical path |
+| 6 | Weighting, reduction, launch overhead | 1.731 ms weighting, 0.597 ms reduction; warm kernel gaps 0.07 ms | Defer unless simpler wins are exhausted or another workload changes the ranking |
+
+Orders 2–4 may change after profiling. The table describes hypotheses, not promised speedups.
+For scale, halving candidate hairpin sampling would save at most about 4.37 ms of its measured
+46.93 ms profiled call if everything else stayed unchanged. Halving reduction would save only
+0.30 ms. Whole-call results determine whether an experiment is worth retaining.
+
+### 0. Establish the next baseline and correctness gate
+
+First collect the compact matrix in the [profiling memo](test/GPU_PROFILING_MEMO.md). Preserve binary
+and shared-library hashes, configure-time revisions, dirty state, profiles, tool versions and
+environment conditions. Re-run both old variants only if needed to firm up the historical comparison;
+future experiments should compare directly with the current candidate.
+
+Before accepting new performance changes, obtain the existing regression and sanitizer results
+for collective constraints, partial rollout blocks and yaw invalidation. The supplied five successful
+benchmarks do not cover these edge cases. Keep the failed circle-scalar experiment reverted and the
+64-register cap as the default; changing the cap needs an isolated resource/latency experiment and
+target compatibility evidence.
+
+### 1. Reduce repeated analytical obstacle work
+
+Source: [soft obstacle cost](include/mppi/cost_functions/dubins/first_order_dubins_bicycle_cost.cu),
+particularly `softViolationToClosestObstacleAnalytical`. The distance texture does not replace
+this anisotropic soft-penalty calculation. The existing exact-axis cache serves exact collision
+geometry; it does not eliminate the repeated trigonometry in this soft loop.
+
+1. Attribute `StaticObstacles64Cached` cost time with Nsight Systems and then Nsight Compute.
+   Compare 16 versus 64 obstacles; inspect instruction mix, special-function activity, divergence,
+   memory transactions and source-correlated local traffic.
+2. If repeated transforms dominate, precompute obstacle/timestep orientation and other invariant
+   coefficients once per scene update. Reuse a cache only if it reproduces the required arithmetic:
+   exact-axis `cosf/sinf` values are not automatically interchangeable with soft-loop `__sincosf`.
+   Include added upload/cache generation in changing-scene latency.
+3. If many obstacles contribute exactly zero, derive a conservative rejection bound before the
+   four-circle evaluation. Start with a cheap bound; add spatial candidate lists or a hierarchy
+   only if measured rejection rates justify construction and traversal costs.
+4. Retain exact evaluation for all survivors and unsupported/uncertain bounds. Preserve the
+   maximum-violation result, cutoffs, prediction time indexing, all highest-confidence ties and
+   independent hard collision checks.
+
+Acceptance: compare GPU/host costs, eligibility and safety statuses at cutoff/near-contact boundaries,
+rotated boxes, moving/tied predictions and cache invalidation; compare complete controls/trajectories
+under fixed seeds. Require a repeatable dense-scene gain without a material update-scene regression.
+Dropping hypotheses, disabling penalties or reducing iteration count is a different quality decision.
+
+### 2. Improve dynamics and sampling using counters
+
+Dynamics source: [bicycle model](include/mppi/dynamics/dubins/first_order_dubins_bicycle.cu) and
+[vendor rollout kernels](../../../../vendor/mppi_generic_vendor/include/mppi/core/mppi_common.cu).
+The 65 MiB output buffer per iteration creates substantial logical write/read traffic, but its size
+does not establish DRAM saturation. Cost consumes those outputs after dynamics.
+
+Measure achieved occupancy, eligible warps, barrier stalls, shared-memory conflicts, special-function
+utilization, cache hit rates and DRAM traffic. Change block/worker shape or data reuse only against
+the observed limiter. A mixed-scene split/combined experiment is possible, but include spills and
+complete-call latency; the benchmark currently forces split execution. Never remove the constraint
+publication barrier merely to improve timing. Partial workers must still reach required collectives.
+Validate all supported worker shapes, constraints, partial blocks and combined/split parity.
+
+Sampling source: [colored noise](../../../../vendor/mppi_generic_vendor/include/mppi/sampling_distributions/colored_noise/colored_noise.cu).
+The current trajectory-oriented thread mapping accesses time/frequency-contiguous data with strides.
+First inspect `configureFrequencyNoise` and `rearrangeNoise` transactions. Prototype a mapping that
+assigns neighboring lanes to contiguous data, with the corresponding indexing/grid changes. Then
+consider combining reordering with Gaussian control rewriting to remove an intermediate pass.
+
+Preserve RNG draw assignment/order, offset and decay, spectrum, standard deviation, nominal/pure-noise
+rollouts and control layout. Check fixed-seed samples and optimizer outputs; if numerical order changes,
+also validate covariance/spectral properties under an explicitly reviewed tolerance. cuFFT itself costs
+only about 0.69 ms/call here; replacing the noise model is not justified by this evidence.
+
+### 3. Reduce measured map-rebuild costs
+
+Source: [distance maps](include/mppi/cost_functions/dubins/first_order_dubins_distance_map.cu) and
+[runtime updates](src/first_order_dubins/first_order_dubins_mppi_interface.cu).
+Compare `StaticObstacles16Cached` with `StaticObstacleGeometryUpdates` (16 obstacles with one
+geometry change), then `GridBoundaryCrossings`. Count which maps rebuild and attribute their time.
+Cached hairpin results cannot supply this answer.
+
+If the obstacle map dominates, investigate repeated static geometry across its 80 time slices.
+A low-risk experiment computes one identical static slice and replicates it while preserving the
+existing texture representation. A static-only 2D path could remove more work/storage after query
+equivalence is established. Measure both map generation and extra copy costs.
+
+Separating mixed static/dynamic fields needs a numerical argument:
+`interpolate(min(A, B))` is not generally equal to
+`min(interpolate(A), interpolate(B))`. Do not silently change collision margins or filtering.
+Preserve temporal indexing, texture boundaries and exact fallback behavior.
+
+For border/nearest-segment maps, optimize the measured expensive search or dirty update first.
+Retaining a snapped grid longer is permissible only with conservative coverage and existing
+out-of-map fallback. Validate boundary crossings, the 32 m frame recenter, object motion/removal,
+empty transitions and preferred-centerline changes.
+
+### 4. Optimize projection only where work counts justify it
+
+Source: [projection helpers](include/mppi/cost_functions/path_tracking_geometry.cuh).
+Prepared deltas, groups of eight and hints are already implemented. Measure hairpin,
+`OverlappingProjectionGroups`, `ShortProjectionPath` and reference updates. The short path still
+has the full 80-step horizon; `TightCorridor256Cached` refers to 256 border segments, not a
+256-point reference path.
+
+Use a separate diagnostic run to count tested groups/segments and fallback reasons. Instrumentation
+must not contaminate headline latency. If overlapping bounds force nearly exhaustive scans, compare
+alternative grouping or a small hierarchy, including build/upload overhead and register pressure.
+Keep directed rounding, strict-greater pruning, lowest-index ties, supported finite ranges and
+exhaustive fallback. Hints are candidate seeds, not exclusion proofs. Retain adversarial numerical,
+self-overlap and safety-boundary parity tests; blanket fast math is incompatible with this proof.
+
+### 5. Shorten the host critical path and assess deployment behavior
+
+Sources: [interface](src/first_order_dubins/first_order_dubins_mppi_interface.cu),
+[vendor controller](../../../../vendor/mppi_generic_vendor/include/mppi/controllers/MPPI/mppi_controller.cu)
+and [plugin](src/trajectory_mppi_optimizer.cpp).
+
+Correlate host preparation, final wait, replay and validation with GPU execution before assigning the
+7.13 ms residual to CPU work. Cumulative process CPU time includes other threads and driver activity;
+it is not a critical-path measurement. If a replay result is discarded before the unsmoothed sequence
+is restored, make that pass optional at the relevant API boundary. Preserve final state reconstruction,
+post-step timing, engage/profile processing, validation and transactional history.
+
+Consolidating unchanged parameter uploads or dependency waits may be worthwhile if exposed by a
+timeline. Ordinary per-iteration host weight/mean synchronization has already been removed.
+An owned CUDA stream or graph replay needs separate evidence of interference/launch starvation,
+plus reset, map-update, cuRAND/cuFFT, debug and failure compatibility.
+
+Measure the actual plugin path separately: production can select kernels at startup, uses history
+and its own profiles, and may enable logging/visualization absent from the benchmark. Evaluate
+diagnostic modes separately before deciding which must run every cycle. A standalone improvement
+does not establish a ROS end-to-end deadline.
+
+### 6. Deferred and conditional work
+
+- **Exact weighting:** the single-block percentile/ESS work is measurable but only 1.73 ms/call
+  on cached hairpin. A parallel exact selection/reduction experiment must preserve eligibility,
+  rank/tie handling, equal/nonfinite-cost behavior and cycle-level ESS adaptation. Avoid host round trips.
+- **Weighted reduction:** inspect strided transactions before changing tiling. Preserve reduction
+  semantics or explicitly validate numerical differences. Do not reuse the older 128-SM occupancy
+  argument on this 48-SM target.
+- **Failed cycles:** a device-side abort latch could avoid later iterations after no eligible rollouts,
+  if production frequency warrants it. It changes RNG advancement/history and diagnostic counts;
+  validate those semantics and report it as failure-path work reduction, not a fixed-work speedup.
+- **Budgets/quality:** fewer rollouts/steps/iterations, altered weighting, geometry approximation or
+  dropped prediction ties require separate quality criteria and authorization. They are outside this
+  semantics-preserving optimization plan.
+
+## Measurement plan and acceptance criteria
+
+Follow [GPU_PROFILING_MEMO.md](test/GPU_PROFILING_MEMO.md) for commands and artifact requirements.
+Use four balanced baseline/experiment rounds initially, 10 warmup and 100 measured calls per scene.
+Compare per-round median and p95; keep sample order and maxima visible. Estimate uncertainty over
+independent runs rather than treating 100 temporally correlated samples as independent replicates.
+Collect more rounds if the observed gain is comparable to run-to-run variability.
+
+Accept an experiment only when:
+
+1. Workload, profiles, kernel mode and instrumentation match, and all expected outcomes pass.
+2. Its mechanism is supported by counters or timeline changes, and complete-call improvement
+   repeats across run order. A faster isolated kernel with slower full calls is not a win.
+3. Correctness tests relevant to the changed code pass; barrier/memory changes also receive the
+   appropriate sanitizer checks. Compare controls, trajectories, costs and safety flags, not just JSON summaries.
+4. Relevant cached, changing, near-contact and failure cases show no unexplained regression.
+   Decide any acceptable latency/quality tradeoff explicitly; there is no universal threshold yet.
+5. The result records source/binary identities, raw samples, profiles, environment and rejected alternatives.
+
+Still missing from current target evidence are genuinely moving obstacles, multiple tied predictions,
+vegetation updates, deployment vehicle/history settings and the ROS publication path. Add representative
+fixtures or integration captures after the existing matrix has localized the main costs. Do not label
+the existing static geometry-update scene as moving-prediction coverage.
+
+## Practical sequence and deliverables
+
+1. **Measurement pass:** confirm latest correctness evidence; repeat latency; collect dense/update
+   timelines and selected cost/dynamics/sampling counters. Deliver one phase table per scene and
+   a ranked list of measured limits.
+2. **First implementation experiment:** choose analytical obstacle caching/rejection if confirmed;
+   otherwise choose the largest attributable cost. Deliver a small independent change with its
+   parity evidence and balanced full-call comparison.
+3. **Second experiments:** dynamics/sampling, then map/projection work as the measurements dictate.
+   Re-profile after a retained change because the bottleneck can move.
+4. **Integration pass:** measure actual profiles, history, diagnostics and co-running workloads;
+   compare full-cycle p95/tail behavior with the agreed application budget.
+
+The next measurement pass does not depend on setting a final deadline. Before deployment acceptance,
+agree on the end-to-end latency/GPU budget, required diagnostic modes and supported scene envelope.
+No new implementation or profiling has been performed as part of this documentation update.
 
 ## Claims this review does not carry forward
 
-- No normal per-iteration host weight/mean transfer remains to remove; that optimization already exists.
-- cuFFT plans and main CUDA buffers are not allocated afresh every iteration.
-- Cost setters do not independently rebuild every map during a batched scene update.
-- Empty obstacle scenes do not run the dense obstacle-map kernel.
-- The local coordinate origin does not move with every ego movement.
-- The nearest-segment texture alone does not prove search coverage. Conservative group bounds now prune GPU queries; exhaustive fallbacks and the CPU scan remain.
-- Zero soft weights do not authorize disabling hard safety geometry.
-- Final validation cannot replace rollout eligibility, and collision-free weighted contributors do not guarantee a collision-free mean trajectory.
-- Passing the current synthetic validation gates does not demonstrate deployment deadlines, closed-loop safety, or a measured speedup for an unimplemented proposal.
+- Per-iteration host weight/mean transfer, repeated cuFFT-plan allocation and unbatched map setters
+  are not outstanding optimizations; those changes already exist.
+- The base/candidate target comparison does not measure a vendor revision change.
+- Cached hairpin does not identify dense-obstacle, moving-scene or map-rebuild bottlenecks.
+- Zero soft weights do not authorize removing hard safety checks; a collision-free contributor set
+  does not guarantee a collision-free weighted mean.
+- Zero recorded local allocation does not establish zero dynamic local-memory traffic.
+- Profiler wall time, nested NVTX duration and GPU kernel duration are not additive.
+- Successful synthetic validation does not establish full numerical equivalence, closed-loop safety,
+  a production deadline or a speedup for an unimplemented proposal.
