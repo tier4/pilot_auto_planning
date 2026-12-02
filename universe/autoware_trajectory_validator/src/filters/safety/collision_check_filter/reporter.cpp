@@ -14,8 +14,6 @@
 
 #include "reporter.hpp"
 
-#include <rclcpp/logging.hpp>
-
 #include <autoware_internal_planning_msgs/msg/control_point.hpp>
 #include <autoware_internal_planning_msgs/msg/metric_report.hpp>
 #include <autoware_internal_planning_msgs/msg/planning_factor.hpp>
@@ -203,14 +201,8 @@ std::string format_required_acceleration(const std::optional<double> & accelerat
                                   : std::string{"cannot be avoided"};
 }
 
-// "1 DRAC collision" / "2 DRAC collisions"
-std::string format_finding_count(const size_t count, const std::string & noun)
-{
-  return fmt::format("{} {}{}", count, noun, count == 1 ? "" : "s");
-}
-
 // Findings are printed as indented multi-line blocks, separated by a blank line so that a report
-// covering several objects stays readable on a terminal.
+// covering several objects stays readable in the text marker.
 std::string join_findings(const std::vector<std::string> & findings)
 {
   std::string joined{};
@@ -278,8 +270,6 @@ void process_drac_artifacts(
 
   const auto findings_text = join_findings(findings);
   reporter::append_text_marker_message(artifacts.error_msg, findings_text);
-  reporter::log_collision_messages(
-    drac_artifact.risk, format_finding_count(findings.size(), "DRAC collision"), findings_text);
 }
 
 void process_rss_artifacts(
@@ -340,8 +330,6 @@ void process_rss_artifacts(
 
   const auto findings_text = join_findings(findings);
   reporter::append_text_marker_message(artifacts.error_msg, findings_text);
-  reporter::log_collision_messages(
-    rss_artifact.risk, format_finding_count(findings.size(), "RSS violation"), findings_text);
 }
 }  // namespace
 
@@ -433,23 +421,6 @@ void append_text_marker_message(std::string & text, const std::string & message)
   if (!message.empty()) {
     text += message + "\n";
   }
-}
-
-void log_collision_messages(
-  const RiskLevel::_level_type level, const std::string & summary, const std::string & findings)
-{
-  if (findings.empty()) {
-    return;
-  }
-  if (level >= RiskLevel::DANGER) {
-    RCLCPP_ERROR(
-      rclcpp::get_logger("CollisionCheckFilter"), "Not feasible: %s\n\n%s", summary.c_str(),
-      findings.c_str());
-    return;
-  }
-  RCLCPP_DEBUG(
-    rclcpp::get_logger("CollisionCheckFilter"), "Warning: %s\n\n%s", summary.c_str(),
-    findings.c_str());
 }
 
 autoware_internal_planning_msgs::msg::PlanningFactorArray process_collision_artifacts(
