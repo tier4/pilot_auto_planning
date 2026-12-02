@@ -22,11 +22,16 @@
 #include <autoware_internal_planning_msgs/msg/safety_factor.hpp>
 #include <autoware_internal_planning_msgs/msg/safety_factor_array.hpp>
 #include <geometry_msgs/msg/point.hpp>
+#include <unique_identifier_msgs/msg/uuid.hpp>
+
+#include <boost/geometry/algorithms/centroid.hpp>
 
 #include <fmt/core.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -106,21 +111,22 @@ void add_polygon_marker(
 }
 
 autoware_internal_planning_msgs::msg::SafetyFactorArray make_safety_factor_array(
-  const builtin_interfaces::msg::Time & stamp, const CollisionDetail & collision_detail,
-  const std::string & collision_type, double time_resolution)
+  const builtin_interfaces::msg::Time & stamp, const unique_identifier_msgs::msg::UUID & object_id,
+  const double ttc_begin, const double ttc_end,
+  const std::optional<geometry_msgs::msg::Point> & object_position,
+  const std::string & collision_type)
 {
   using autoware_internal_planning_msgs::msg::SafetyFactor;
   using autoware_internal_planning_msgs::msg::SafetyFactorArray;
 
   SafetyFactor safety_factor;
   safety_factor.type = SafetyFactor::OBJECT;
-  safety_factor.object_id = collision_detail.object_identification.uuid;
-  safety_factor.ttc_begin = static_cast<float>(collision_detail.first_collision_timing.ttc);
-  safety_factor.ttc_end =
-    static_cast<float>(collision_detail.first_collision_timing.ttc + time_resolution);
+  safety_factor.object_id = object_id;
+  safety_factor.ttc_begin = static_cast<float>(ttc_begin);
+  safety_factor.ttc_end = static_cast<float>(ttc_end);
   safety_factor.is_safe = false;
-  if (!collision_detail.object_trajectory.empty()) {
-    safety_factor.points.push_back(collision_detail.object_trajectory.front().position);
+  if (object_position.has_value()) {
+    safety_factor.points.push_back(object_position.value());
   }
 
   SafetyFactorArray safety_factors;
@@ -133,13 +139,11 @@ autoware_internal_planning_msgs::msg::SafetyFactorArray make_safety_factor_array
 }
 
 void add_collision_planning_factor(
-  const double time_resolution, const builtin_interfaces::msg::Time & stamp,
-  const geometry_msgs::msg::Pose & ego_pose, const CollisionDetail & collision_detail,
-  const std::string & collision_type,
+  const geometry_msgs::msg::Pose & ego_pose,
+  autoware_internal_planning_msgs::msg::SafetyFactorArray safety_factors,
   autoware_internal_planning_msgs::msg::PlanningFactorArray & planning_factors)
 {
-  const auto safety_factors =
-    make_safety_factor_array(stamp, collision_detail, collision_type, time_resolution);
+  const auto collision_type = safety_factors.detail;
   const auto control_point =
     autoware_internal_planning_msgs::build<autoware_internal_planning_msgs::msg::ControlPoint>()
       .pose(ego_pose)
@@ -153,8 +157,21 @@ void add_collision_planning_factor(
       .control_points({control_point})
       .behavior(autoware_internal_planning_msgs::msg::PlanningFactor::STOP)
       .detail(collision_type)
-      .safety_factors(safety_factors);
+      .safety_factors(std::move(safety_factors));
   planning_factors.factors.push_back(std::move(factor));
+}
+
+std::optional<geometry_msgs::msg::Point> calc_centroid(const Polygon2d & polygon)
+{
+  if (polygon.outer().empty()) {
+    return std::nullopt;
+  }
+  Point2d centroid;
+  boost::geometry::centroid(polygon, centroid);
+  geometry_msgs::msg::Point point;
+  point.x = centroid.x();
+  point.y = centroid.y();
+  return point;
 }
 
 std::string format_stamp(const builtin_interfaces::msg::Time & stamp)
@@ -242,8 +259,15 @@ void process_drac_artifacts(
       debug_markers, current_time, "drac_collision", obj_id.trajectory_id_string(),
       timing.ego_trajectory, timing.object_trajectory, timing.ego_hull, timing.object_hull);
     if (evaluation.risk >= RiskLevel::DANGER) {
+      std::optional<geometry_msgs::msg::Point> object_position;
+      if (!timing.object_trajectory.empty()) {
+        object_position = timing.object_trajectory.front().position;
+      }
       add_collision_planning_factor(
-        time_resolution, odometry.header.stamp, odometry.pose.pose, timing, "DRAC",
+        odometry.pose.pose,
+        make_safety_factor_array(
+          odometry.header.stamp, obj_id.uuid, timing.first_collision_timing.ttc,
+          timing.first_collision_timing.ttc + time_resolution, object_position, "DRAC"),
         artifacts.planning_factors);
     }
   }
@@ -259,8 +283,9 @@ void process_drac_artifacts(
 }
 
 void process_rss_artifacts(
-  const rclcpp::Time & current_time, const RssArtifact & rss_artifact,
-  VisualizationData & artifacts, visualization_msgs::msg::MarkerArray & debug_markers)
+  const nav_msgs::msg::Odometry & odometry, const rclcpp::Time & current_time,
+  const RssArtifact & rss_artifact, VisualizationData & artifacts,
+  visualization_msgs::msg::MarkerArray & debug_markers)
 {
   if (rss_artifact.risk == RiskLevel::SAFE) {
     return;
@@ -292,6 +317,20 @@ void process_rss_artifacts(
       add_polygon_marker(
         debug_markers, current_time, "rss_collision/object_footprint",
         detail.collision->object_footprint, kObjectPolygonColor);
+    }
+
+    if (evaluation.risk >= RiskLevel::DANGER) {
+      // RSS evaluates a required deceleration, not a collision time, so the TTC is left undefined.
+      constexpr double kNoTtc = std::numeric_limits<double>::quiet_NaN();
+      const auto object_position = detail.collision.has_value()
+                                     ? calc_centroid(detail.collision->object_footprint)
+                                     : std::nullopt;
+      add_collision_planning_factor(
+        odometry.pose.pose,
+        make_safety_factor_array(
+          odometry.header.stamp, detail.object_identification.uuid, kNoTtc, kNoTtc, object_position,
+          "RSS"),
+        artifacts.planning_factors);
     }
   }
 
@@ -356,10 +395,25 @@ void add_error_text_marker(
   visualization_msgs::msg::MarkerArray & debug_markers, const rclcpp::Time & stamp,
   const geometry_msgs::msg::Pose & ego_pose, const std::string & error_msg)
 {
+  constexpr auto kErrorTextNamespace = "collision_check_error";
+
+  // Every candidate trajectory of a cycle places its text at the ego pose, so stack the findings
+  // into the cycle's first text marker instead of drawing overlapping texts. Identical findings
+  // (e.g. candidates sharing the same path) are shown once.
+  const auto existing = std::find_if(
+    debug_markers.markers.begin(), debug_markers.markers.end(),
+    [&](const auto & marker) { return marker.ns == kErrorTextNamespace; });
+  if (existing != debug_markers.markers.end()) {
+    if (existing->text.find(error_msg) == std::string::npos) {
+      existing->text += "----\n" + error_msg;
+    }
+    return;
+  }
+
   visualization_msgs::msg::Marker m;
   m.header.frame_id = "map";
   m.header.stamp = stamp;
-  m.ns = "collision_check_error";
+  m.ns = kErrorTextNamespace;
   m.id = next_marker_id(debug_markers);
   m.type = visualization_msgs::msg::Marker::TEXT_VIEW_FACING;
   m.action = visualization_msgs::msg::Marker::ADD;
@@ -408,7 +462,7 @@ autoware_internal_planning_msgs::msg::PlanningFactorArray process_collision_arti
 
   process_drac_artifacts(
     odometry, current_time, drac_artifact, visualization_data, debug_markers, time_resolution);
-  process_rss_artifacts(current_time, rss_artifact, visualization_data, debug_markers);
+  process_rss_artifacts(odometry, current_time, rss_artifact, visualization_data, debug_markers);
 
   if (!visualization_data.error_msg.empty()) {
     add_error_text_marker(

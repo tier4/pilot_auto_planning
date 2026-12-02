@@ -164,6 +164,12 @@ SAFE以外と判定された物体について、衝突判定に用いたポリ�
 | `rss_collision/ego_footprint`    | 物体と最初に重なった自車経路区間のfootprint（`ego_footprint_margin` 込み） | 青  |
 | `rss_collision/object_footprint` | 衝突判定に用いた物体のfootprint（現在位置）                                | 赤  |
 
+判定内容のテキスト（namespace `collision_check_error`、DRACと共通）は、1周期の全候補軌道の分を`----`で区切って1つのマーカーにまとめ、自車位置に表示する。同一内容の候補軌道は1回だけ表示する。
+
+### PlanningFactor
+
+DANGER以上と判定された物体ごとに、detail `RSS`のPlanningFactor（behavior STOP、制御点は自車位置）を出力する（DRACはdetail `DRAC`）。safety factorの位置は物体footprintの中心とし、RSSは衝突時刻を計算しないためTTCはNaNとする。
+
 ### 疑似コード
 
 ```text
