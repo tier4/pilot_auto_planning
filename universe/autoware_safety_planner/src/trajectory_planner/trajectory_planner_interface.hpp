@@ -50,12 +50,25 @@ struct PlannedTrajectory
   TurnIndicatorsCommand turn_indicators;
 };
 
+//! A section of the reference path in which a speed limit zone caused by an object holds
+struct SlowDownFactorData
+{
+  double start_distance{0.0};  //!< [m] from the ego, 0 once the ego is inside the section
+  double end_distance{0.0};    //!< [m] from the ego
+  Pose start_pose;
+  Pose end_pose;
+  double velocity_mps{0.0};  //!< [m/s] speed limit of the section
+  SafetyFactorArray safety_factors;
+  std::string detail;
+};
+
 struct PlanningFactorData
 {
   double distance;
   Pose control_point_pose;
   SafetyFactorArray safety_factors;
   std::string detail;
+  std::vector<SlowDownFactorData> slow_downs;  //!< ascending in start_distance
 };
 
 struct TrajectoryPlannerResult

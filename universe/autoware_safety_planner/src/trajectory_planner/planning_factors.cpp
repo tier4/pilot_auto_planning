@@ -20,7 +20,10 @@
 
 #include <algorithm>
 #include <string>
+#include <unordered_set>
 #include <utility>
+#include <variant>
+#include <vector>
 
 namespace autoware::safety_planner
 {
@@ -93,6 +96,50 @@ const StopBarEntry * nearest_stop_bar(
   return nearest;
 }
 
+//! The projected speed limit zones that name an object in the current predictions and are not
+//! yet behind the ego, ascending in start distance
+std::vector<SlowDownFactorData> slow_down_factors_of(
+  const PlannerContext & context, const CompiledConstraints & compiled_constraints,
+  const double s_ego)
+{
+  std::vector<SlowDownFactorData> slow_downs;
+  if (!context.predicted_objects) {
+    return slow_downs;
+  }
+  std::unordered_set<std::string> object_ids;
+  for (const auto & object : context.predicted_objects->objects) {
+    object_ids.insert(autoware_utils_uuid::to_hex_string(object.object_id));
+  }
+
+  const auto & path = context.reference_path;
+  for (const auto & bound : compiled_constraints.scalar_bounds) {
+    if (bound.s1 <= s_ego || bound.raw_index >= compiled_constraints.raw_constraints.size()) {
+      continue;
+    }
+    const auto & constraint = compiled_constraints.raw_constraints[bound.raw_index];
+    if (
+      !std::holds_alternative<SpeedLimitZone>(constraint.payload) ||
+      object_ids.count(constraint.source.target_id) == 0) {
+      continue;
+    }
+
+    const double s_start = std::max(bound.s0, s_ego);
+    SlowDownFactorData slow_down;
+    slow_down.start_distance = s_start - s_ego;
+    slow_down.end_distance = bound.s1 - s_ego;
+    slow_down.start_pose = path.compute(s_start).point.pose;
+    slow_down.end_pose = path.compute(bound.s1).point.pose;
+    slow_down.velocity_mps = bound.max;
+    slow_down.safety_factors = safety_factors_of(constraint, context);
+    slow_down.detail = detail_of(constraint.source);
+    slow_downs.push_back(std::move(slow_down));
+  }
+  std::stable_sort(slow_downs.begin(), slow_downs.end(), [](const auto & a, const auto & b) {
+    return a.start_distance < b.start_distance;
+  });
+  return slow_downs;
+}
+
 }  // namespace
 
 PlanningFactorData create_planning_factor_data(
@@ -117,6 +164,7 @@ PlanningFactorData create_planning_factor_data(
   planning_factor_data.distance = s_stop - s_ego;
   planning_factor_data.control_point_pose =
     path.compute(std::clamp(s_stop, 0.0, path.length())).point.pose;
+  planning_factor_data.slow_downs = slow_down_factors_of(context, compiled_constraints, s_ego);
 
   return planning_factor_data;
 }
