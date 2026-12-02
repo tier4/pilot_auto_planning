@@ -244,3 +244,18 @@ TEST_F(VelocityModifierIntegrationTest, StillProcessesInconsistentTimedStop)
 
   EXPECT_TRUE(plugin_->is_trajectory_modification_required(trajectory, TrajectoryModifierData{}));
 }
+
+TEST_F(VelocityModifierIntegrationTest, DoesNotCollapseToSinglePointOnVeryShortDeceleratingStop)
+{
+  TrajectoryPoints trajectory = {
+    create_trajectory_point(0.0, 0.0, 0.05, -2.0),
+    create_trajectory_point(0.02, 0.0, 0.0, 0.0),
+  };
+
+  const bool modified = process_plugin(*plugin_, trajectory, TrajectoryModifierData{});
+
+  EXPECT_TRUE(modified);
+  ASSERT_GE(trajectory.size(), 2U);
+  EXPECT_FLOAT_EQ(trajectory.back().longitudinal_velocity_mps, 0.0f);
+  EXPECT_FLOAT_EQ(trajectory.back().acceleration_mps2, 0.0f);
+}

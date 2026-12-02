@@ -266,6 +266,9 @@ TrajectoryFeasibilityFilter::result_t TrajectoryFeasibilityFilter::is_feasible(
   if (!vehicle_info_ptr_) {
     return tl::make_unexpected("Vehicle info not set");
   }
+  if (traj_points.size() < 2) {
+    return tl::make_unexpected("Trajectory has fewer than 2 points");
+  }
 
   speed_limit_transition_ = update_speed_limit_transition(speed_limit_transition_, context);
 

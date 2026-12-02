@@ -22,9 +22,11 @@
 
 #include <autoware_internal_debug_msgs/msg/float64_stamped.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <exception>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <utility>
@@ -235,6 +237,17 @@ void TrajectoryModifier::on_trajectories(AUTOWARE_MESSAGE_CONST_SHARED_PTR(Candi
         autoware::trajectory_modifier::utils::generate_three_point_stopped_trajectory(
           candidate.points, *data.current_odometry);
     }
+  }
+
+  const auto removed_it = std::remove_if(
+    output.candidate_trajectories.begin(), output.candidate_trajectories.end(),
+    [](const auto & candidate) { return candidate.points.size() < 2; });
+  if (removed_it != output.candidate_trajectories.end()) {
+    const auto removed_count = std::distance(removed_it, output.candidate_trajectories.end());
+    output.candidate_trajectories.erase(removed_it, output.candidate_trajectories.end());
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 1000,
+      "Dropped %td candidate trajectory(ies) with fewer than 2 points", removed_count);
   }
 
   if (!modified_instances.empty()) {
