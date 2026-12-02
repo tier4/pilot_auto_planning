@@ -918,6 +918,10 @@ void MLPlanner::on_timer()
 
 void MLPlanner::publish_planning_factor(const Trajectory & trajectory)
 {
+  if (!planning_factor_params_.enable_stop && !planning_factor_params_.enable_slowdown) {
+    return;
+  }
+
   const auto & points = trajectory.points;
   const auto detection_result =
     detect_planning_factors(points, planning_factor_params_.detection_config);
