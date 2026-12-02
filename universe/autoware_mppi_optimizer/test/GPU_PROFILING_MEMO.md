@@ -1,123 +1,224 @@
 # MPPI GPU profiling memo
 
-Compare the instrumented base (`planning` `c153c7e48`, vendor `cc3104c`) with the candidate
-(`planning` `cfda985b2`, vendor `ffbc443`) on the same GPU. The first planning commit has base
-optimizer behavior plus the standalone benchmark. Use separate workspaces so each executable loads
-the matching optimizer and vendor libraries. Run the commands below in one Bash session.
+Updated 2026-12-02. This is the next-analysis plan following the supplied target results, not a
+record of newly executed commands. No build, test, benchmark or profiler command below was run
+during the documentation update.
 
-## 1. Prepare and build both workspaces
+Use **planning `226ba3407` / vendor `ffbc443` as the next baseline**. The supplied historical base
+was planning `113c3992a`, also with vendor `ffbc443`. Both target traces contain split-rollout NVTX
+ranges. The old commit-switching instructions have been superseded.
 
-Set `BASE_WS` and `CAND_WS` to the two **absolute workspace paths**. In each workspace, use the
-normal Autoware build environment and check these revisions before building:
+Read the [findings and optimization roadmap](../GPU_PERFORMANCE_REVIEW.md#target-hardware-findings-2026-12-02)
+first. Only hairpin has a supplied timeline; its kernel breakdown cannot explain dense-obstacle
+or changing-map latency.
 
-| Workspace | `src/autoware/planning` | `src/vendor/mppi_generic_vendor` |
-| --- | --- | --- |
-| Base | `c153c7e48` | `cc3104c` |
-| Candidate | `cfda985b2` | `ffbc443` |
+## 1. Freeze inputs and establish repeatability
 
-```bash
-export BASE_WS=/absolute/path/to/base-workspace
-export CAND_WS=/absolute/path/to/candidate-workspace
-git -C "$BASE_WS/src/autoware/planning" switch --detach c153c7e48
-git -C "$BASE_WS/src/vendor/mppi_generic_vendor" switch --detach cc3104c
-git -C "$CAND_WS/src/autoware/planning" switch --detach cfda985b2
-git -C "$CAND_WS/src/vendor/mppi_generic_vendor" switch --detach ffbc443
-for mppi_ws in "$BASE_WS" "$CAND_WS"; do
-  git -C "$mppi_ws/src/autoware/planning" rev-parse --short HEAD
-  git -C "$mppi_ws/src/vendor/mppi_generic_vendor" rev-parse --short HEAD
-  (cd "$mppi_ws" && colcon build --packages-select MPPI-Generic autoware_mppi_optimizer \
-    --cmake-force-configure --cmake-args -DCMAKE_BUILD_TYPE=Release \
-    -DBUILD_TESTING=ON -DMPPI_BUILD_PERFORMANCE_BENCHMARKS=ON)
-done
-```
+Use separate baseline/experiment workspaces with matching runtime libraries. Follow
+[the build and correctness guide](PERFORMANCE_BENCHMARKS.md#explicit-build-and-execution) when
+preparing binaries; do not switch revisions in a working checkout just to run this comparison.
+Before accepting another optimization, obtain the latest barrier, partial-block, yaw and sanitizer
+validation results.
 
-Rebuild both packages after changing either revision. Confirm that each
-`build/autoware_mppi_optimizer/test_performance_benchmarks` exists and that `ldd` resolves its
-`libfirst_order_dubins_mppi.so` from the intended workspace.
+For each variant, retain full planning/vendor revisions and dirty state, executable and loaded
+optimizer-library hashes, build/CUDA flags, cost and vehicle YAML, `ldd` output, GPU/driver/tool
+versions, and raw JSON plus console output. Configure-time Git strings alone are insufficient.
+Use the same profiles and fixed workload. Record clock/power policy, temperature, persistence mode
+and competing processes; do not silently change system policy between runs.
 
-## 2. Collect comparable latency results
-
-Use one cost profile and one vehicle profile for both runs. This example uses the candidate's
-shipped profiles; replace them with target profiles if desired. The five scenes below exist in
-both benchmark versions. Run on an otherwise idle GPU with the target power and clock policy.
+The following are **future user-run Bash examples**. Replace the three absolute paths and environment
+description. Source each workspace in its own subshell from a neutral parent environment.
 
 ```bash
-export MPPI_BENCHMARK_COST_PROFILE="$CAND_WS/src/autoware/planning/universe/autoware_mppi_optimizer/config/mppi_optimizer.param.yaml"
-export MPPI_BENCHMARK_VEHICLE_PROFILE="$CAND_WS/src/autoware/planning/universe/autoware_mppi_optimizer/test/data/performance_vehicle.yaml"
-export MPPI_BENCHMARK_ENVIRONMENT='record GPU power mode, clock policy, and other GPU users here'
+export MPPI_BASELINE_WS=/absolute/path/to/current-candidate-workspace
+export MPPI_EXPERIMENT_WS=/absolute/path/to/experiment-workspace
+export MPPI_RESULTS=/absolute/path/to/new-results-directory
+export MPPI_BENCHMARK_COST_PROFILE="$MPPI_BASELINE_WS/src/autoware/planning/universe/autoware_mppi_optimizer/config/mppi_optimizer.param.yaml"
+export MPPI_BENCHMARK_VEHICLE_PROFILE="$MPPI_BASELINE_WS/src/autoware/planning/universe/autoware_mppi_optimizer/test/data/performance_vehicle.yaml"
+export MPPI_BENCHMARK_ENVIRONMENT='record target power/clock policy, temperature and other GPU users'
+export MPPI_BENCHMARK_WARMUP=10 MPPI_BENCHMARK_SAMPLES=100
+export MPPI_BENCHMARK_ITERATIONS=10 MPPI_BENCHMARK_PHASE_TIMING=0
+export MPPI_BENCHMARK_PROJECTION_PRUNING=1 MPPI_BENCHMARK_COOPERATIVE_OUTPUT_STORES=1
 mppi_filter='MppiPerformanceBenchmark.FreeSpaceCached:MppiPerformanceBenchmark.Hairpin256Cached:MppiPerformanceBenchmark.StaticObstacles64Cached:MppiPerformanceBenchmark.StaticObstacleGeometryUpdates:MppiPerformanceBenchmark.GridBoundaryCrossings'
 
 for mppi_round in 1 2 3 4; do
-  if ((mppi_round % 2)); then mppi_order=(base candidate); else mppi_order=(candidate base); fi
+  if ((mppi_round % 2)); then
+    mppi_order=(baseline experiment)
+  else
+    mppi_order=(experiment baseline)
+  fi
   for mppi_variant in "${mppi_order[@]}"; do
-    if [[ $mppi_variant == base ]]; then mppi_ws=$BASE_WS; else mppi_ws=$CAND_WS; fi
+    if [[ $mppi_variant == baseline ]]; then
+      mppi_ws=$MPPI_BASELINE_WS
+    else
+      mppi_ws=$MPPI_EXPERIMENT_WS
+    fi
     (
-      cd "$mppi_ws"
+      cd "$mppi_ws" || exit
       source install/setup.bash
-      MPPI_BENCHMARK_WARMUP=10 MPPI_BENCHMARK_SAMPLES=100 \
-      MPPI_BENCHMARK_ITERATIONS=10 MPPI_BENCHMARK_PHASE_TIMING=0 \
-      MPPI_BENCHMARK_OUTPUT_DIR="$mppi_ws/mppi_benchmark_results/${mppi_variant}_${mppi_round}" \
-      build/autoware_mppi_optimizer/test_performance_benchmarks --gtest_filter="$mppi_filter"
+      MPPI_BENCHMARK_OUTPUT_DIR="$MPPI_RESULTS/latency/${mppi_variant}_${mppi_round}" \
+        build/autoware_mppi_optimizer/test_performance_benchmarks --gtest_filter="$mppi_filter"
     )
   done
 done
 ```
 
-Keep the JSON files and console output. For each matching scene and round, require
-`measurements_valid: true`, zero unexpected outcomes, and matching `iterations`, `rollouts`,
-`horizon`, inputs, and profiles. Compare `wall.median_ms` and `wall.p95_ms` across paired runs;
-the first optimizer call is separate from these warm samples. The candidate benchmark forces the
-split rollout kernel. Check `rollout_kernel` in both reports: if the base chooses `combined`,
-resolve the kernel-choice mismatch before using these results as a matched speed comparison.
+For the analysis-only stage, use repeated baseline runs without an experiment workspace. Add the
+targeted scenes below to latency comparisons as relevant. Require `measurements_valid: true`,
+expected success/rejection, matching workload/profile/kernel mode and unchanged non-timing outcomes.
+Compare per-round median/p95 and sample order; report uncertainty between runs. Maxima and the rate
+above an agreed budget are useful, but 100 samples do not establish rare-tail reliability.
+Collect more rounds when the effect is close to environmental variation.
 
-## 3. Capture an Nsight Systems timeline for each build
+The benchmark disables debug, does not use the last control as nominal, and defers history commit
+without committing. RNG/ESS state still evolves. Preserve those settings; measure production history
+behavior separately. Both cooperative-store settings force split rollouts.
 
-Run this after the unprofiled measurements. It captures CUDA kernels, API calls, and NVTX ranges
-for the shared hairpin scene. Inspect the warm calls in each `.nsys-rep`; profiler-run latency is
-not part of step 2's comparison.
+## 2. Capture timelines that answer the remaining questions
+
+Start with these four baseline cases; each addresses a specific missing attribution:
+
+| First capture | Question | Follow-up control |
+| --- | --- | --- |
+| StaticObstacles64Cached | How much is analytical cost versus dynamics/sampling? | StaticObstacles16Cached |
+| StaticObstacleGeometryUpdates | Which rebuild dominates, and how often? | StaticObstacles16Cached with the same profiles |
+| GridBoundaryCrossings | Obstacle, border, nearest-segment rebuild, or host preparation? | TightCorridor256Cached; inspect actual dirty reasons |
+| Hairpin256Cached | Confirm cost/dynamics/sampling split and repeatability | FreeSpaceCached |
+
+Then capture `OverlappingProjectionGroups`, `ShortProjectionPath` and `ReferenceGeometryUpdates`
+if projection counters justify further work. Include near-contact and `NoEligibleRollouts` cases
+when evaluating safety geometry or failure behavior. Moving predictions, tied hypotheses and
+vegetation need new representative fixtures or integration captures; existing static updates do
+not cover them.
+
+Run one process at a time. Example after the setup above:
 
 ```bash
-for mppi_variant in base candidate; do
-  if [[ $mppi_variant == base ]]; then mppi_ws=$BASE_WS; else mppi_ws=$CAND_WS; fi
-  (
-    cd "$mppi_ws"
-    source install/setup.bash
-    mkdir -p profiles
-    MPPI_BENCHMARK_WARMUP=10 MPPI_BENCHMARK_SAMPLES=20 \
-    MPPI_BENCHMARK_ITERATIONS=10 MPPI_BENCHMARK_PHASE_TIMING=0 \
-    MPPI_BENCHMARK_OUTPUT_DIR="$mppi_ws/profiles/${mppi_variant}_json" \
-    nsys profile --trace=cuda,nvtx --sample=none --cpuctxsw=none \
-      --output="$mppi_ws/profiles/${mppi_variant}_hairpin" \
+(
+  cd "$MPPI_BASELINE_WS" || exit
+  source install/setup.bash
+  mkdir -p "$MPPI_RESULTS/nsys"
+  for mppi_scene in StaticObstacles64Cached StaticObstacleGeometryUpdates GridBoundaryCrossings Hairpin256Cached; do
+    MPPI_BENCHMARK_SAMPLES=20 MPPI_BENCHMARK_PHASE_TIMING=0 \
+    MPPI_BENCHMARK_OUTPUT_DIR="$MPPI_RESULTS/nsys/${mppi_scene}_json" \
+      nsys profile --trace=cuda,nvtx --sample=none --cpuctxsw=none \
+      --output="$MPPI_RESULTS/nsys/$mppi_scene" \
       build/autoware_mppi_optimizer/test_performance_benchmarks \
-      --gtest_filter=MppiPerformanceBenchmark.Hairpin256Cached
-    nsys stats --report cuda_gpu_kern_sum,cuda_api_sum,nvtx_sum \
-      "$mppi_ws/profiles/${mppi_variant}_hairpin.nsys-rep"
-  )
-done
+      --gtest_filter="MppiPerformanceBenchmark.$mppi_scene"
+    nsys export --type=sqlite --output="$MPPI_RESULTS/nsys/$mppi_scene.sqlite" \
+      "$MPPI_RESULTS/nsys/$mppi_scene.nsys-rep"
+  done
+)
 ```
 
-If the timelines show split rollout kernels in both builds, use Nsight Compute on the cost
-kernel to investigate the source of any gain. The launch skip below passes 10 warmup calls ×
-10 optimizer iterations. Check that each report contains three cost launches. Nsight Compute
-may require GPU performance-counter access on the target machine.
+These flags follow the [Nsight Systems CLI documentation](https://docs.nvidia.com/nsight-systems/UserGuide/).
+Record installed versions and verify option support before collection. Use new output directories
+for additional runs. Collect optional `MPPI_BENCHMARK_PHASE_TIMING=1` reports separately to inspect
+rebuild assertions/event phases; do not mix them with uninstrumented latency.
+
+### Warm-window analysis contract
+
+- Pair trace and JSON by process/run identity. Exclude constructor kernel-selection trials and
+  all ten warmup calls, including the separately reported first call.
+- With these settings, use the 11th `MPPI/prepare_reference` as the first measured call, and stop
+  after the final measured call's completion synchronization. Verify range counts against JSON
+  before using this rule; inspect the timeline if instrumentation changes.
+- Attribute kernels and copies to their launch correlations/streams. Report kernel families,
+  counts, total duration per call, transfers/bytes, rebuild counts, GPU gaps and host critical path.
+  Whole-process `nsys stats` includes startup and is not the warm-call table.
+- For one non-overlapping stream, sum kernels. With overlap, also report the union of GPU intervals
+  and the dependency path; summed work is not elapsed time.
+- Host NVTX push/pop ranges around asynchronous launches measure enqueue scope. Parent rollout
+  ranges include child dynamics/cost ranges. Final stream waits overlap queued GPU work. None of
+  these should be double-counted as additional kernel time.
+- The benchmark wall interval includes final device completion. Keep its earlier drain and teardown
+  outside the measured window. Process CPU time is cumulative across threads, not host critical-path time.
+
+If unexplained tails persist, take a separate CPU scheduling/sampling capture with the target's
+supported permissions and profiler settings. Correlate the actual slow call with CPU scheduling,
+GPU clocks and competing work before attributing it to the scheduler.
+
+## 3. Collect targeted Nsight Compute counters
+
+Collect only the launches needed to test a hypothesis:
+
+| Kernel / scene | Counters or evidence to inspect | Decision |
+| --- | --- | --- |
+| Cost / static-64 and hairpin | Instruction/SFU activity, branch behavior, source-level local traffic, registers, occupancy, L1/L2/DRAM traffic | Obstacle arithmetic, projection, latency or bandwidth limiter? |
+| Dynamics / hairpin | Barrier stalls, eligible warps, shared-memory conflicts, SFU activity, output traffic | Worker shape, reuse or memory layout? |
+| Frequency configuration and noise reorder / hairpin | Memory sectors per request, cache behavior, achieved bandwidth, instruction count | Contiguous mapping or fusion likely to help? |
+| Dominant map kernel / update case | Grid size, geometry scan instructions, memory traffic, occupancy | Static-slice reuse or search acceleration? |
+
+Query the installed `ncu --version`, `--list-sections` and `--query-metrics`; metric names differ by
+version/GPU. Use overview/resource, scheduler/warp-state, memory and instruction sections as available.
+A small number of full reports is useful initially; narrow subsequent collection to the suspected
+limiter. Retain compiler resource reports and source correlation where available.
+
+Example for one warm static-64 cost launch:
 
 ```bash
-cd "$CAND_WS"
-source install/setup.bash
-MPPI_BENCHMARK_WARMUP=10 MPPI_BENCHMARK_SAMPLES=3 \
-MPPI_BENCHMARK_ITERATIONS=10 MPPI_BENCHMARK_PHASE_TIMING=0 \
-MPPI_BENCHMARK_OUTPUT_DIR="$CAND_WS/profiles/candidate_ncu_json" \
-ncu --set full --replay-mode kernel --clock-control none \
-  --nvtx --nvtx-include 'MPPI\/rollout_cost/' \
-  --kernel-name 'regex:rolloutCostKernel' --launch-skip 100 --launch-count 3 \
-  --export "$CAND_WS/profiles/candidate_cost" \
-  build/autoware_mppi_optimizer/test_performance_benchmarks \
-  --gtest_filter=MppiPerformanceBenchmark.Hairpin256Cached
+(
+  cd "$MPPI_BASELINE_WS" || exit
+  source install/setup.bash
+  mkdir -p "$MPPI_RESULTS/ncu"
+  MPPI_BENCHMARK_SAMPLES=1 MPPI_BENCHMARK_PHASE_TIMING=0 \
+  MPPI_BENCHMARK_OUTPUT_DIR="$MPPI_RESULTS/ncu/static64_json" \
+    ncu --set full --replay-mode kernel --cache-control all --clock-control none \
+    --nvtx --nvtx-include 'MPPI\/rollout_cost/' \
+    --kernel-name 'regex:rolloutCostKernel' --launch-skip 100 --launch-count 1 \
+    --export "$MPPI_RESULTS/ncu/static64_cost_iter1" \
+    build/autoware_mppi_optimizer/test_performance_benchmarks \
+    --gtest_filter=MppiPerformanceBenchmark.StaticObstacles64Cached
+)
 ```
 
-The candidate has a dedicated `MPPI/rollout_cost` range; the base does not. Use the base's
-Nsight Systems timeline to select its corresponding kernel and an appropriate Nsight Compute
-filter. Interpret kernel counters separately from unprofiled call latency.
+`--launch-skip` counts matching launches. The escaped slash belongs to the NVTX range name; the
+trailing slash selects a push/pop range. See the
+[Nsight Compute CLI reference](https://docs.nvidia.com/nsight-compute/NsightComputeCli/index.html).
+Here the range excludes constructor selection, leaving 10 warmup calls × 10 cost launches = 100.
+Confirm the selected launch in the report; use skips 104 and 109 in separately named captures for
+iterations 5 and 10 of the first measured call. Three consecutive launches would mean three
+iterations, not three independent optimizer calls.
 
-CLI references: [Nsight Systems](https://docs.nvidia.com/nsight-systems/UserGuide/) and
-[Nsight Compute](https://docs.nvidia.com/nsight-compute/NsightComputeCli/).
+For dynamics use `MPPI\/rollout_dynamics/` and `regex:rolloutDynamicsKernel`. For each sampling
+kernel separately, use `MPPI\/random_sampling/` and its exact observed family. Recalculate skip
+counts from the timeline if a kernel occurs more than once per iteration. For map kernels, select
+the observed rebuild occurrence; **do not reuse the skip of 100**.
+
+Kernel replay with cache flushing is a controlled counter experiment, not the normal dynamics-to-cost
+cache state. For a cache-handoff hypothesis, collect a separate application-replay report with
+`--replay-mode application --cache-control none`, fixed inputs and verified launch matching.
+This repeats preceding work per pass. Avoid interpreting non-flushing multi-pass kernel replay as
+a faithful warm-cache measurement. Record replay/cache policy and keep these reports separate.
+See NVIDIA's [replay and cache guidance](https://docs.nvidia.com/nsight-compute/ProfilingGuide/index.html).
+
+Profiler replay and counter instrumentation perturb execution. Use these reports to explain a
+mechanism; use unprofiled balanced runs for the speedup claim. A low occupancy value or a prominent
+stall category alone does not identify a fix. Require the corresponding source/resource evidence
+and a successful controlled experiment.
+
+## 4. Add diagnostics only where attribution is still missing
+
+If counters cannot distinguish geometry work inside the cost kernel, propose a separate diagnostic
+build that records sampled projection group/segment counts, fallback reasons and obstacle rejection
+rates. Similarly record map dirty/rebuild reasons, active hypothesis count and eligible fraction.
+Do not put global per-thread atomics into headline latency measurements.
+
+Keep synthetic diagnostic conclusions separate from real query distributions. Later integration
+captures should include moving/tied predictions, vegetation, recentering, deployed vehicle/cost
+profiles, warm history, actual debug settings and co-running GPU work. Measure activation through
+publication against the agreed application budget.
+
+## 5. Return a reviewable result bundle
+
+For each experiment retain:
+
+1. Manifest with source/binary identities, exact commands, profiles, workload and environment.
+2. Raw unprofiled JSON from balanced rounds, plus per-run median/p95/max and sample-order plots if useful.
+3. Paired Nsight Systems report, SQLite and benchmark JSON, with the warm-window definition.
+4. Selected Nsight Compute reports, launch identity, replay/cache settings and the hypothesis tested.
+5. Relevant correctness/sanitizer results and a decision: retain, reject, or collect one named missing measurement.
+
+The first deliverable is a per-scene phase table and bottleneck ranking, not a broad kernel rewrite.
+Apply one optimization at a time, then repeat the affected scenarios and the existing five-scene
+comparison. Broaden profiling only when a result leaves a concrete question unanswered.
