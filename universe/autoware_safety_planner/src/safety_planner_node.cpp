@@ -42,9 +42,10 @@ void add_planning_factors(
   autoware::planning_factor_interface::PlanningFactorInterface & planning_factor_interface,
   const PlanningFactorData & data)
 {
+  const auto & stop = data.stop;
   planning_factor_interface.add(
-    data.distance, data.control_point_pose, PlanningFactor::STOP, data.safety_factors, true, 0.0,
-    0.0, data.detail);
+    stop.distance, stop.control_point_pose, PlanningFactor::STOP, stop.safety_factors, true, 0.0,
+    0.0, stop.detail);
   for (const auto & slow_down : data.slow_downs) {
     planning_factor_interface.add(
       slow_down.start_distance, slow_down.end_distance, slow_down.start_pose, slow_down.end_pose,

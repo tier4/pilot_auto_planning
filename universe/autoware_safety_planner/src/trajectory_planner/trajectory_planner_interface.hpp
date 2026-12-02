@@ -62,12 +62,18 @@ struct SlowDownFactorData
   std::string detail;
 };
 
-struct PlanningFactorData
+//! The point where the rear axle stops for the nearest stop bar (the path end when none)
+struct StopFactorData
 {
-  double distance;
+  double distance{0.0};  //!< [m] from the ego
   Pose control_point_pose;
   SafetyFactorArray safety_factors;
   std::string detail;
+};
+
+struct PlanningFactorData
+{
+  StopFactorData stop;
   std::vector<SlowDownFactorData> slow_downs;  //!< ascending in start_distance
 };
 
