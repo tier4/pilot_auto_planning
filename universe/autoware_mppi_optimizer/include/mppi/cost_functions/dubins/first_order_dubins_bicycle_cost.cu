@@ -1748,9 +1748,13 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
   if (this->params_.obstacle_barrier_weight != 0.0F) {
     // Soft violation is anisotropic in the obstacle frame: 1 at the collision boundary, 0 at each
     // axis's safe margin. Weight is crash_contact_penalty so cost = penalty * violation^2.
-    const auto margins = this->params_.obstacleMarginProfile();
     const float soft_violation = softViolationToClosestObstacle(x, y, yaw, timestep);
     obstacle_cost = this->params_.obstacle_barrier_weight * soft_violation * soft_violation;
+  }
+  // Hard safety is independent of every soft barrier weight.
+  const bool check_safety = safety_violation != nullptr || rollout_status != nullptr;
+  if (check_safety) {
+    const auto margins = this->params_.obstacleMarginProfile();
     const float obstacle_distance = distanceToClosestObstacle(x, y, yaw, timestep);
     float resolution = 0.0F;
 #ifdef __CUDA_ARCH__
@@ -1770,13 +1774,20 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
       markSafetyViolation(rollout_status, collision, 2, timestep, intersecting_obstacle);
     }
   }
+  if (check_safety) {
+    const bool collision = egoIntersectsVegetation(x, y, yaw);
+    if (safety_violation != nullptr) *safety_violation = *safety_violation || collision;
+    markSafetyViolation(rollout_status, collision, 2, timestep);
+  }
   road_border_cost = 0.0F;
-  if (this->params_.road_border_barrier_weight != 0.0F) {
+  if (this->params_.road_border_barrier_weight != 0.0F || check_safety) {
     const float road_border_distance = distanceToRoadBorder(x, y, yaw);
-    road_border_cost = computeSmoothBarrierCost(
-      road_border_distance,
-      this->params_.road_border_collision_margin + this->params_.road_border_safe_margin,
-      this->params_.road_border_barrier_weight);
+    if (this->params_.road_border_barrier_weight != 0.0F) {
+      road_border_cost = computeSmoothBarrierCost(
+        road_border_distance,
+        this->params_.road_border_collision_margin + this->params_.road_border_safe_margin,
+        this->params_.road_border_barrier_weight);
+    }
     float resolution = 0.0F;
 #ifdef __CUDA_ARCH__
     if (texture_state_.road_border_texture_valid_) {
