@@ -170,6 +170,15 @@ ProcessingResult VelocityModifier::process(
     traj_points.push_back(p);
   }
 
+  if (traj_points.size() < 2) {
+    auto stop_point = trajectory.back();
+    stop_point.longitudinal_velocity_mps = 0.0f;
+    stop_point.acceleration_mps2 = 0.0f;
+    stop_point.time_from_start =
+      rclcpp::Duration(traj_points.back().time_from_start) + rclcpp::Duration::from_seconds(dt);
+    traj_points.push_back(stop_point);
+  }
+
   return ProcessingResult::Modified;
 }
 

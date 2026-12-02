@@ -223,6 +223,25 @@ TEST(TrajectoryFeasibilityFilterTest, FeasibleWhenAllConstraintsSatisfied)
   EXPECT_TRUE(is_feasible(worst_risk_level(result.value().metrics)));
 }
 
+TEST(TrajectoryFeasibilityFilterTest, InfeasibleWhenTrajectoryHasFewerThanTwoPoints)
+{
+  VehicleInfo vehicle_info;
+  vehicle_info.wheel_base_m = 2.5;
+
+  TrajectoryFeasibilityFilter filter;
+  validator::Params params;
+  filter.update_parameters(params);
+  filter.set_vehicle_info(vehicle_info);
+
+  FilterContext context;
+  CandidateTrajectory empty_trajectory;
+  EXPECT_FALSE(filter.is_feasible(empty_trajectory, context).has_value());
+
+  CandidateTrajectory single_point_trajectory;
+  single_point_trajectory.points = {create_trajectory_point(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)};
+  EXPECT_FALSE(filter.is_feasible(single_point_trajectory, context).has_value());
+}
+
 TEST(TrajectoryFeasibilityFilterTest, HighCautionWhenSpeedExceedsMax)
 {
   // Create a trajectory that exceeds max speed

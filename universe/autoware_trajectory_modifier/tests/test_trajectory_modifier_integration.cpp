@@ -321,6 +321,26 @@ TEST_F(TrajectoryModifierIntegrationTest, AppliesFallbackToEveryShortCandidate)
   }
 }
 
+TEST_F(TrajectoryModifierIntegrationTest, DropsSinglePointCandidateWhenVehicleIsMoving)
+{
+  CandidateTrajectories input;
+  CandidateTrajectory candidate;
+  candidate.header.frame_id = "map";
+  candidate.header.stamp = sim_time_;
+  candidate.points.push_back(create_trajectory_point(0.0, 0.0, 1.0));
+  input.candidate_trajectories.push_back(candidate);
+
+  const auto odometry = create_odometry(1.0);
+  for (int i = 0; i < 20 && !candidate_output_received_; ++i) {
+    publish_mandatory_inputs(input, odometry);
+    advance_sim_time_and_spin(std::chrono::milliseconds(100));
+  }
+
+  ASSERT_TRUE(candidate_output_received_);
+  EXPECT_TRUE(latest_candidate_output_.candidate_trajectories.empty());
+  EXPECT_FALSE(output_received_);
+}
+
 TEST_F(TrajectoryModifierIntegrationTest, BasicPipelineTest)
 {
   auto traj = create_straight_trajectories(30.0, 5.0, sim_time_);
