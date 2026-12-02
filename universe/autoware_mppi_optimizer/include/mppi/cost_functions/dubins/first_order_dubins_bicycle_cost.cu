@@ -147,14 +147,6 @@ __host__ __device__ float referenceEndYaw(
 }
 
 template <class PARAMS_T>
-__host__ __device__ inline bool needsLateralPathMetrics(const PARAMS_T & params)
-{
-  return params.lateral_distance_coeff > 0.0F || params.lateral_yaw_error_coeff > 0.0F ||
-         params.remaining_distance_coeff > 0.0F || params.path_overshoot_coeff > 0.0F ||
-         params.lateral_boundary_barrier_weight > 0.0F || params.spatial_overspeed_coeff > 0.0F;
-}
-
-template <class PARAMS_T>
 __host__ __device__ inline bool needsTerminalLateralPathMetrics(const PARAMS_T & params)
 {
   return params.lateral_distance_coeff > 0.0F || params.lateral_yaw_error_coeff > 0.0F ||
@@ -1820,7 +1812,8 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
 
   result.track = this->params_.track_coeff * computeTrackValue(x_pos, y_pos, timestep);
   result.heading = this->params_.heading_coeff * computeHeadingValue(yaw, timestep);
-  if (needsLateralPathMetrics(this->params_)) {
+  // Hard lateral safety requires projection even when all soft weights are zero.
+  {
     const LateralPathMetrics lateral = computeLateralPathMetrics(x_pos, y_pos, yaw);
     if (
       this->params_.spatial_overspeed_coeff > 0.0F &&
@@ -1836,9 +1829,8 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
     result.lateral_distance =
       this->params_.lateral_distance_coeff * lateral.lateral_distance * lateral.lateral_distance;
     result.lateral_boundary = lateralBoundaryBarrierCost(this->params_, lateral.lateral_distance);
-    safety_violation = safety_violation || (this->params_.lateral_boundary_barrier_weight > 0.0F &&
-                                            absLateralDistance(lateral.lateral_distance) >=
-                                              this->params_.boundary_threshold);
+    safety_violation =
+      absLateralDistance(lateral.lateral_distance) >= this->params_.boundary_threshold;
     result.lateral_yaw_error = this->params_.lateral_yaw_error_coeff * lateral.lateral_yaw_error_sq;
     result.remaining_distance = this->params_.remaining_distance_coeff *
                                 lateral.remaining_distance_s * lateral.remaining_distance_s;
@@ -1957,7 +1949,8 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
   float remaining_distance_cost = 0.0F;
   float path_overshoot_cost = 0.0F;
   bool safety_violation = false;
-  if (needsLateralPathMetrics(this->params_)) {
+  // Hard lateral safety requires projection even when all soft weights are zero.
+  {
     const LateralPathMetrics lateral = computeLateralPathMetrics(x_pos, y_pos, yaw, theta_c);
     const float corridor_length =
       mppi::memory::loadReadOnly(&runtimeData().lateral_corridor_total_length_s_);
@@ -1973,7 +1966,6 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
       this->params_.lateral_distance_coeff * lateral.lateral_distance * lateral.lateral_distance;
     lateral_boundary_cost = lateralBoundaryBarrierCost(this->params_, lateral.lateral_distance);
     safety_violation =
-      this->params_.lateral_boundary_barrier_weight > 0.0F &&
       absLateralDistance(lateral.lateral_distance) >= this->params_.boundary_threshold;
     lateral_yaw_error_cost = this->params_.lateral_yaw_error_coeff * lateral.lateral_yaw_error_sq;
     remaining_distance_cost = this->params_.remaining_distance_coeff *
@@ -2017,7 +2009,8 @@ float FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARA
   float remaining_distance_cost = 0.0F;
   float path_overshoot_cost = 0.0F;
   bool safety_violation = false;
-  if (needsLateralPathMetrics(this->params_)) {
+  // Hard lateral safety requires projection even when all soft weights are zero.
+  {
     const LateralPathMetrics lateral = computeLateralPathMetrics(x_pos, y_pos, yaw);
     if (
       this->params_.spatial_overspeed_coeff > 0.0F &&
@@ -2034,7 +2027,6 @@ float FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARA
       this->params_.lateral_distance_coeff * lateral.lateral_distance * lateral.lateral_distance;
     lateral_boundary_cost = lateralBoundaryBarrierCost(this->params_, lateral.lateral_distance);
     safety_violation =
-      this->params_.lateral_boundary_barrier_weight > 0.0F &&
       absLateralDistance(lateral.lateral_distance) >= this->params_.boundary_threshold;
     lateral_yaw_error_cost = this->params_.lateral_yaw_error_coeff * lateral.lateral_yaw_error_sq;
     remaining_distance_cost = this->params_.remaining_distance_coeff *
