@@ -96,6 +96,28 @@ const StopBarEntry * nearest_stop_bar(
   return nearest;
 }
 
+StopFactorData stop_factor_of(
+  const PlannerContext & context, const CompiledConstraints & compiled_constraints,
+  const double horizon_s, const double s_ego)
+{
+  const auto & path = context.reference_path;
+  StopFactorData stop;
+  double s_stop = path.length();
+
+  if (
+    const auto * bar = nearest_stop_bar(context, compiled_constraints, horizon_s, s_ego, s_stop)) {
+    const auto & constraint = compiled_constraints.raw_constraints[bar->raw_index];
+    stop.safety_factors = safety_factors_of(constraint, context);
+    stop.detail = detail_of(constraint.source);
+  } else {
+    stop.safety_factors.is_safe = true;
+  }
+
+  stop.distance = s_stop - s_ego;
+  stop.control_point_pose = path.compute(std::clamp(s_stop, 0.0, path.length())).point.pose;
+  return stop;
+}
+
 //! The projected speed limit zones that name an object in the current predictions and are not
 //! yet behind the ego, ascending in start distance
 std::vector<SlowDownFactorData> slow_down_factors_of(
@@ -146,26 +168,11 @@ PlanningFactorData create_planning_factor_data(
   const PlannerContext & context, const CompiledConstraints & compiled_constraints,
   const double horizon_s)
 {
-  const auto & path = context.reference_path;
   const double s_ego = compute_ego_frenet_state(context).s;
 
   PlanningFactorData planning_factor_data;
-  double s_stop = path.length();
-
-  if (
-    const auto * bar = nearest_stop_bar(context, compiled_constraints, horizon_s, s_ego, s_stop)) {
-    const auto & constraint = compiled_constraints.raw_constraints[bar->raw_index];
-    planning_factor_data.safety_factors = safety_factors_of(constraint, context);
-    planning_factor_data.detail = detail_of(constraint.source);
-  } else {
-    planning_factor_data.safety_factors.is_safe = true;
-  }
-
-  planning_factor_data.distance = s_stop - s_ego;
-  planning_factor_data.control_point_pose =
-    path.compute(std::clamp(s_stop, 0.0, path.length())).point.pose;
+  planning_factor_data.stop = stop_factor_of(context, compiled_constraints, horizon_s, s_ego);
   planning_factor_data.slow_downs = slow_down_factors_of(context, compiled_constraints, s_ego);
-
   return planning_factor_data;
 }
 
