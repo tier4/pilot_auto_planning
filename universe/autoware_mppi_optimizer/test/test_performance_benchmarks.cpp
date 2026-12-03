@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -285,6 +286,7 @@ protected:
 
   void runBenchmark(const Scene & base)
   {
+    const bool record_parity = benchmark::integerOption("MPPI_BENCHMARK_PARITY", 0, 0, 1) != 0;
     ASSERT_FALSE(profile_.runtime.ignore_obstacles)
       << "Benchmark profiles must retain obstacle checks";
     ASSERT_FALSE(profile_.runtime.ignore_road_borders)
@@ -473,6 +475,52 @@ protected:
         {"lambda_used", benchmark::finiteNumber(result.debug.lambda_used)},
         {"lambda_next", benchmark::finiteNumber(result.debug.lambda_next)},
         {"phases", phaseJson(configuration)}};
+      // Optional diagnostic payload, collected after the timed optimizer call. Keep disabled
+      // for latency/profiling runs; exact bits retain signed zero and all rounding differences.
+      if (record_parity) {
+        const auto bits = [](const auto value) {
+          std::uint64_t result = 0;
+          static_assert(sizeof(value) <= sizeof(result));
+          std::memcpy(&result, &value, sizeof(value));
+          return result;
+        };
+        std::vector<float> accel, steer;
+        ASSERT_TRUE(interface_->copyLastOptimizedControl(accel, steer));
+        ASSERT_EQ(accel.size(), steer.size());
+        auto & parity = sample["parity"];
+        parity["controls"] = Json::array();
+        for (std::size_t i = 0; i < accel.size(); ++i)
+          parity["controls"].push_back({bits(accel[i]), bits(steer[i])});
+        parity["trajectory"] = Json::array();
+        for (const auto & p : result.trajectory.points) {
+          parity["trajectory"].push_back(
+            {bits(p.pose.position.x), bits(p.pose.position.y), bits(p.pose.position.z),
+             bits(p.pose.orientation.x), bits(p.pose.orientation.y), bits(p.pose.orientation.z),
+             bits(p.pose.orientation.w), bits(p.longitudinal_velocity_mps),
+             bits(p.lateral_velocity_mps), bits(p.acceleration_mps2), bits(p.heading_rate_rps),
+             bits(p.front_wheel_angle_rad), bits(p.rear_wheel_angle_rad),
+             static_cast<std::uint64_t>(p.time_from_start.sec),
+             static_cast<std::uint64_t>(p.time_from_start.nanosec)});
+        }
+        parity["populations"] = Json::array();
+        for (const auto & d : result.debug.rollout_iteration_diagnostics) {
+          parity["populations"].push_back(
+            {{"eligible", d.eligible_count},
+             {"nonfinite", d.nonfinite_count},
+             {"unsafe", d.unsafe_count},
+             {"lateral", d.lateral_violation_count},
+             {"obstacle", d.obstacle_violation_count},
+             {"border", d.road_border_violation_count},
+             {"weight_sum", bits(d.weight_sum)},
+             {"ess", bits(d.effective_sample_size)},
+             {"first_step", d.first_violation_step},
+             {"first_type", d.first_violation_type},
+             {"first_geometry", d.first_violation_geometry_index}});
+        }
+        parity["raw_costs"] = {
+          bits(result.debug.baseline_cost), bits(result.debug.max_rollout_cost),
+          bits(result.debug.normalization_upper_cost)};
+      }
       if (cycle == 0) first_call = sample;
       if (cycle >= settings_->warmup) {
         measured.push_back(std::move(sample));
@@ -519,7 +567,10 @@ protected:
       {"scenario", name},
       {"measurements_valid", !HasFailure()},
       {"unexpected_outcomes_including_warmup", unexpected_outcomes},
-      {"mode", settings_->phase_timing ? "instrumented" : "latency_only"},
+      {"mode", record_parity             ? "parity_diagnostic"
+               : settings_->phase_timing ? "instrumented"
+                                         : "latency_only"},
+      {"parity_recording", record_parity},
       {"scope", "optimizer_interface_call_and_completion_wait"},
       {"warmup_calls_including_first", settings_->warmup},
       {"measured_calls", settings_->samples},
