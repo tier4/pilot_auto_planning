@@ -20,6 +20,7 @@
 #include <autoware/osqp_interface/osqp_interface.hpp>
 #include <autoware/trajectory/utils/pretty_build.hpp>
 #include <autoware_utils_geometry/geometry.hpp>
+#include <autoware_utils_math/normalization.hpp>
 
 #include <lanelet2_core/geometry/Lanelet.h>
 #include <lanelet2_core/geometry/Polygon.h>
@@ -166,13 +167,152 @@ std::optional<PathPointTrajectory> smooth_reference_path(
   return experimental::trajectory::pretty_build(points);
 }
 
+namespace
+{
+//! The curvature of the circle through samples i - 1, i, i + 1 and its derivative by the offset of
+//! each of them
+struct PolylineCurvature
+{
+  double value;
+  std::array<double, 3> gradient;
+};
+
+//! nullopt when two of the three samples are closer than min_spacing: the circle through them is
+//! then undetermined, and a zero row would drop the curvature bound unnoticed
+std::optional<PolylineCurvature> polyline_curvature(
+  const std::vector<double> & lateral_offsets, const std::vector<Pose2d> & reference_poses,
+  const std::size_t i, const double min_spacing)
+{
+  using Vector = std::array<double, 2>;
+  const auto cross = [](const Vector & a, const Vector & b) { return a[0] * b[1] - a[1] * b[0]; };
+  const auto dot = [](const Vector & a, const Vector & b) { return a[0] * b[0] + a[1] * b[1]; };
+  std::array<Vector, 3> q{};
+  std::array<Vector, 3> normal{};
+  for (std::size_t j = 0; j < 3; ++j) {
+    const auto & reference = reference_poses[i - 1 + j];
+    const double l = lateral_offsets[i - 1 + j];
+    normal[j] = {-std::sin(reference.yaw), std::cos(reference.yaw)};
+    q[j] = {reference.position.x() + l * normal[j][0], reference.position.y() + l * normal[j][1]};
+  }
+  const Vector u{q[1][0] - q[0][0], q[1][1] - q[0][1]};
+  const Vector v{q[2][0] - q[1][0], q[2][1] - q[1][1]};
+  const Vector w{q[2][0] - q[0][0], q[2][1] - q[0][1]};
+  const double a = std::hypot(u[0], u[1]);
+  const double b = std::hypot(v[0], v[1]);
+  const double d = std::hypot(w[0], w[1]);
+  const double shortest = std::min({a, b, d});
+  if (!(shortest >= min_spacing) || shortest <= 0.0) {
+    return std::nullopt;
+  }
+  // kappa = 2 (u x w) / (|u| |v| |w|); q_j moves along its normal with l_j
+  const double product = a * b * d;
+  const double value = 2.0 * cross(u, w) / product;
+  const std::array<double, 3> d_cross{
+    cross(v, normal[0]), cross(normal[1], w), cross(u, normal[2])};
+  const std::array<double, 3> d_a{-dot(u, normal[0]) / a, dot(u, normal[1]) / a, 0.0};
+  const std::array<double, 3> d_b{0.0, -dot(v, normal[1]) / b, dot(v, normal[2]) / b};
+  const std::array<double, 3> d_d{-dot(w, normal[0]) / d, 0.0, dot(w, normal[2]) / d};
+  PolylineCurvature result{value, {}};
+  for (std::size_t j = 0; j < 3; ++j) {
+    result.gradient[j] =
+      2.0 * d_cross[j] / product - value * (d_a[j] / a + d_b[j] / b + d_d[j] / d);
+  }
+  return result;
+}
+
+Pose2d pose_on_arc(
+  const double x, const double y, const double yaw, const double curvature, const double arc_length)
+{
+  constexpr double STRAIGHT_CURVATURE = 1.0e-6;
+  const double end_yaw = yaw + curvature * arc_length;
+  if (std::abs(curvature) < STRAIGHT_CURVATURE) {
+    return Pose2d{Point2d{x + arc_length * std::cos(yaw), y + arc_length * std::sin(yaw)}, end_yaw};
+  }
+  return Pose2d{
+    Point2d{
+      x + (std::sin(end_yaw) - std::sin(yaw)) / curvature,
+      y - (std::cos(end_yaw) - std::cos(yaw)) / curvature},
+    end_yaw};
+}
+}  // namespace
+
+double offset_polyline_curvature_at(
+  const std::vector<double> & lateral_offsets, const std::vector<Pose2d> & reference_poses,
+  const std::size_t i, const double min_spacing)
+{
+  std::array<geometry_msgs::msg::Point, 3> q;
+  for (std::size_t j = 0; j < 3; ++j) {
+    const auto & reference = reference_poses[i - 1 + j];
+    const double l = lateral_offsets[i - 1 + j];
+    q[j].x = reference.position.x() - l * std::sin(reference.yaw);
+    q[j].y = reference.position.y() + l * std::cos(reference.yaw);
+  }
+  const double shortest = std::min(
+    {autoware_utils_geometry::calc_distance2d(q[0], q[1]),
+     autoware_utils_geometry::calc_distance2d(q[1], q[2]),
+     autoware_utils_geometry::calc_distance2d(q[0], q[2])});
+  if (!(shortest >= min_spacing) || shortest <= 0.0) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+  return autoware_utils_geometry::calc_curvature(q[0], q[1], q[2]);
+}
+
+std::optional<double> arc_offset_on_normal(
+  const double x, const double y, const double yaw, const double curvature,
+  const Pose2d & reference_pose, const double max_arc_length)
+{
+  constexpr double STRAIGHT_CURVATURE = 1.0e-6;
+  const double tangent_x = std::cos(reference_pose.yaw);
+  const double tangent_y = std::sin(reference_pose.yaw);
+  const double reference_x = reference_pose.position.x();
+  const double reference_y = reference_pose.position.y();
+  // With t the tangent at reference_pose r, h = (cos yaw, sin yaw), m its left normal and
+  // theta = curvature * u, the arc from p0 = (x, y) is
+  //   p(u) = p0 + (sin(theta) h + (1 - cos(theta)) m) / curvature
+  // and crosses the normal at r where t . (p(u) - r) = 0, i.e. with a = t . h, b = t . m,
+  // c = t . (p0 - r) (a^2 + b^2 = 1):
+  //   a sin(theta) - b cos(theta) = -(b + curvature c)
+  //   <=> sin(theta - phi) = d,  phi = atan2(b, a),  d = -(b + curvature c)
+  // so theta = phi + asin(d) or phi + pi - asin(d), wrapped into [0, 2 pi) with the sign of the
+  // curvature; none when |d| > 1. On a straight line (curvature -> 0): c + a u = 0
+  const double a = tangent_x * std::cos(yaw) + tangent_y * std::sin(yaw);
+  const double b = -tangent_x * std::sin(yaw) + tangent_y * std::cos(yaw);
+  const double c = tangent_x * (x - reference_x) + tangent_y * (y - reference_y);
+
+  std::optional<double> arc_length;
+  const auto take = [&](const double u) {
+    if (u >= 0.0 && u <= max_arc_length && (!arc_length || u < *arc_length)) {
+      arc_length = u;
+    }
+  };
+  if (std::abs(curvature) < STRAIGHT_CURVATURE) {
+    take(-c / a);
+  } else {
+    const double d = -(b + curvature * c);
+    if (std::abs(d) > 1.0) {
+      return std::nullopt;
+    }
+    const double phi = std::atan2(b, a);
+    const double alpha = std::asin(d);
+    const double sign = curvature > 0.0 ? 1.0 : -1.0;
+    for (const double theta : {phi + alpha, phi + M_PI - alpha}) {
+      take(sign * autoware_utils_math::normalize_radian(sign * theta, 0.0) / curvature);
+    }
+  }
+  if (!arc_length) {
+    return std::nullopt;
+  }
+  const auto p = pose_on_arc(x, y, yaw, curvature, *arc_length).position;
+  return -tangent_y * (p.x() - reference_x) + tangent_x * (p.y() - reference_y);
+}
+
 std::optional<std::vector<double>> optimize_goal_shift(
   const std::vector<double> & nominal, const std::vector<double> & centerline_curvature,
   const double ds, const double max_curvature, const std::vector<double> & lower_bound,
   const std::vector<double> & upper_bound, const double deviation_weight, const bool hold_end,
   const std::vector<double> & previous, const double previous_weight,
   const std::optional<double> start_curvature, const double max_curvature_rate,
-  LateralOptimizationDiagnostics * diagnostics)
+  LateralOptimizationDiagnostics * diagnostics, const std::vector<Pose2d> & reference_poses)
 {
   LateralOptimizationDiagnostics unused;
   LateralOptimizationDiagnostics & report = diagnostics ? *diagnostics : unused;
@@ -191,10 +331,20 @@ std::optional<std::vector<double>> optimize_goal_shift(
   constexpr double OSQP_EPS_ABS = 1.0e-4;
   constexpr double OSQP_EPS_REL = 1.0e-3;
 
+  //! 1 - k l of the samples from the third on is kept at least this: the normals of the centerline
+  //! meet at its center of curvature, where the samples would close up and fold over
+  constexpr double MIN_NORMAL_SCALE = 0.2;
+  //! [ds] three samples closer than this give no curvature
+  constexpr double MIN_SAMPLE_SPACING = 0.1;
+
   const auto n = nominal.size();
   if (n < 4) {
     return fail(
       LateralOptimizationStatus::TOO_SHORT);  // the end conditions leave nothing to optimize
+  }
+  const bool use_reference_poses = !reference_poses.empty();
+  if (use_reference_poses && reference_poses.size() != n) {
+    return fail(LateralOptimizationStatus::INVALID_INPUT);
   }
   const int ni = static_cast<int>(n);
 
@@ -245,6 +395,17 @@ std::optional<std::vector<double>> optimize_goal_shift(
   for (std::size_t i = 0; i < n; ++i) {
     lower[NUM_END_CONDITIONS + i] = lower_bound[i];
     upper[NUM_END_CONDITIONS + i] = upper_bound[i];
+    // The first two samples are pinned to the ego and left as they are
+    if (use_reference_poses && i >= 2) {
+      const double k_ref = centerline_curvature[i];
+      if (k_ref > 0.0) {
+        upper[NUM_END_CONDITIONS + i] =
+          std::min(upper[NUM_END_CONDITIONS + i], (1.0 - MIN_NORMAL_SCALE) / k_ref);
+      } else if (k_ref < 0.0) {
+        lower[NUM_END_CONDITIONS + i] =
+          std::max(lower[NUM_END_CONDITIONS + i], (1.0 - MIN_NORMAL_SCALE) / k_ref);
+      }
+    }
   }
 
   osqp_interface::OSQPInterface solver(OSQP_EPS_ABS, true);
@@ -268,7 +429,44 @@ std::optional<std::vector<double>> optimize_goal_shift(
     // sample, the first one with a second difference
     std::vector<double> coefficient(n, 0.0);  // curvature_i = coefficient_i * l''_i + offset_i
     std::vector<double> offset(n, 0.0);
-    for (int i = 1; i + 1 < ni; ++i) {
+    // With the reference poses, the curvature of the circle through the three samples, linearized
+    // at the previous pass in all three offsets: curvature_i = gradient_i . (l_{i-1}, l_i, l_{i+1})
+    // + offset_i
+    std::vector<std::array<double, 3>> gradient(n, {0.0, 0.0, 0.0});
+    for (int i = 1; use_reference_poses && i + 1 < ni; ++i) {
+      const auto idx = static_cast<std::size_t>(i);
+      const auto curvature =
+        polyline_curvature(profile, reference_poses, idx, MIN_SAMPLE_SPACING * ds);
+      if (!curvature) {
+        return fail(LateralOptimizationStatus::DEGENERATE_SAMPLES);
+      }
+      gradient[idx] = curvature->gradient;
+      offset[idx] = curvature->value;
+      const int row = curvature_row + i - 1;
+      for (int j = 0; j < 3; ++j) {
+        const auto jdx = static_cast<std::size_t>(j);
+        offset[idx] -= gradient[idx][jdx] * profile[idx - 1 + jdx];
+        a_matrix(row, i - 1 + j) = gradient[idx][jdx];
+      }
+      const double limit = i == 1 && start_curvature
+                             ? std::clamp(*start_curvature, -max_curvature, max_curvature)
+                             : max_curvature;
+      lower[static_cast<std::size_t>(row)] =
+        (i == 1 && start_curvature ? limit : -limit) - offset[idx];
+      upper[static_cast<std::size_t>(row)] = limit - offset[idx];
+    }
+    for (int i = 1; use_reference_poses && limit_rate && i + 2 < ni; ++i) {
+      const auto idx = static_cast<std::size_t>(i);
+      const int row = rate_row + i - 1;
+      a_matrix(row, i - 1) = -gradient[idx][0];
+      a_matrix(row, i) = gradient[idx + 1][0] - gradient[idx][1];
+      a_matrix(row, i + 1) = gradient[idx + 1][1] - gradient[idx][2];
+      a_matrix(row, i + 2) = gradient[idx + 1][2];
+      const double constant = offset[idx + 1] - offset[idx];
+      lower[static_cast<std::size_t>(row)] = -max_curvature_rate * ds - constant;
+      upper[static_cast<std::size_t>(row)] = max_curvature_rate * ds - constant;
+    }
+    for (int i = 1; !use_reference_poses && i + 1 < ni; ++i) {
       const auto idx = static_cast<std::size_t>(i);
       const double k_ref = centerline_curvature[idx];
       const double a = 1.0 - k_ref * profile[idx];
@@ -288,7 +486,7 @@ std::optional<std::vector<double>> optimize_goal_shift(
         (i == 1 && start_curvature ? limit : -limit) * denominator - constant;
       upper[static_cast<std::size_t>(row)] = limit * denominator - constant;
     }
-    for (int i = 1; limit_rate && i + 2 < ni; ++i) {
+    for (int i = 1; !use_reference_poses && limit_rate && i + 2 < ni; ++i) {
       const auto idx = static_cast<std::size_t>(i);
       const int row = rate_row + i - 1;
       a_matrix(row, i - 1) = -coefficient[idx];
@@ -339,15 +537,7 @@ std::vector<PathPointWithLaneId> shift_path_points(
   const PathPointTrajectory & path, const std::vector<double> & arc_lengths,
   const std::vector<double> & offsets)
 {
-  const auto original = path.restore();
-  const auto bases = path.get_underlying_bases();
   std::vector<PathPointWithLaneId> points;
-  for (std::size_t i = 0; i < original.size() && bases[i] < arc_lengths.front(); ++i) {
-    points.push_back(original[i]);
-  }
-  // arc_lengths.front() itself is resampled rather than taken from the original points: it may
-  // already carry a lateral offset
-  const std::size_t first_shifted = points.size();
   for (std::size_t i = 0; i < arc_lengths.size(); ++i) {
     const auto shifted = to_world_pose(path, arc_lengths[i], offsets[i]);
     auto point = path.compute(arc_lengths[i]);
@@ -356,11 +546,34 @@ std::vector<PathPointWithLaneId> shift_path_points(
     points.push_back(point);
   }
   // The headings have to describe the shifted positions, not the centerline they came from
-  for (std::size_t i = std::max<std::size_t>(first_shifted, 1); i < points.size(); ++i) {
+  for (std::size_t i = 1; i < points.size(); ++i) {
     const auto & p0 = points[i - 1].point.pose.position;
     const auto & p1 = points[i + 1 < points.size() ? i + 1 : i].point.pose.position;
     points[i].point.pose.orientation =
       autoware_utils_geometry::create_quaternion_from_yaw(std::atan2(p1.y - p0.y, p1.x - p0.x));
+  }
+  return points;
+}
+
+std::vector<PathPointWithLaneId> points_on_arc(
+  const PathPointWithLaneId & start, const double curvature, const double interval,
+  const std::size_t count)
+{
+  const auto & position = start.point.pose.position;
+  const double yaw = autoware_utils_geometry::get_rpy(start.point.pose).z;
+  std::vector<PathPointWithLaneId> points;
+  points.reserve(count);
+  for (std::size_t k = 1; k <= count; ++k) {
+    const auto pose =
+      pose_on_arc(position.x, position.y, yaw, curvature, static_cast<double>(k) * interval);
+    auto point = start;
+    point.point.pose.position.x = pose.position.x();
+    point.point.pose.position.y = pose.position.y();
+    point.point.pose.orientation = autoware_utils_geometry::create_quaternion_from_yaw(pose.yaw);
+    points.push_back(point);
+  }
+  if (interval < 0.0) {
+    std::reverse(points.begin(), points.end());
   }
   return points;
 }

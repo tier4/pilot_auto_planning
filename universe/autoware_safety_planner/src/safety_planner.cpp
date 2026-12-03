@@ -149,7 +149,14 @@ std::optional<PathPointTrajectory> connect_reference_path_to_goal(
     };
 
     const auto build = [&](const std::vector<double> & profile) {
-      auto connected = shift_path_points(path, arc_lengths, profile);
+      const auto original = path.restore();
+      const auto bases = path.get_underlying_bases();
+      std::vector<PathPointWithLaneId> connected;
+      for (std::size_t i = 0; i < original.size() && bases[i] < arc_lengths.front(); ++i) {
+        connected.push_back(original[i]);
+      }
+      const auto shifted = shift_path_points(path, arc_lengths, profile);
+      connected.insert(connected.end(), shifted.begin(), shifted.end());
       connected.back().point.pose.position.x = goal.position.x;
       connected.back().point.pose.position.y = goal.position.y;
       connected.back().point.pose.orientation = goal.orientation;

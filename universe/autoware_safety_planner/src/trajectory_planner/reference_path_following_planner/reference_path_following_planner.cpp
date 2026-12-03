@@ -454,6 +454,16 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
     ss.push_back(s);
   }
   ss.push_back(path.length());
+  std::vector<Pose2d> reference_poses;
+  reference_poses.reserve(ss.size());
+  const auto points = path.compute(ss);
+  const auto azimuths = path.azimuth(ss);
+  for (std::size_t i = 0; i < ss.size(); ++i) {
+    const auto & position = points[i].point.pose.position;
+    reference_poses.push_back({Point2d{position.x, position.y}, azimuths[i]});
+  }
+  //! [m] three samples closer than this give no curvature (the circle through them is undetermined)
+  constexpr double MIN_SAMPLE_SPACING_M = 0.1 * SAMPLE_INTERVAL_M;
   // l' = (1 - k l) tan(dyaw), as the tangent of the shifted path is (1 - k l) t + l' n
   const double ego_slope =
     (1.0 - path.curvature(ego.s) * ego.l) *
@@ -479,33 +489,31 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
       // steering is not carried back into the plan. Its curvature at ss[1] as the QP takes it,
       // where the QP holds it: not off the spline or at the ego, so that the previous output read
       // back is a fixed point
-      const double k_ref = path.curvature(ss[1]);
-      const double a = 1.0 - k_ref * previous[1];
-      const double dl = (previous[2] - previous[0]) / (2.0 * SAMPLE_INTERVAL_M);
-      const double ddl =
-        (previous[2] - 2.0 * previous[1] + previous[0]) / (SAMPLE_INTERVAL_M * SAMPLE_INTERVAL_M);
-      return (a * a * k_ref + a * ddl + 2.0 * k_ref * dl * dl) / std::pow(a * a + dl * dl, 1.5);
+      const double curvature =
+        offset_polyline_curvature_at(previous, reference_poses, 1, MIN_SAMPLE_SPACING_M);
+      if (std::isfinite(curvature)) {
+        return curvature;
+      }
     }
     return std::tan(context.steering.steering_tire_angle) / wheel_base;
   }();
   //! [m/s] below this the steer rate per meter is not tightened further
   constexpr double MIN_SPEED_FOR_STEER_RATE_MPS = 1.0;
-  //! The spline rebuilt through the samples overshoots a step of the discrete curvature by about
-  //! half, and plan_velocity reads the steer rate off that spline on the same 1 m grid
-  constexpr double CURVATURE_RATE_MARGIN = 0.5;
+  // The spline rebuilt through the samples overshoots a step of the discrete curvature by about
+  // half; plan_velocity reads the steer rate off that spline with the same limit and slows down
+  // where the overshoot exceeds it, rather than the QP holding a margin at the ego speed, which
+  // leaves no room for the corners the steering takes only below that speed
   const double max_curvature_rate =
-    CURVATURE_RATE_MARGIN *
     global_hard_bound_max(compiled_constraints, BoundedQuantity::STEER_RATE) /
     (std::max(context.odometry.twist.twist.linear.x, MIN_SPEED_FOR_STEER_RATE_MPS) * wheel_base);
-  // l'' at the ego for the path to have ego_curvature there, from the curvature of the offset path
-  // (a^2 k_ref + a l'' + 2 k_ref l'^2) / (a^2 + l'^2)^(3/2) with a = 1 - k_ref l
-  const double ego_second_derivative = [&]() {
-    const double k_ref = path.curvature(ego.s);
-    const double a = 1.0 - k_ref * ego.l;
-    return (ego_curvature * std::pow(a * a + ego_slope * ego_slope, 1.5) - a * a * k_ref -
-            2.0 * k_ref * ego_slope * ego_slope) /
-           a;
-  }();
+
+  const double steerable_curvature = p.curvature_margin *
+                                     std::tan(context.vehicle_info.max_steer_angle_rad) /
+                                     context.vehicle_info.wheel_base_m;
+  const auto & ego_pose = context.odometry.pose.pose;
+  const double ego_yaw = autoware_utils_geometry::get_rpy(ego_pose).z;
+  const double start_curvature =
+    std::clamp(ego_curvature, -steerable_curvature, steerable_curvature);
 
   LateralOptimizationReport report;
   const auto adopt = [&](const LateralAttempt attempt) {
@@ -524,7 +532,12 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
   } else {
     std::vector<double> nominal(ss.size(), 0.0);
     nominal[0] = ego.l;
-    nominal[1] = ego.l + ego_slope * (ss[1] - ss[0]);
+    // On the arc of the ego, which holds the ego heading however the reference_path turns before
+    // the second sample; the slope extrapolated over the interval takes it as straight
+    const auto second_offset = arc_offset_on_normal(
+      ego_pose.position.x, ego_pose.position.y, ego_yaw, start_curvature, reference_poses[1],
+      4.0 * SAMPLE_INTERVAL_M);
+    nominal[1] = second_offset ? *second_offset : ego.l + ego_slope * (ss[1] - ss[0]);
 
     auto [lower, upper] =
       lateral_room_within_hard_bounds(context, compiled_constraints, ss, ego.s, p.clearance_m);
@@ -550,10 +563,6 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
       curvature.push_back(path.curvature(ss[i]));
       curvature_max = std::max(curvature_max, std::abs(curvature.back()));
     }
-    const double steerable_curvature = p.curvature_margin *
-                                       std::tan(context.vehicle_info.max_steer_angle_rad) /
-                                       context.vehicle_info.wheel_base_m;
-
     // A centerline beyond the steering (a kink between lanelets in a rotary) is shifted to within
     // it where the bounds leave the room. Where they do not, the whole QP is infeasible, and it is
     // solved again no tighter than the centerline already is, so the shift off the bounds
@@ -569,7 +578,7 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
         nominal, curvature, SAMPLE_INTERVAL_M, max_curvature, lower, upper, p.deviation_weight,
         hold_end, previous, p.stability_weight,
         continuous_steer ? std::make_optional(ego_curvature) : std::nullopt,
-        continuous_steer ? max_curvature_rate : INF, &diagnostics);
+        continuous_steer ? max_curvature_rate : INF, &diagnostics, reference_poses);
       report.attempts[static_cast<std::size_t>(attempt)] = {true, diagnostics};
       if (solved) {
         adopt(attempt);
@@ -594,33 +603,17 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
   }
   std::optional<PathPointTrajectory> shifted;
   if (offsets) {
-    // Behind the ego the path is continued along the ego heading at the ego curvature, so that it
-    // has no step at the ego to catch the projection of the ego onto it and the curvature is
-    // continuous there. reference_path.backward_length_m keeps the ego meters from the rear end,
-    // so the original points left before the first sample here are not near it
-    std::vector<double> arc_lengths;
-    std::vector<double> all_offsets;
-    for (double s = ego.s - SAMPLE_INTERVAL_M; s > 0.5 * SAMPLE_INTERVAL_M;
-         s -= SAMPLE_INTERVAL_M) {
-      arc_lengths.push_back(s);
-    }
-    if (ego.s > 0.5 * SAMPLE_INTERVAL_M) {
-      arc_lengths.push_back(0.0);
-    }
-    std::reverse(arc_lengths.begin(), arc_lengths.end());
-    // On the grid of the QP, whose slope is the forward difference and whose second difference
-    // is the curvature term: the samples behind continue both, so the spline sees no bend at the
-    // ego
-    for (const double s : arc_lengths) {
-      const double k = (s - ego.s) / SAMPLE_INTERVAL_M;
-      all_offsets.push_back(
-        ego.l + k * ego_slope * SAMPLE_INTERVAL_M +
-        0.5 * k * (k - 1.0) * ego_second_derivative * SAMPLE_INTERVAL_M * SAMPLE_INTERVAL_M);
-    }
-    arc_lengths.insert(arc_lengths.end(), ss.begin(), ss.end());
-    all_offsets.insert(all_offsets.end(), offsets->begin(), offsets->end());
-    shifted = autoware::experimental::trajectory::pretty_build(
-      shift_path_points(path, arc_lengths, all_offsets));
+    // Behind the ego on the same arc, not at offsets along the normals: those swing round where the
+    // reference_path turns sharply at the ego, and an offset extrapolated along them lands far off
+    // to the side. The arc comes back near the ego only beyond pi / its curvature (~21 m), past
+    // reference_path.backward_length_m
+    auto ahead = shift_path_points(path, ss, *offsets);
+    ahead.front().point.pose.orientation =
+      autoware_utils_geometry::create_quaternion_from_yaw(ego_yaw);
+    const auto count = static_cast<std::size_t>(std::floor(ego.s / SAMPLE_INTERVAL_M));
+    auto points = points_on_arc(ahead.front(), start_curvature, -SAMPLE_INTERVAL_M, count);
+    points.insert(points.end(), ahead.begin(), ahead.end());
+    shifted = autoware::experimental::trajectory::pretty_build(points);
   }
   if (!shifted) {
     return std::nullopt;
