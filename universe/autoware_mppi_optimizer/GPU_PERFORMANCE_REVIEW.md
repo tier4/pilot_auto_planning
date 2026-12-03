@@ -1,5 +1,97 @@
 # GPU performance review of the MPPI optimizer
 
+## Local sampling follow-up (2026-12-03)
+
+The new local baseline is planning `9d08152c3f64f50e4285e8bcc84eae7a6ae785af` and vendor
+`ffbc4432f8957b0413268da6e1580b17336c5f08`, after the hard-safety correctness fixes.
+The two experiments below modify vendor sampling only. The December 2 review and historical
+results remain below with their original evidence boundaries. This follow-up executed standalone
+builds, tests and profiles on the desktop **RTX 4090 only**; it makes no measured speedup claim for
+the **RTX 4000 SFF Ada Generation**, which is also a deployment target.
+
+### Why sampling was selected
+
+Current warm Nsight Systems traces (20 calls, 10 iterations per call) put dense-64 GPU kernel time
+at 25.970 ms/call: 17.741 ms cost, 3.263 ms dynamics, 1.600 ms frequency configuration and 0.738 ms
+noise reorder. Hairpin totals 13.200 ms: 4.556 ms cost, 3.559 ms dynamics, 1.591 ms frequency
+configuration and 0.733 ms reorder. Grid crossings spend about 0.778 ms/call in obstacle/static/
+nearest-segment map generation. These are profiler measurements, separate from latency runs.
+
+The dense cost counter capture shows memory-dependency stalls and local-memory traffic; it does
+not establish repeated trigonometry as the dominant limiter. In contrast, the original frequency
+and reorder kernels waste 86% and 87% of measured sectors respectively. This supports the existing
+roadmap's sampling remap before introducing an obstacle cache or changing arithmetic.
+
+### Two experiments and behavior preservation
+
+1. Map adjacent x lanes to frequency in `configureFrequencyNoise`; update both standalone and
+   distribution launch grids. Frequency is contiguous in the existing buffer.
+2. Map adjacent x lanes to time in `rearrangeNoise`; update both launch grids. Preserve the
+   control-interleaved output layout, offset/decay expression and all arithmetic.
+
+RNG draws, cuFFT, block dimensions, register cap, optimizer workload and numerical expressions
+remain unchanged. Both experiments are retained; no third optimization was attempted. The first
+saves about 1.3 ms/call across seven scenes; the second independently saves about 0.6 ms/call.
+Each comparison used four alternating AB/BA rounds with 10 warmups and 100 samples per scene.
+
+The new original-kernel reference tests compare every output bit across partial blocks, multiple
+control dimensions, odd/even lengths, exceptional frequency inputs and offset/decay combinations.
+Both tests and all nine enabled existing colored-noise tests pass (four pre-existing tests remain
+disabled). Separate fixed-seed integration runs match exact controls, trajectories, aggregate costs,
+per-iteration population diagnostics and outcomes across all 16 benchmark scenes, 336 recorded
+calls per variant. These checks supplement the preceding 37 distance-map and three dynamics tests;
+strict projection parity assertions were not relaxed.
+
+### Final RTX 4090 latency and profiling results
+
+Direct baseline versus combined comparison, four alternating rounds, 100 warm samples per scene.
+Entries are medians of the four per-round statistics; the gain range shows all four paired rounds.
+All reports passed expected-outcome/workload checks. No measured scene regressed.
+
+| Scene | Median ms, baseline → combined | p95 ms, baseline → combined | Paired median reduction |
+| --- | --- | --- | --- |
+| FreeSpaceCached | 12.402 → 10.475 | 12.428 → 10.499 | 15.45–15.62% |
+| GridBoundaryCrossings | 20.386 → 18.441 | 20.468 → 18.521 | 9.44–9.60% |
+| Hairpin256Cached | 13.464 → 11.524 | 13.490 → 11.553 | 14.36–14.46% |
+| OverlappingProjectionGroups | 23.234 → 21.290 | 23.263 → 21.332 | 8.18–8.37% |
+| StaticObstacleGeometryUpdates | 16.610 → 14.665 | 16.634 → 14.692 | 11.45–11.74% |
+| StaticObstacles16Cached | 16.148 → 14.209 | 16.173 → 14.235 | 11.74–12.06% |
+| StaticObstacles64Cached | 26.297 → 24.388 | 26.330 → 24.427 | 7.08–7.36% |
+
+Warm hairpin GPU kernel time falls from 13.200 to 11.290 ms/call. Frequency configuration falls
+from 1.591 to 0.270 ms, reorder from 0.733 to 0.141 ms, while cost/dynamics remain effectively
+unchanged. Separate NCU kernel-replay captures show frequency duration 170.11 → 32.86 µs and
+excessive sectors 9,232,384 → 1,622,016; reorder duration 74.27 → 14.72 µs and excessive sectors
+6,881,280 → 327,680. Cache-flushed counter timings are not interchangeable with warm timeline
+timings. Memcheck and synccheck each report zero errors on both reference-comparison tests.
+
+These are fixed-work, standalone optimizer measurements in a desktop session, with clock/power
+policy unchanged. They establish less GPU work time per call, not a measured reduction in board
+power or process-wide GPU utilization. The source patches, binaries, raw results, build/run
+commands and GPU snapshots are in workspace-relative
+`mppi_benchmark_results/sampling_20261203_4090/`. Binary hashes/manifests take precedence over
+the stale configure-time Git strings in the benchmark metadata.
+
+Future optimization priorities remain dense analytical cost memory traffic and dynamics; they
+need separate counter-guided experiments after SFF acceptance. Do not infer that removing the
+remaining sectors will produce proportional whole-call gains.
+
+### RTX 4000 SFF Ada acceptance gate
+
+These mappings depend on buffer layout rather than SM count. Both target GPUs use compute
+capability 8.9, so the same `sm_89` implementation is a plausible portable improvement, but cache,
+bandwidth, scheduling and power differences can change the benefit. Do not scale the 4090 gains
+by SM count or treat older SFF timings as a matching baseline.
+
+On the SFF, build the same corrected baseline and the two-remap candidate with matching toolchains,
+flags and runtime libraries. Run the layout tests, sanitizers and all 16 parity scenarios first.
+Then run the seven latency scenes below in four alternating AB/BA rounds with parity and phase
+instrumentation disabled, the same YAMLs, 16,384 rollouts, 80 steps and 10 iterations. Record clock/
+power/temperature conditions and compare each round's median/p95 and outcomes. Retain for SFF only
+with repeatable whole-call improvement and no material scene regression. Capture frequency/reorder
+counters and a hairpin timeline separately if the expected gain is missing. See the updated
+[profiling memo](test/GPU_PROFILING_MEMO.md) for artifact and profiler details.
+
 ## Scope and assessment
 
 Updated on **2026-12-02** using the supplied target-hardware base/candidate results and source at

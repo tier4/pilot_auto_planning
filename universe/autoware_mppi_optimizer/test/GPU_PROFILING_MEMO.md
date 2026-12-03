@@ -1,5 +1,46 @@
 # MPPI GPU profiling memo
 
+## Executed local follow-up and SFF handoff (2026-12-03)
+
+The following older runbook remains useful, but the new baseline is planning `9d08152c3` /
+vendor `ffbc443`, after correctness fixes. The local desktop RTX 4090 follow-up used exactly two
+experiments: frequency-lane remapping, then time-lane remapping in the colored-noise reorder.
+See the [new results and SFF acceptance gate](../GPU_PERFORMANCE_REVIEW.md#local-sampling-follow-up-2026-12-03).
+No Docker, ROS nodes or `ros2` commands were used.
+
+The result bundle is workspace-relative `mppi_benchmark_results/sampling_20261203_4090/`.
+It contains isolated binaries/library hashes, source patches, build/run commands, GPU snapshots,
+raw benchmark JSON, sanitizer logs, four-round summaries and Nsight reports. Configure-time Git
+strings in these binaries came from an older build configuration; the manifests record the actual
+planning baseline and vendor base plus source patches and SHA256s. `combined` identifies both
+remaps; `frequency` identifies the first alone. `exp1-*`, `exp2-*` and `final-*` are uninstrumented
+latency runs; `parity-*` are diagnostics whose timings must be ignored. Early diagnostic reports
+still say `latency_only`; identify them by `run.json`'s parity flag and the sample `parity` payload.
+The final harness explicitly labels them `parity_diagnostic`.
+
+Builds used CUDA 13.0 nvcc, `sm_89`, `-O3`, `--maxrregcount=64`, precise projection math and the
+existing barrier flags. NCU 2026.4 at `/usr/local/cuda-13.5/bin/ncu` ran without sudo. Its exported
+reports use **`.ncu-repz`**. Each counter capture uses full sections, kernel replay, cache control
+`all`, clock control `none`, and one launch after 100 matching launches. Frequency/reorder use
+NVTX `MPPI\/random_sampling/` and their respective kernel names. Import those reports to inspect
+counters; profiler-instrumented wall times are not latency results. Nsight Systems 2026.5 warm
+phase summaries exclude the first ten calls and include the following twenty.
+
+For the RTX 4000 SFF Ada, use separate baseline/candidate binaries and the same build flags. Run
+`colored_noise_layout_tests`, enabled `colored_noise_tests`, memcheck and synccheck, followed by
+all sixteen `MppiPerformanceBenchmark.*` cases with `MPPI_BENCHMARK_PARITY=1`, 10 warmups and
+20 samples. Compare every first-call/sample non-timing value and all exact-bit parity payloads;
+require equal report sets and sample counts. The bundle's `compare_parity.py` illustrates the
+comparison; adjust its results root for the SFF run.
+
+Then unset parity recording, set phase timing to zero, and perform four alternating AB/BA rounds
+with 10 warmups and 100 samples for FreeSpaceCached, Hairpin256Cached, StaticObstacles16Cached,
+StaticObstacles64Cached, OverlappingProjectionGroups, StaticObstacleGeometryUpdates and
+GridBoundaryCrossings. Keep 16,384 rollouts, 80 steps, 10 iterations, projection pruning and
+cooperative output stores enabled. Use the shipped cost/vehicle YAMLs and record GPU conditions
+without changing policy between variants. Do not reuse the 4090 UUID in the local runner on SFF;
+select the SFF's own device and record its identity. No SFF execution or speedup is established here.
+
 Updated 2026-12-02. This is the next-analysis plan following the supplied target results, not a
 record of newly executed commands. No build, test, benchmark or profiler command below was run
 during the documentation update.
