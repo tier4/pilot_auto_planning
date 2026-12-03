@@ -57,6 +57,15 @@ struct alignas(16) DistanceMapTextureState
   bool obstacle_texture_has_obstacles_ = false;
   bool nearest_segment_texture_valid_ = false;
   bool static_distance_visualization_dirty_ = true;
+  /** Obstacle mask broad phase (setObstacleMaskEnabled): per-cell bit masks of obstacles whose soft rectangle,
+   * inflated by the ego spine reach, can touch the cell (cells = kObstacleMaskDiv^2 obstacle texels).
+   * Valid only while the current soft extents and spine reach do not exceed the stored ones. */
+  unsigned long long * obstacle_mask_ = nullptr;
+  bool obstacle_mask_valid_ = false;
+  float obstacle_mask_soft_lon_ = 0.0F;
+  float obstacle_mask_soft_lat_ = 0.0F;
+  float obstacle_mask_reach_ = 0.0F;
+  static constexpr int kObstacleMaskDiv = 4;
   friend struct DistanceMapTextureTestAccess;
 
   static constexpr int kStaticDistanceMapWidth = 1024;

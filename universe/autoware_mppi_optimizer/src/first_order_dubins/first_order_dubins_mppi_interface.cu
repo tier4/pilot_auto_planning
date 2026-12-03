@@ -21,12 +21,14 @@
 #include "autoware/mppi_optimizer/mppi_debug_trajectory_logger.hpp"
 #include "autoware/mppi_optimizer/tracked_objects_obstacles.hpp"
 
+#include <cstdlib>
 #include <mppi/controllers/MPPI/mppi_controller.cuh>
 #include <mppi/cost_functions/dubins/first_order_dubins_bicycle_cost.cuh>
 #include <mppi/cost_functions/dubins/first_order_dubins_bicycle_cost_bridge.hpp>
 #include <mppi/cost_functions/moving_car_obstacles.hpp>
 #include <mppi/cost_functions/obstacle_margin_profile.cuh>
 #include <mppi/dynamics/dubins/first_order_dubins_bicycle.cuh>
+#include <mppi/dynamics/dubins/first_order_dubins_bicycle_register_rollout.cuh>
 #include <mppi/feedback_controllers/zero_feedback.cuh>
 #include <mppi/sampling_distributions/colored_noise/colored_noise.cuh>
 #include <mppi/sampling_distributions/gaussian/gaussian.cuh>
@@ -56,6 +58,30 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+namespace
+{
+/** Exact GPU fast paths: rollout costs, weights and controls are bitwise identical to the reference
+ * kernels (see mppi/core/gpu_optimizations.cuh and test_gpu_fast_paths). kGpuOptModelBit2 splits the
+ * obstacle distance map into time-invariant and per-step obstacles. MPPI_GPU_OPT overrides the mask. */
+constexpr unsigned kDefaultGpuOptimizations =
+  mppi::kernels::kExactGpuOptimizations | mppi::kernels::kGpuOptModelBit2;
+
+/** 0/1 environment override of a default (A/B comparisons of the exact broad phases). */
+bool envFlag(const char * name, const bool fallback)
+{
+  const char * v = std::getenv(name);
+  return v != nullptr && *v != '\0' ? std::atoi(v) != 0 : fallback;
+}
+
+template <class COST_T>
+void applyGpuFastPaths(COST_T & cost)
+{
+  mppi::kernels::setGpuOptimizations(kDefaultGpuOptimizations);
+  cost.setRoadBorderBroadphase(envFlag("MPPI_BORDER_BROADPHASE", true));
+  cost.setObstacleMaskEnabled(envFlag("MPPI_OBSTACLE_MASK", true));
+}
+}  // namespace
 
 namespace autoware::mppi_optimizer
 {
@@ -471,6 +497,7 @@ void applyUserCostParams(
   // Soft violation is normalized to [0, 1] (1 at the collision boundary), so the weight is the
   // crash penalty itself: cost = penalty * violation^2.
   cost_params.obstacle_barrier_weight = user.crash_contact_penalty;
+  cost_params.gpu_opt_flags = static_cast<int>(mppi::kernels::gpuOptimizations());
   cost_params.vegetation_safe_margin = user.vegetation_safe_margin;
   cost_params.vegetation_barrier_weight =
     calc_weight(user.crash_contact_penalty, user.vegetation_safe_margin);
@@ -1166,6 +1193,7 @@ struct FirstOrderDubinsMppiInterface::Impl
     delay_buffer_seeded = false;
 
     cost.GPUSetup();
+    applyGpuFastPaths(cost);
 
     cost_params = FirstOrderDubinsBicycleCostParams<kRefHorizon>{};
     applyUserCostParams(cost_params, user_cost_params_);

@@ -1,0 +1,281 @@
+// Copyright 2026 TIER IV, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// The GPU fast paths (mppi/core/gpu_optimizations.cuh, the register-resident dynamics, the split
+// obstacle map and the road-border / obstacle broad phases) against the reference kernels they
+// replace. The reference is the original code path, selected with MPPI_GPU_OPT=0,
+// MPPI_BORDER_BROADPHASE=0 and MPPI_OBSTACLE_MASK=0; the fast configuration is the interface's
+// default. Both run the same scenes with the same sampler seed, and every optimizer output must be
+// bitwise identical: optimized controls, output trajectory, baseline cost and the per-iteration
+// rollout population diagnostics (weight sum, effective sample size, violation counts).
+
+#include "autoware/mppi_optimizer/first_order_dubins_mppi_interface.hpp"
+
+#include <autoware_perception_msgs/msg/shape.hpp>
+#include <autoware_perception_msgs/msg/tracked_objects.hpp>
+
+#include <cuda_runtime_api.h>
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace autoware::mppi_optimizer
+{
+namespace
+{
+constexpr std::size_t kPoints = 80;
+
+Trajectory makeTrajectory(const double curvature)
+{
+  Trajectory trajectory;
+  trajectory.header.frame_id = "map";
+  double x = 0.0;
+  double y = 0.0;
+  double yaw = 0.0;
+  for (std::size_t i = 0; i < kPoints; ++i) {
+    autoware_planning_msgs::msg::TrajectoryPoint point;
+    point.pose.position.x = x;
+    point.pose.position.y = y;
+    point.pose.orientation.z = std::sin(0.5 * yaw);
+    point.pose.orientation.w = std::cos(0.5 * yaw);
+    point.longitudinal_velocity_mps = 5.0F;
+    point.time_from_start.sec = static_cast<std::int32_t>(i / 10U);
+    point.time_from_start.nanosec = static_cast<std::uint32_t>((i % 10U) * 100000000U);
+    trajectory.points.push_back(point);
+    x += 0.5 * std::cos(yaw);
+    y += 0.5 * std::sin(yaw);
+    yaw += 0.5 * curvature;
+  }
+  return trajectory;
+}
+
+Odometry makeOdometry()
+{
+  Odometry odometry;
+  odometry.header.frame_id = "map";
+  odometry.pose.pose.orientation.w = 1.0;
+  odometry.twist.twist.linear.x = 5.0;
+  return odometry;
+}
+
+TrackedObjects makeParkedObstacles(const std::size_t count, const double clearance)
+{
+  TrackedObjects objects;
+  objects.header.frame_id = "map";
+  objects.objects.resize(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    auto & object = objects.objects[i];
+    object.object_id.uuid[0] = static_cast<std::uint8_t>(i + 1);
+    object.existence_probability = 1.0F;
+    auto & pose = object.kinematics.pose_with_covariance.pose;
+    pose.position.x = 2.0 + 4.0 * static_cast<double>(i / 2);
+    pose.position.y = (i % 2 == 0 ? 1.0 : -1.0) * clearance;
+    pose.orientation.w = 1.0;
+    object.shape.type = autoware_perception_msgs::msg::Shape::BOUNDING_BOX;
+    object.shape.dimensions.x = 1.5;
+    object.shape.dimensions.y = 0.8;
+    object.shape.dimensions.z = 1.0;
+  }
+  return objects;
+}
+
+std::vector<Segment> makeCorridor(const double half_width, const std::size_t per_side)
+{
+  std::vector<Segment> borders;
+  for (std::size_t i = 0; i < per_side; ++i) {
+    const double x0 = -5.0 + 50.0 * static_cast<double>(i) / static_cast<double>(per_side);
+    const double x1 = -5.0 + 50.0 * static_cast<double>(i + 1) / static_cast<double>(per_side);
+    borders.push_back({x0, half_width, x1, half_width});
+    borders.push_back({x0, -half_width, x1, -half_width});
+  }
+  return borders;
+}
+
+struct Scene
+{
+  std::string name;
+  Trajectory trajectory;
+  TrackedObjects objects;
+  std::vector<Segment> borders;
+};
+
+std::vector<Scene> scenes()
+{
+  std::vector<Scene> s;
+  s.push_back({"free_space", makeTrajectory(0.0), TrackedObjects{}, {}});
+  s.push_back({"parked_obstacles", makeTrajectory(0.0), makeParkedObstacles(16, 2.2), {}});
+  s.push_back(
+    {"curve_obstacles_corridor", makeTrajectory(0.02), makeParkedObstacles(12, 2.0),
+     makeCorridor(3.5, 32)});
+  return s;
+}
+
+template <class T>
+std::uint64_t bits(const T value)
+{
+  std::uint64_t out = 0;
+  static_assert(sizeof(T) <= sizeof(out));
+  std::memcpy(&out, &value, sizeof(T));
+  return out;
+}
+
+/** Everything the optimizer returns that depends on the rollouts, as exact bit patterns. */
+struct Outputs
+{
+  std::vector<float> accel;
+  std::vector<float> steer;
+  std::vector<std::uint64_t> trajectory;
+  std::vector<std::uint64_t> diagnostics;
+};
+
+class ScopedEnv
+{
+public:
+  ScopedEnv(const char * name, const char * value) : name_(name)
+  {
+    if (const char * old = std::getenv(name)) old_ = old;
+    if (value != nullptr) {
+      setenv(name, value, 1);
+    } else {
+      unsetenv(name);
+    }
+  }
+  ~ScopedEnv()
+  {
+    if (old_) {
+      setenv(name_, old_->c_str(), 1);
+    } else {
+      unsetenv(name_);
+    }
+  }
+
+private:
+  const char * name_;
+  std::optional<std::string> old_;
+};
+
+/** Runs `cycles` optimizer calls on a fresh interface; gpu_opt = nullptr: the interface default. */
+std::vector<Outputs> run(
+  const Scene & scene, const char * gpu_opt, const char * broad_phases, const int cycles)
+{
+  ScopedEnv opt("MPPI_GPU_OPT", gpu_opt);
+  ScopedEnv border("MPPI_BORDER_BROADPHASE", broad_phases);
+  ScopedEnv mask("MPPI_OBSTACLE_MASK", broad_phases);
+  FirstOrderDubinsMppiInterface interface;
+  FirstOrderDubinsMppiVehicleParams vehicle;
+  interface.setVehicleParams(vehicle);
+  FirstOrderDubinsMppiCostParams costs;
+  costs.max_iter = 3;
+  interface.setCostParams(costs);
+  std::vector<Outputs> out;
+  for (int cycle = 0; cycle < cycles; ++cycle) {
+    const auto result = interface.optimizeTrajectory(
+      scene.trajectory, makeOdometry(), std::nullopt, std::nullopt, scene.objects, scene.borders,
+      {}, {});
+    EXPECT_EQ(cudaDeviceSynchronize(), cudaSuccess);
+    Outputs o;
+    EXPECT_TRUE(interface.copyLastOptimizedControl(o.accel, o.steer));
+    for (const auto & p : result.trajectory.points) {
+      for (const double v :
+           {p.pose.position.x, p.pose.position.y, p.pose.orientation.z, p.pose.orientation.w}) {
+        o.trajectory.push_back(bits(v));
+      }
+      for (const float v :
+           {p.longitudinal_velocity_mps, p.acceleration_mps2, p.front_wheel_angle_rad}) {
+        o.trajectory.push_back(bits(v));
+      }
+    }
+    o.diagnostics.push_back(bits(result.debug.baseline_cost));
+    o.diagnostics.push_back(bits(result.debug.max_rollout_cost));
+    o.diagnostics.push_back(static_cast<std::uint64_t>(result.debug.eligible_rollout_count));
+    for (const auto & d : result.debug.rollout_iteration_diagnostics) {
+      o.diagnostics.push_back(bits(d.weight_sum));
+      o.diagnostics.push_back(bits(d.effective_sample_size));
+      for (const auto n :
+           {d.eligible_count, d.nonfinite_count, d.unsafe_count, d.lateral_violation_count,
+            d.obstacle_violation_count, d.road_border_violation_count}) {
+        o.diagnostics.push_back(static_cast<std::uint64_t>(n));
+      }
+    }
+    out.push_back(std::move(o));
+  }
+  return out;
+}
+
+class GpuFastPaths : public ::testing::Test
+{
+protected:
+  void SetUp() override
+  {
+    int device_count = 0;
+    const cudaError_t error = cudaGetDeviceCount(&device_count);
+    if (error == cudaErrorNoDevice || (error == cudaSuccess && device_count == 0)) {
+      GTEST_SKIP() << "A CUDA device is required";
+    }
+    ASSERT_EQ(error, cudaSuccess) << cudaGetErrorString(error);
+  }
+};
+
+TEST_F(GpuFastPaths, DefaultPathsAreBitwiseIdenticalToReferenceKernels)
+{
+  constexpr int kCycles = 3;
+  for (const auto & scene : scenes()) {
+    SCOPED_TRACE(scene.name);
+    const auto reference = run(scene, "0", "0", kCycles);
+    const auto fast = run(scene, nullptr, nullptr, kCycles);
+    ASSERT_EQ(reference.size(), fast.size());
+    for (int c = 0; c < kCycles; ++c) {
+      SCOPED_TRACE("cycle " + std::to_string(c));
+      ASSERT_FALSE(reference[c].accel.empty());
+      EXPECT_EQ(reference[c].accel.size(), fast[c].accel.size());
+      for (std::size_t i = 0; i < reference[c].accel.size() && i < fast[c].accel.size(); ++i) {
+        EXPECT_EQ(bits(reference[c].accel[i]), bits(fast[c].accel[i])) << "accel " << i;
+        EXPECT_EQ(bits(reference[c].steer[i]), bits(fast[c].steer[i])) << "steer " << i;
+      }
+      EXPECT_EQ(reference[c].trajectory, fast[c].trajectory);
+      EXPECT_EQ(reference[c].diagnostics, fast[c].diagnostics);
+    }
+  }
+}
+
+TEST_F(GpuFastPaths, RoundedCompactOutputsStayWithinTolerance)
+{
+  // kCompactOutputsRounded stores the jerk and rate outputs as fp16 (relative error <= 2^-11);
+  // the optimized controls may move only within a small bound of the exact result.
+  constexpr int kCycles = 3;
+  constexpr unsigned kExactMask = 2U | 4U | 8U | 16U | 32U | 128U | 256U | 1024U | 4096U;
+  const std::string rounded = std::to_string(kExactMask | 2048U);
+  for (const auto & scene : scenes()) {
+    SCOPED_TRACE(scene.name);
+    const auto exact = run(scene, std::to_string(kExactMask).c_str(), nullptr, kCycles);
+    const auto approx = run(scene, rounded.c_str(), nullptr, kCycles);
+    for (int c = 0; c < kCycles; ++c) {
+      ASSERT_EQ(exact[c].accel.size(), approx[c].accel.size());
+      for (std::size_t i = 0; i < exact[c].accel.size(); ++i) {
+        EXPECT_NEAR(exact[c].accel[i], approx[c].accel[i], 1.0E-3F) << "cycle " << c << " accel " << i;
+        EXPECT_NEAR(exact[c].steer[i], approx[c].steer[i], 1.0E-3F) << "cycle " << c << " steer " << i;
+      }
+    }
+  }
+}
+
+}  // namespace
+}  // namespace autoware::mppi_optimizer
