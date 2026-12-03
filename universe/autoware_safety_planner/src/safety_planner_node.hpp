@@ -166,6 +166,8 @@ private:
   void publish_planner_debug_trajectories(
     const std::string & side, const TrajectoryPlannerDebug & debug);
   std::map<std::string, rclcpp::Publisher<Trajectory>::SharedPtr> planner_debug_trajectory_pubs_;
+  std::map<std::string, rclcpp::Publisher<Int32MultiArrayStamped>::SharedPtr>
+    planner_debug_status_pubs_;
 
   /** @* */
 };
