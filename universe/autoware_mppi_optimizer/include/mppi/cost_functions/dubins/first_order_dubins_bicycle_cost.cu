@@ -253,7 +253,7 @@ __host__ __device__ __noinline__ float distanceToClosestObstacleAnalyticalFallba
 }
 
 template <int NUM_TIMESTEPS, class PARAMS_T>
-__host__ __device__ __noinline__ float softViolationToClosestObstacleAnalytical(
+__host__ __device__ __forceinline__ float softViolationToClosestObstacleAnalytical(
   const float circle_x[kEgoSpineCircleCount], const float circle_y[kEgoSpineCircleCount],
   const float circle_radius, const int t, const FirstOrderDubinsRuntimeData<NUM_TIMESTEPS> & data,
   const PARAMS_T & params)

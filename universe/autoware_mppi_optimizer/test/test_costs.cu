@@ -417,21 +417,12 @@ TEST_F(CostEvaluation, GeometryClearanceSweeps)
           cost->setDrivableAreaSegments({Segment{-20, wall_y, 20, wall_y}});
         const auto b =
           record(y, u, 0, std::string(name) + " clearance=" + std::to_string(clearance));
-        float want = 0.0F;
-        if (kind == 0) {
-          // Obstacle soft cost is anisotropic violation in [0, 1]: 1 at/inside the collision box
-          // (collision margin 0 here), 0 outside the safe margin, linear between.
-          const float soft =
-            clearance <= 0.0F ? 1.0F : (clearance >= 1.0F ? 0.0F : 1.0F - clearance);
-          want = w * soft * soft;
-        } else {
-          // Road clearance clamps at contact; corner clearance is unsigned point-to-segment
-          // distance.
-          const float effective = kind == 1   ? std::max(0.0F, clearance)
-                                  : kind == 3 ? std::abs(clearance)
-                                              : clearance;
-          want = w * std::pow(std::max(0.0F, 1 - effective), 2) * (kind == 3 ? 2 : 1);
-        }
+        // Obstacle violation saturates at contact, as does road clearance. Corner clearance
+        // is unsigned point-to-segment distance; drivable-area penetration remains signed.
+        const float effective = kind < 2    ? std::max(0.0F, clearance)
+                                : kind == 3 ? std::abs(clearance)
+                                            : clearance;
+        const float want = w * std::pow(std::max(0.0F, 1 - effective), 2) * (kind == 3 ? 2 : 1);
         expected(b, value, name, want);
         // Exact contact flags are only evaluated when the corresponding soft barrier is enabled.
         if (kind < 2)

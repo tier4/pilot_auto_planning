@@ -11,8 +11,8 @@ vendor `main` at `32aaff5` is insufficient. The supplied target results compare 
 with `226ba3407`, using vendor `ffbc443` in both. Five successful scenarios and the hairpin traces
 are analyzed in the [target findings](../GPU_PERFORMANCE_REVIEW.md#target-hardware-findings-2026-12-02).
 
-Use the [current optimization plan](../GPU_PERFORMANCE_REVIEW.md#prioritized-recommendations) and
-[next profiling runbook](GPU_PROFILING_MEMO.md) for new work. Dated experiment instructions below
+Use the [current optimization plan](../GPU_PERFORMANCE_REVIEW.md#prioritized-recommendations) for new work.
+Dated experiment instructions below
 remain historical context. Dedicated constraint-barrier, partial-block and yaw-invalidation tests
 and sanitizer results are still required; successful performance cases do not replace them.
 No builds, tests, benchmarks or profilers were run during this documentation update.

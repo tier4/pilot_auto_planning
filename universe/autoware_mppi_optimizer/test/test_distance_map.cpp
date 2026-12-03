@@ -1797,7 +1797,7 @@ TEST_F(DistanceMapGpuTest, ObstacleCostmapShowsNormalizedAnisotropicViolation)
     const float outside =
       std::max(std::abs(center.first - obstacle_x), std::abs(center.second - obstacle_y)) -
       collision_extent;
-    const float expected = std::clamp(outside / params.obstacle_safe_margin_lateral, 0.0F, 1.0F);
+    const float expected = std::clamp(outside / params.obstacle_safe_margin_lateral_static, 0.0F, 1.0F);
     EXPECT_NEAR(costmap.clearance_m[index], expected, 1.0E-6F) << x << ", " << y;
     EXPECT_NEAR(
       costmap.barrierCost(costmap.clearance_m[index]), (1.0F - expected) * (1.0F - expected),
