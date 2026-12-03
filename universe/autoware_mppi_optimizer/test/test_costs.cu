@@ -415,8 +415,9 @@ TEST_F(CostEvaluation, GeometryClearanceSweeps)
           cost->setDrivableAreaSegments({Segment{-20, wall_y, 20, wall_y}});
         const auto b =
           record(y, u, 0, std::string(name) + " clearance=" + std::to_string(clearance));
-        // Road clearance clamps at contact; corner clearance is unsigned point-to-segment distance.
-        const float effective = kind == 1   ? std::max(0.0F, clearance)
+        // Obstacle violation saturates at contact, as does road clearance. Corner clearance
+        // is unsigned point-to-segment distance; drivable-area penetration remains signed.
+        const float effective = kind < 2    ? std::max(0.0F, clearance)
                                 : kind == 3 ? std::abs(clearance)
                                             : clearance;
         const float want = w * std::pow(std::max(0.0F, 1 - effective), 2) * (kind == 3 ? 2 : 1);
