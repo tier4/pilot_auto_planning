@@ -80,6 +80,7 @@ void applyGpuFastPaths(COST_T & cost)
   mppi::kernels::setGpuOptimizations(kDefaultGpuOptimizations);
   cost.setRoadBorderBroadphase(envFlag("MPPI_BORDER_BROADPHASE", true));
   cost.setObstacleMaskEnabled(envFlag("MPPI_OBSTACLE_MASK", true));
+  cost.setProjectionRangeEnabled(envFlag("MPPI_PROJ_RANGE", true));
 }
 }  // namespace
 

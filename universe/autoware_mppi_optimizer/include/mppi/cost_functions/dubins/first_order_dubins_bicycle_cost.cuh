@@ -364,6 +364,18 @@ public:
    * a cell (buildObstacleMaskKernel). Outputs are bitwise identical with and without it. */
   void setObstacleMaskEnabled(bool on) { obstacle_mask_enabled_ = on; }
   bool obstacle_mask_enabled_ = false;
+  /** Exact candidate-segment ranges for the path projection (generateNearestSegmentMapKernel).
+   * Outputs are bitwise identical with and without them. Enabling takes effect at the next
+   * nearest-segment rebuild; disabling drops the current ranges at once. */
+  void setProjectionRangeEnabled(bool on)
+  {
+    projection_range_enabled_ = on;
+    if (!on && texture_state_.nearest_segment_range_points_ != 0) {
+      texture_state_.nearest_segment_range_points_ = 0;
+      if (this->GPUMemStatus_) distanceMapStateToDevice();
+    }
+  }
+  bool projection_range_enabled_ = false;
   /** Exact broad phase of the road-border SAT over groups of 8 segments (bitwise identical). */
   void setRoadBorderBroadphase(bool on)
   {

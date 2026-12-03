@@ -388,6 +388,33 @@ __host__ __device__ inline PolylineProjection projectPointToPreparedPolyline(
   return result;
 }
 
+/** Projection onto segments [first, first + count) only, in index order: the same result as the
+ * full search whenever that range holds every segment whose computed distance can be minimal (see
+ * generateNearestSegmentMapKernel's candidate ranges). The strict comparison keeps the lowest index
+ * among equal distances, like the full search's tie rule. */
+__host__ __device__ inline PolylineProjection projectPointToPolylineRange(
+  const float px, const float py, const float * poly_x, const float * poly_y,
+  const PolylineSegmentDelta * deltas, const int n_pts, const int first, const int count)
+{
+  const int end = first + count < n_pts - 1 ? first + count : n_pts - 1;
+  float best_dist = FLT_MAX;
+  int best_i = 0;
+  float best_t_raw = 0.5F;
+  for (int i = first; i < end; ++i) {
+    float dist = 0.0F;
+    float t_raw = 0.0F;
+    distanceToPreparedPolylineSegment(px, py, poly_x, poly_y, deltas, i, dist, t_raw);
+    if (dist < best_dist) {
+      best_dist = dist;
+      best_i = i;
+      best_t_raw = t_raw;
+    }
+  }
+  PolylineProjection result;
+  finalizePolylineProjection(result, px, py, poly_x, poly_y, n_pts, best_i, best_t_raw, best_dist);
+  return result;
+}
+
 #ifdef __CUDACC__
 /** Round each nonnegative operation down, including sqrt: this bounds the computed
  * distance, even when the candidate's squared norm uses a fused multiply-add.

@@ -13,12 +13,13 @@
 // limitations under the License.
 
 // The GPU fast paths (mppi/core/gpu_optimizations.cuh, the register-resident dynamics, the split
-// obstacle map and the road-border / obstacle broad phases) against the reference kernels they
-// replace. The reference is the original code path, selected with MPPI_GPU_OPT=0,
-// MPPI_BORDER_BROADPHASE=0 and MPPI_OBSTACLE_MASK=0; the fast configuration is the interface's
-// default. Both run the same scenes with the same sampler seed, and every optimizer output must be
-// bitwise identical: optimized controls, output trajectory, baseline cost and the per-iteration
-// rollout population diagnostics (weight sum, effective sample size, violation counts).
+// obstacle map, the road-border / obstacle broad phases and the projection candidate ranges)
+// against the reference kernels they replace. The reference is the original code path, selected
+// with MPPI_GPU_OPT=0, MPPI_BORDER_BROADPHASE=0, MPPI_OBSTACLE_MASK=0 and MPPI_PROJ_RANGE=0; the
+// fast configuration is the interface's default. Both run the same scenes with the same sampler
+// seed, and every optimizer output must be bitwise identical: optimized controls, output
+// trajectory, baseline cost and the per-iteration rollout population diagnostics (weight sum,
+// effective sample size, violation counts).
 
 #include "autoware/mppi_optimizer/first_order_dubins_mppi_interface.hpp"
 
@@ -179,6 +180,7 @@ std::vector<Outputs> run(
   ScopedEnv opt("MPPI_GPU_OPT", gpu_opt);
   ScopedEnv border("MPPI_BORDER_BROADPHASE", broad_phases);
   ScopedEnv mask("MPPI_OBSTACLE_MASK", broad_phases);
+  ScopedEnv range("MPPI_PROJ_RANGE", broad_phases);
   FirstOrderDubinsMppiInterface interface;
   FirstOrderDubinsMppiVehicleParams vehicle;
   interface.setVehicleParams(vehicle);

@@ -1126,6 +1126,7 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
 
   int hint_i = -1;
 #ifdef __CUDA_ARCH__
+  unsigned int segment_range = 0U;
   float * hint_slot = nullptr;
   const cudaTextureObject_t nearest_segment_texture =
     texture_state_.nearest_segment_texture_valid_ ? texture_state_.nearest_segment_texture_ : 0;
@@ -1137,6 +1138,13 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
     if (textureCoordinateInBounds(texture_x, texture_y, texture_state_.nearest_segment_map_grid_)) {
       hint_i =
         static_cast<int>(tex2D<NearestSegmentIndex>(nearest_segment_texture, texture_x, texture_y));
+      if (texture_state_.nearest_segment_range_points_ == n_pts) {
+        const auto & range_grid = texture_state_.nearest_segment_map_grid_;
+        const int cell_x = min(static_cast<int>(texture_x), range_grid.width - 1);
+        const int cell_y = min(static_cast<int>(texture_y), range_grid.height - 1);
+        segment_range = mppi::memory::loadReadOnly(
+          &texture_state_.nearest_segment_range_[cell_y * range_grid.width + cell_x]);
+      }
     }
   }
   if (theta_c != nullptr) {
@@ -1153,9 +1161,16 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
     buf.num_corridor >= 2 ? data.lateral_corridor_group_bounds_ : data.ref_group_bounds_;
   const bool valid = buf.num_corridor >= 2 ? data.lateral_corridor_group_bounds_valid_
                                            : data.ref_group_bounds_valid_;
-  const auto proj = projectPointToPrunedPolyline(
-    x, y, poly_x, poly_y, segment_delta, bounds, valid && data.projection_pruning_enabled_, n_pts,
-    hint_i);
+  mppi::cost::detail::PolylineProjection proj;
+  if (segment_range != 0U) {
+    proj = mppi::cost::detail::projectPointToPolylineRange(
+      x, y, poly_x, poly_y, segment_delta, n_pts, static_cast<int>(segment_range & 0xFFFFU),
+      static_cast<int>(segment_range >> 16));
+  } else {
+    proj = projectPointToPrunedPolyline(
+      x, y, poly_x, poly_y, segment_delta, bounds, valid && data.projection_pruning_enabled_, n_pts,
+      hint_i);
+  }
   if (hint_slot != nullptr) {
     *hint_slot = static_cast<float>(proj.best_i);
   }
@@ -1278,9 +1293,36 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
   const int num_obstacles = mppi::memory::loadReadOnly(&data.num_obstacles_);
 
 #ifdef __CUDA_ARCH__
-#pragma unroll
-#endif
+  // Hard-mask broad phase (MPPI_OBSTACLE_MASK): only the obstacles whose collision box, grown by
+  // the ego box's half diagonal, can reach the ego centre's cell can overlap; the others are
+  // skipped. Ascending order is kept, so the first overlapping obstacle is the same.
+  unsigned long long candidates = ~0ULL;
+  if (texture_state_.obstacle_mask_valid_ && texture_state_.obstacle_hard_mask_ != nullptr) {
+    const auto & grid = texture_state_.obstacle_distance_map_grid_;
+    const float cell =
+      grid.resolution * static_cast<float>(DistanceMapTextureState::kObstacleMaskDiv);
+    const float fx = floorf((ego_cx - grid.origin_x) / cell);
+    const float fy = floorf((ego_cy - grid.origin_y) / cell);
+    const int cells_x = grid.width / DistanceMapTextureState::kObstacleMaskDiv;
+    const int cells_y = grid.height / DistanceMapTextureState::kObstacleMaskDiv;
+    if (
+      mppi::cost::detail::vectorLength(ego_hl, ego_hw) <=
+        texture_state_.obstacle_hard_mask_ego_radius_ &&
+      margins.collision_extra_length <= texture_state_.obstacle_hard_mask_extra_length_ &&
+      margins.collision_extra_width <= texture_state_.obstacle_hard_mask_extra_width_ &&
+      fx >= 0.0F && fy >= 0.0F && fx < static_cast<float>(cells_x) &&
+      fy < static_cast<float>(cells_y)) {
+      candidates = mppi::memory::loadReadOnly(
+        &texture_state_.obstacle_hard_mask_[static_cast<int>(fy) * cells_x + static_cast<int>(fx)]);
+    }
+  }
+  while (candidates != 0ULL) {
+    const int i = __ffsll(static_cast<long long>(candidates)) - 1;
+    if (i >= num_obstacles) break;
+    candidates &= candidates - 1ULL;
+#else
   for (int i = 0; i < num_obstacles; ++i) {
+#endif
     if (!data.obstacleActiveAtStep(i, t)) continue;
 #ifdef __CUDA_ARCH__
     const float obs_cos = mppi::memory::loadReadOnly(&obstacle_cos_device_[i][t]);
