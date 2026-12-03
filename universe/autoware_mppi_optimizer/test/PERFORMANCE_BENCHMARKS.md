@@ -82,6 +82,13 @@ Each scenario/repetition writes a separate JSON file, including raw measurements
 process at a time on an otherwise idle GPU. The benchmark neither changes GPU clocks/power settings
 nor excludes other processes; record those conditions with `MPPI_BENCHMARK_ENVIRONMENT`.
 
+For behavior comparisons, enable `MPPI_BENCHMARK_PARITY=1` in a separate run. The
+`parity_diagnostic` reports contain exact-bit controls, trajectories, aggregate costs and
+per-iteration population diagnostics. Compare the first call and all samples with matching seeds,
+profiles and workload; exclude timing/phase fields. Payload collection occurs after the timed call
+but can perturb subsequent calls, so do not use these runs as latency evidence. Leave parity
+recording disabled for latency and profiler runs.
+
 For GPU phase timing and cache assertions, explicitly enable instrumentation:
 
 ```bash
@@ -102,6 +109,7 @@ and JSON `measurements_valid` before using measurements as a baseline.
 | `MPPI_BENCHMARK_WARMUP`                    | `10`                                               | Unmeasured stabilization calls, including the separately recorded first call; minimum 1                                 |
 | `MPPI_BENCHMARK_SAMPLES`                   | `100`                                              | Warm measured calls; minimum 1                                                                                          |
 | `MPPI_BENCHMARK_PHASE_TIMING`              | `0`                                                | `1` enables optional host ranges, CUDA events, and rebuild assertions                                                   |
+| `MPPI_BENCHMARK_PARITY`                    | `0`                                                | `1` records exact control, trajectory, cost and population bits after each timed call; diagnostic runs only              |
 | `MPPI_BENCHMARK_PROJECTION_PRUNING`        | `1`                                                | `0` selects the prepared exhaustive GPU projector; `1` enables conservative group pruning                               |
 | `MPPI_BENCHMARK_COOPERATIVE_OUTPUT_STORES` | `1`                                                | `0` selects legacy dynamics output stores; `1` selects cooperative stores; both benchmark variants force split rollouts |
 | `MPPI_BENCHMARK_ITERATIONS`                | `0`                                                | `0` uses the YAML value; otherwise 1–100 optimizer iterations                                                           |
