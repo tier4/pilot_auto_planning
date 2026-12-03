@@ -1,5 +1,35 @@
 # MPPI GPU profiling memo
 
+## Executed soft-obstacle follow-up (2026-12-03)
+
+The next local experiment uses planning `c6622e33a` / vendor `c0ff279` as the baseline, retaining
+the two sampling remaps. Its artifact bundle is workspace-relative
+`mppi_benchmark_results/cost_inline_20261203_4090/`. RTX 4000 SFF Ada validation remains deferred
+by the user; all execution in this follow-up used the local RTX 4090.
+
+Fresh source-imported full NCU captures for free space, static-16, static-64 and overlapping groups
+identify repeated circle-coordinate local loads inside the soft-obstacle loop. A single targeted
+experiment changes that helper from `__noinline__` to `__forceinline__`, preserving the 64-register
+cap and arithmetic/traversal order. The candidate removes those hot-loop loads and saves about
+4.43 ms per dense-scene optimizer call in four alternating AB/BA rounds. No second optimization
+experiment was attempted. Read the [current results](../GPU_PERFORMANCE_REVIEW.md#local-soft-obstacle-cost-follow-up-2026-12-03)
+for all seven scenes, resource counters, source attribution and acceptance evidence.
+
+The bundle includes `baseline-source-summary.json`, `inline-source-comparison.json`, full
+source/SASS CSVs and `.ncu-repz` reports, `exp1-summary.json` with all 28 paired scene/round
+results, `warm-phases.json`, exact-parity payloads and test/sanitizer logs. Baseline and candidate
+manifests identify binary hashes and source revisions; the baseline reuses the previously verified
+sampling binary, with inherited build commands and provenance retained. Configure-time Git fields
+in benchmark JSON remain stale and must not override those identities.
+
+The broader cost suite initially reproduced the same obsolete penetration expectation in both
+variants. Both original failure logs are preserved. The corrected independent expectation retains
+existing tolerances; both variants subsequently pass all 54 cost tests. The candidate also passes
+37 distance-map tests, memcheck, synccheck and exact baseline comparison across all 16 optimizer
+scenarios (336 recorded calls per variant). No production behavior or strict parity requirement
+was relaxed. Latency runs have parity and phase instrumentation disabled; diagnostic/profiler wall
+times are excluded from acceptance. Detailed build/run commands are saved with the artifacts.
+
 ## Executed local follow-up and SFF handoff (2026-12-03)
 
 The following older runbook remains useful, but the new baseline is planning `9d08152c3` /

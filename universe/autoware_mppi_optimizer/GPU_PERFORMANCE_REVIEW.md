@@ -1,5 +1,81 @@
 # GPU performance review of the MPPI optimizer
 
+## Local soft-obstacle cost follow-up (2026-12-03)
+
+Baseline: planning `c6622e33a` / vendor `c0ff279`, including both retained sampling remaps.
+This follow-up targets only the desktop RTX 4090; RTX 4000 SFF Ada validation is deferred by the
+user. The earlier sampling results and historical evidence remain below. Exactly **one new
+optimization experiment** was attempted: force-inline `softViolationToClosestObstacleAnalytical`.
+The 64-register cap, arithmetic expressions, obstacle/circle traversal order, safety checks,
+RNG behavior and optimizer workload are unchanged.
+
+### Source attribution and mechanism
+
+Four fresh source-correlated NCU captures cover free space, static-16, static-64 and overlapping
+projection groups. Eight scalar local loads at the circle-coordinate arguments inside the soft
+obstacle loop execute once per obstacle and account for 23,068,672 theoretical local sectors in
+static-16 and 92,274,688 in static-64. These hot-loop loads do not execute in the two obstacle-free
+scenes. Their scaling distinguishes this bottleneck from fixed caller spill/array-store traffic.
+
+Inlining this single helper lets the compiler resolve its fixed circle indices across the call
+boundary. Unlike the historical rejected scalar-call experiment, it eliminates the repeated loads
+inside the hot obstacle loop. The circle-generation stores elsewhere remain; no claim is made
+that all addressable arrays or spills have disappeared.
+
+In the matched dense-64 NCU captures, actual L1TEX local-load requests fall from 34,406,400 to
+835,584, and local-load sectors from 94,732,288 to 2,441,216. Local-store sectors change only from
+7,378,509 to 7,345,741. Registers remain 64/thread. Captured kernel duration falls from 1.802112
+to 1.361312 ms. These single-launch, cache-flushed counter measurements explain the mechanism;
+whole-call acceptance uses the separate alternating latency runs below.
+
+### Correctness and an existing test expectation
+
+All 16 fixed-seed benchmark scenarios match the baseline exactly for controls, trajectories,
+aggregate costs, per-iteration population diagnostics and outcomes: 336 recorded calls per variant.
+All 37 distance-map tests pass, including strict prepared-projection arithmetic/status parity.
+Memcheck and synccheck each report zero errors on that suite; its one pre-existing disabled test
+remains disabled.
+
+The broader cost suite exposed a pre-existing `GeometryClearanceSweeps` expectation error. Both
+the unchanged committed baseline and candidate return saturated obstacle costs 1/3 at penetration,
+while the old test expected 1.21/1.44 and 3.63/4.32. The normalized anisotropic violation saturates
+at one inside contact. Correct the independent sweep expectation to clamp negative obstacle
+clearance, as it already did for road clearance; keep drivable-area penetration signed and corner
+distance unsigned. Tolerances and strict parity assertions remain unchanged. Both baseline and
+candidate pass all 54 cost tests with this correction. No production behavior was changed to make
+the test pass.
+
+### Retained whole-call result
+
+Four alternating AB/BA rounds, 10 warmups and 100 samples per scene, with parity and phase
+instrumentation disabled. Table entries are medians of the four per-round statistics. All reports
+are valid and match non-timing outcomes. Dense and changing-obstacle gains repeat in every round;
+the tiny changes in obstacle-free scenes do not establish a meaningful speedup or regression.
+
+| Scene | Median ms, baseline → inline | p95 ms, baseline → inline | Paired median reduction |
+| --- | --- | --- | --- |
+| FreeSpaceCached | 10.475 → 10.428 | 10.497 → 10.453 | 0.16–0.62% |
+| GridBoundaryCrossings | 18.439 → 17.801 | 18.514 → 17.874 | 3.36–3.55% |
+| Hairpin256Cached | 11.524 → 11.521 | 11.553 → 11.544 | -0.13–0.19% |
+| OverlappingProjectionGroups | 21.273 → 21.262 | 21.318 → 21.294 | -0.00–0.05% |
+| StaticObstacleGeometryUpdates | 14.644 → 13.997 | 14.673 → 14.027 | 4.40–4.44% |
+| StaticObstacles16Cached | 14.184 → 13.539 | 14.205 → 13.568 | 4.52–4.58% |
+| StaticObstacles64Cached | 24.310 → 19.881 | 24.353 → 19.913 | 18.19–18.24% |
+
+Separate warm dense-scene timelines (20 calls after 10 warmups) show total GPU kernel time
+24.088 → 19.578 ms/call, with cost evaluation 17.771 → 13.272 ms. Dynamics, sampling, weighting
+and reduction remain effectively unchanged; no kernel overlap occurs in either capture.
+
+Retain the one-helper inlining change. The dense case saves about **4.43 ms/call** on top of the
+previously retained sampling improvements. No second optimization experiment was needed. These
+are standalone RTX 4090 results under unchanged desktop clock/power policy, not board-power or
+production ROS measurements. SFF validation remains deferred.
+
+Artifacts: workspace-relative `mppi_benchmark_results/cost_inline_20261203_4090/`, including
+source-correlated `.ncu-repz` reports, Nsight timelines, exact-parity payloads, both original test
+failure logs, corrected test/sanitizer logs, binary hashes, commands and per-round results. Use
+manifests and patch snapshots rather than stale configure-time Git metadata in benchmark JSON.
+
 ## Local sampling follow-up (2026-12-03)
 
 The new local baseline is planning `9d08152c3f64f50e4285e8bcc84eae7a6ae785af` and vendor
