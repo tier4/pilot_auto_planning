@@ -15,10 +15,12 @@
 #ifndef UTILS__REFERENCE_PATH_SMOOTHER_HPP_
 #define UTILS__REFERENCE_PATH_SMOOTHER_HPP_
 
+#include "../constraint.hpp"
 #include "../type_alias.hpp"
 
 #include <lanelet2_core/primitives/Lanelet.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -47,10 +49,12 @@ std::optional<PathPointTrajectory> smooth_reference_path(
 //! How optimize_goal_shift ended. The values are published as they are: new ones are appended only
 enum class LateralOptimizationStatus : std::int32_t {
   SOLVED = 0,
-  BOUNDS_INVERTED = 1,  //!< a lower bound above its upper bound; OSQP is not run
-  OSQP_FAILED = 2,      //!< OSQP did not report solved
-  NON_FINITE = 3,       //!< OSQP reported solved with a non-finite offset
-  TOO_SHORT = 4,        //!< fewer samples than the end conditions take
+  BOUNDS_INVERTED = 1,     //!< a lower bound above its upper bound; OSQP is not run
+  OSQP_FAILED = 2,         //!< OSQP did not report solved
+  NON_FINITE = 3,          //!< OSQP reported solved with a non-finite offset
+  TOO_SHORT = 4,           //!< fewer samples than the end conditions take
+  DEGENERATE_SAMPLES = 5,  //!< three samples closed up at the linearization point
+  INVALID_INPUT = 6,       //!< reference_poses not one per sample
 };
 
 struct LateralOptimizationDiagnostics
@@ -68,8 +72,13 @@ struct LateralOptimizationDiagnostics
 //! previous (empty: none). With start_curvature the curvature of the resulting path at the second
 //! sample is held at it (clamped to max_curvature), and the change of the curvature between
 //! consecutive samples within max_curvature_rate [1/m per m]. Returns nullopt when the QP does not
-//! solve, which is also how an infeasible problem reports itself. How it ended is written to
-//! diagnostics unless null
+//! solve, which is also how an infeasible problem reports itself.
+//! With reference_poses (the reference_path pose at each sample), the curvature is that of the
+//! circle through three consecutive samples placed at their offsets (offset_polyline_curvature_at)
+//! instead of the one from centerline_curvature and the differences of the offsets, and the samples
+//! from the third on are kept off the center of curvature of the centerline (1 - k l >= 0.2). The
+//! problem is reported as not solved when three consecutive samples close up there. How it ended is
+//! written to diagnostics unless null
 std::optional<std::vector<double>> optimize_goal_shift(
   const std::vector<double> & nominal, const std::vector<double> & centerline_curvature, double ds,
   double max_curvature, const std::vector<double> & lower_bound,
@@ -77,14 +86,34 @@ std::optional<std::vector<double>> optimize_goal_shift(
   const std::vector<double> & previous = {}, double previous_weight = 0.0,
   std::optional<double> start_curvature = std::nullopt,
   double max_curvature_rate = std::numeric_limits<double>::infinity(),
-  LateralOptimizationDiagnostics * diagnostics = nullptr);
+  LateralOptimizationDiagnostics * diagnostics = nullptr,
+  const std::vector<Pose2d> & reference_poses = {});
 
-//! The points of path with the stretch from arc_lengths.front() on replaced by the samples at
-//! arc_lengths, each moved by its offset along the left normal of the centerline, their headings
-//! recomputed from their neighbors. The points before arc_lengths.front() are kept as they are
+//! Signed curvature (left turn positive) of the circle through samples i - 1, i and i + 1, each at
+//! its reference_path pose moved by its lateral offset along the left normal. NaN when two of the
+//! three are closer than min_spacing
+double offset_polyline_curvature_at(
+  const std::vector<double> & lateral_offsets, const std::vector<Pose2d> & reference_poses,
+  std::size_t i, double min_spacing);
+
+//! Offset along the left normal at reference_pose (on the reference_path) at which the arc from
+//! (x, y) heading yaw with the given curvature first crosses that normal, within max_arc_length
+//! along the arc; nullopt when it does not
+std::optional<double> arc_offset_on_normal(
+  double x, double y, double yaw, double curvature, const Pose2d & reference_pose,
+  double max_arc_length);
+
+//! The points of path at arc_lengths, each moved by its offset along the left normal of the
+//! centerline, their headings recomputed from their neighbors except the first, which keeps the
+//! heading of the centerline
 std::vector<PathPointWithLaneId> shift_path_points(
   const PathPointTrajectory & path, const std::vector<double> & arc_lengths,
   const std::vector<double> & offsets);
+
+//! Copies of start moved to arc length k * interval (k = 1, ..., count; negative: behind) along
+//! the arc from its pose with the given curvature and headed along it, in the order of travel
+std::vector<PathPointWithLaneId> points_on_arc(
+  const PathPointWithLaneId & start, double curvature, double interval, std::size_t count);
 
 }  // namespace autoware::safety_planner
 

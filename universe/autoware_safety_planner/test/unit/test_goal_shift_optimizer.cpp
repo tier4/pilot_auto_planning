@@ -16,9 +16,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <vector>
 
@@ -54,7 +56,166 @@ double max_curvature_of(
   }
   return result;
 }
+
+//! Samples every ds along a centerline from the origin heading +x whose curvature at arc length s
+//! is curvature(s), integrated finely so that the frames lie on it
+std::vector<Pose2d> frames_along(
+  const std::function<double(double)> & curvature, const std::size_t n, const double ds)
+{
+  constexpr int SUBSTEPS = 1000;
+  const double h = ds / SUBSTEPS;
+  std::vector<Pose2d> frames;
+  double x = 0.0;
+  double y = 0.0;
+  double heading = 0.0;
+  for (std::size_t i = 0; i < n; ++i) {
+    frames.push_back({Point2d{x, y}, heading});
+    for (int k = 0; k < SUBSTEPS; ++k) {
+      const double s = static_cast<double>(i) * ds + (k + 0.5) * h;
+      const double mid = heading + 0.5 * curvature(s) * h;
+      x += h * std::cos(mid);
+      y += h * std::sin(mid);
+      heading += curvature(s) * h;
+    }
+  }
+  return frames;
+}
+
+//! The curvature of the circle through each three samples, the measure the frames bound
+double max_polyline_curvature_of(
+  const std::vector<double> & profile, const std::vector<Pose2d> & frames)
+{
+  double result = 0.0;
+  for (std::size_t i = 1; i + 1 < profile.size(); ++i) {
+    result = std::max(result, std::abs(offset_polyline_curvature_at(profile, frames, i, 0.0)));
+  }
+  return result;
+}
 }  // namespace
+
+TEST(OffsetPolylineCurvature, IsTheCurvatureOfTheOffsetCircle)
+{
+  struct Case
+  {
+    double curvature;
+    double offset;
+  };
+  // Samples offset by l from a circle of curvature k lie on the concentric circle k / (1 - k l)
+  for (const auto & c : {Case{0.1, 0.0}, Case{0.1, 1.5}, Case{-0.1, 1.5}, Case{0.0, 0.7}}) {
+    const auto frames = frames_along([&](double) { return c.curvature; }, 5, 1.0);
+    const std::vector<double> offsets(frames.size(), c.offset);
+    EXPECT_NEAR(
+      offset_polyline_curvature_at(offsets, frames, 2, 0.1),
+      c.curvature / (1.0 - c.curvature * c.offset), 1.0e-6)
+      << "k " << c.curvature << " l " << c.offset;
+  }
+}
+
+TEST(OffsetPolylineCurvature, IsUndeterminedWhereTheSamplesCloseUp)
+{
+  // Offset by the radius towards the center, every sample of a circle lands on its center
+  const auto frames = frames_along([](double) { return 1.0; }, 5, 0.5);
+  const std::vector<double> offsets(frames.size(), 1.0);
+  EXPECT_TRUE(std::isnan(offset_polyline_curvature_at(offsets, frames, 2, 0.05)));
+}
+
+TEST(ArcOffsetOnNormal, FollowsTheArcToTheNormal)
+{
+  // Straight on a straight centerline: the heading error extrapolated by its tangent
+  const Pose2d straight{Point2d{1.0, 0.0}, 0.0};
+  const auto on_straight = arc_offset_on_normal(0.0, 0.0, 0.2, 0.0, straight, 4.0);
+  ASSERT_TRUE(on_straight.has_value());
+  EXPECT_NEAR(*on_straight, std::tan(0.2), 1.0e-6);
+
+  // Along a circle at its own curvature, the arc is the circle itself
+  constexpr double k = -0.5;
+  const auto frames = frames_along([&](double) { return k; }, 2, 1.0);
+  const auto on_circle = arc_offset_on_normal(0.0, 0.0, 0.0, k, frames[1], 4.0);
+  ASSERT_TRUE(on_circle.has_value());
+  EXPECT_NEAR(*on_circle, 0.0, 1.0e-6);
+
+  // A normal farther than the arc length reaches
+  const Pose2d far{Point2d{10.0, 0.0}, 0.0};
+  EXPECT_FALSE(arc_offset_on_normal(0.0, 0.0, 0.0, 0.0, far, 4.0).has_value());
+}
+
+TEST(OptimizeGoalShift, BoundsTheCurvatureOfTheSamplesWithFrames)
+{
+  constexpr double ds = 1.0;
+  constexpr double limit = 0.13;
+  const auto nominal = quintic_ramp(10, 3.0);
+  const std::vector<double> straight(nominal.size(), 0.0);
+  const auto frames = frames_along([](double) { return 0.0; }, nominal.size(), ds);
+  const std::vector<double> lo(nominal.size(), -10.0);
+  const std::vector<double> hi(nominal.size(), 10.0);
+  const auto with_frames = optimize_goal_shift(
+    nominal, straight, ds, limit, lo, hi, 1.0e-6, true, {}, 0.0, std::nullopt,
+    std::numeric_limits<double>::infinity(), nullptr, frames);
+  ASSERT_TRUE(with_frames.has_value());
+  EXPECT_LT(max_polyline_curvature_of(*with_frames, frames), limit + 1.0e-3);
+  // On a gentle centerline the two measures of the curvature give about the same path
+  const auto without_frames = optimize_goal_shift(nominal, straight, ds, limit, lo, hi);
+  ASSERT_TRUE(without_frames.has_value());
+  for (std::size_t i = 0; i < nominal.size(); ++i) {
+    EXPECT_NEAR((*with_frames)[i], (*without_frames)[i], 0.05) << i;
+  }
+}
+
+TEST(OptimizeGoalShift, HoldsTheStartOnASharplyTurningCenterline)
+{
+  // A centerline bent sharply right at the ego, as a blend through the ego pose leaves it (k
+  // from -1.7 at the ego to -0.3 one meter on), and the ego heading 0.18 rad left of it: the
+  // second sample on the arc of the ego at the start curvature, as the planner sets it. The
+  // previous cycle is stood in for by the profile under the Frenet curvature
+  constexpr double ds = 1.0;
+  constexpr double limit = 0.149;
+  constexpr std::size_t n = 30;
+  const auto curvature_at = [](const double s) { return -1.7 * std::exp(-s / 0.6); };
+  const auto frames = frames_along(curvature_at, n, ds);
+  std::vector<double> curvature;
+  for (std::size_t i = 0; i < n; ++i) {
+    curvature.push_back(curvature_at(static_cast<double>(i) * ds));
+  }
+  const auto second = arc_offset_on_normal(0.0, 0.0, 0.18, -limit, frames[1], 4.0 * ds);
+  ASSERT_TRUE(second.has_value());
+  std::vector<double> nominal(n, 0.0);
+  nominal[1] = *second;
+  const std::vector<double> lo(n, -10.0);
+  const std::vector<double> hi(n, 10.0);
+  const auto previous = optimize_goal_shift(nominal, curvature, ds, limit, lo, hi, 1.0e-3);
+  ASSERT_TRUE(previous.has_value());
+  const auto shifted = optimize_goal_shift(
+    nominal, curvature, ds, limit, lo, hi, 1.0e-3, true, *previous, 0.0, -limit, 0.06, nullptr,
+    frames);
+  ASSERT_TRUE(shifted.has_value());
+  EXPECT_LT(max_polyline_curvature_of(*shifted, frames), limit + 1.0e-3);
+  EXPECT_NEAR(offset_polyline_curvature_at(*shifted, frames, 1, 0.0), -limit, 1.0e-3);
+}
+
+TEST(OptimizeGoalShift, KeepsTheSamplesOffTheCenterOfCurvature)
+{
+  // A left circle of radius 2: 1 - k l >= 0.2 caps the offset towards the center at 1.6 m
+  constexpr double ds = 1.0;
+  constexpr double k = 0.5;
+  const auto nominal = quintic_ramp(12, 0.0);
+  const std::vector<double> curvature(nominal.size(), k);
+  const auto frames = frames_along([&](double) { return k; }, nominal.size(), ds);
+  std::vector<double> lo(nominal.size(), -10.0);
+  const std::vector<double> hi(nominal.size(), 10.0);
+  const auto solve = [&](const std::vector<double> & lower) {
+    return optimize_goal_shift(
+      nominal, curvature, ds, 10.0, lower, hi, 1.0e-6, true, {}, 0.0, std::nullopt,
+      std::numeric_limits<double>::infinity(), nullptr, frames);
+  };
+  lo[6] = 1.5;
+  const auto within = solve(lo);
+  ASSERT_TRUE(within.has_value());
+  for (std::size_t i = 2; i < within->size(); ++i) {
+    EXPECT_LE((*within)[i], 1.6 + 1.0e-6) << i;
+  }
+  lo[6] = 1.8;
+  EXPECT_FALSE(solve(lo).has_value());
+}
 
 TEST(OptimizeGoalShift, BringsTheRampWithinTheCurvatureBound)
 {
@@ -110,19 +271,23 @@ TEST(OptimizeGoalShift, ReportsHowItEnded)
     std::size_t n;
     double max_curvature;
     bool crossed_bounds;
+    std::size_t num_frames;  //!< 0: no frames
+    bool close_up;
     LateralOptimizationStatus status;
     std::int32_t osqp_status;
   };
-  // The setups of the tests above: a ramp the bound admits, one it does not (OSQP primal
-  // infeasible), crossed bounds and too few samples
+  // A ramp the bound admits, one it does not (OSQP primal infeasible), crossed bounds, two frames
+  // on the same point, too few samples and frames not one per sample
   const std::vector<Case> cases{
-    {"solved", 10, 0.13, false, LateralOptimizationStatus::SOLVED, 1},
-    {"infeasible", 10, 0.05, false, LateralOptimizationStatus::OSQP_FAILED, -3},
-    {"crossed bounds", 10, 0.13, true, LateralOptimizationStatus::BOUNDS_INVERTED, 0},
-    {"too short", 2, 0.13, false, LateralOptimizationStatus::TOO_SHORT, 0},
+    {"solved", 10, 0.13, false, 0, false, LateralOptimizationStatus::SOLVED, 1},
+    {"infeasible", 10, 0.05, false, 0, false, LateralOptimizationStatus::OSQP_FAILED, -3},
+    {"crossed bounds", 10, 0.13, true, 0, false, LateralOptimizationStatus::BOUNDS_INVERTED, 0},
+    {"close up", 10, 0.5, false, 11, true, LateralOptimizationStatus::DEGENERATE_SAMPLES, 0},
+    {"too short", 2, 0.13, false, 0, false, LateralOptimizationStatus::TOO_SHORT, 0},
+    {"frames", 10, 0.13, false, 5, false, LateralOptimizationStatus::INVALID_INPUT, 0},
   };
   for (const auto & c : cases) {
-    const auto nominal = quintic_ramp(c.n, 3.0);
+    const auto nominal = quintic_ramp(c.n, c.close_up ? 0.0 : 3.0);
     const std::vector<double> straight(nominal.size(), 0.0);
     std::vector<double> lo(nominal.size(), -10.0);
     std::vector<double> hi(nominal.size(), 10.0);
@@ -130,10 +295,14 @@ TEST(OptimizeGoalShift, ReportsHowItEnded)
       lo[5] = 0.9;
       hi[5] = 0.8;
     }
+    auto frames = frames_along([](double) { return 0.0; }, c.num_frames, ds);
+    if (c.close_up) {
+      frames[5] = frames[4];
+    }
     LateralOptimizationDiagnostics diagnostics;
     const auto shifted = optimize_goal_shift(
       nominal, straight, ds, c.max_curvature, lo, hi, 1.0e-6, true, {}, 0.0, std::nullopt, inf,
-      &diagnostics);
+      &diagnostics, frames);
     EXPECT_EQ(shifted.has_value(), c.status == LateralOptimizationStatus::SOLVED) << c.name;
     EXPECT_EQ(diagnostics.status, c.status) << c.name;
     EXPECT_EQ(diagnostics.osqp_status, c.osqp_status) << c.name;
