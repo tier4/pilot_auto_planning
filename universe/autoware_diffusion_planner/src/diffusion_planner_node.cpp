@@ -158,8 +158,6 @@ DiffusionPlanner::DiffusionPlanner(const rclcpp::NodeOptions & options)
       this, get_clock(), rclcpp::Rate(params_.planning_frequency_hz).period(),
       [this, poller]() { plan(poller->take_data()); });
   } else {
-    // Plan on the received message itself: a second, polling reader on the same topic could
-    // still hold the previous message when this callback fires.
     sub_tracked_objects_ = create_subscription<TrackedObjects>(
       "~/input/tracked_objects", rclcpp::QoS{1},
       [this](std::shared_ptr<const TrackedObjects> msg) { plan(msg); });
