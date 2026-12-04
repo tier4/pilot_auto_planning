@@ -3,8 +3,8 @@ core/autoware_core_planning/** mfc@autoware.org ryohsuke.mitsudome@tier4.jp yuta
 core/autoware_mission_planner/** mamoru.sobue@tier4.jp ryohsuke.mitsudome@tier4.jp takamasa.horibe@tier4.jp takayuki.murooka@tier4.jp
 core/autoware_objects_of_interest_marker_interface/** fumiya.watanabe@tier4.jp lxg19892021@gmail.com zulfaqar.azmi@tier4.jp
 core/autoware_path_generator/** akiro.harada@tier4.jp junya.sasaki@tier4.jp masahiro.kubota@tier4.jp mitsuhiro.sakamoto@tier4.jp riku.kimura@tier4.jp takeshi.miura@tier4.jp
-core/autoware_planning_factor_interface/** mamoru.sobue@tier4.jp
-core/autoware_planning_topic_converter/** shumpei.wakabayashi@tier4.jp
+core/autoware_planning_factor_interface/** mamoru.sobue@tier4.jp taiki.yamada@tier4.jp takumi.odashima@tier4.jp
+core/autoware_planning_topic_converter/** shumpei.wakabayashi@tier4.jp taiki.yamada@tier4.jp takumi.odashima@tier4.jp
 core/autoware_route_handler/** alqudah.mohammad@tier4.jp fumiya.watanabe@tier4.jp go.sakayori@tier4.jp mamoru.sobue@tier4.jp takayuki.murooka@tier4.jp zulfaqar.azmi@tier4.jp
 core/autoware_velocity_smoother/** fumiya.watanabe@tier4.jp go.sakayori@tier4.jp makoto.kurihara@tier4.jp takamasa.horibe@tier4.jp
 core/behavior_velocity_planner/autoware_behavior_velocity_planner/** makoto.kurihara@tier4.jp mamoru.sobue@tier4.jp maxime.clement@tier4.jp shumpei.wakabayashi@tier4.jp takayuki.murooka@tier4.jp tomoya.kimura@tier4.jp
@@ -16,7 +16,7 @@ core/motion_velocity_planner/autoware_motion_velocity_planner_common/** alqudah.
 universe/autoware_avoidance_target_detector/** taiki.yamada@tier4.jp
 universe/autoware_costmap_generator/** takamasa.horibe@tier4.jp takayuki.murooka@tier4.jp
 universe/autoware_diffusion_planner/** daniel.sanchez@tier4.jp go.sakayori@tier4.jp shintaro.sakoda@tier4.jp yukihiro.saito@tier4.jp
-universe/autoware_external_velocity_limit_selector/** shumpei.wakabayashi@tier4.jp tomoya.kimura@tier4.jp
+universe/autoware_external_velocity_limit_selector/** shumpei.wakabayashi@tier4.jp taiki.yamada@tier4.jp takumi.odashima@tier4.jp tomoya.kimura@tier4.jp
 universe/autoware_freespace_planner/** takamasa.horibe@tier4.jp takayuki.murooka@tier4.jp
 universe/autoware_freespace_planning_algorithms/** takamasa.horibe@tier4.jp takayuki.murooka@tier4.jp
 universe/autoware_hazard_lights_selector/** makoto.kurihara@tier4.jp mamoru.sobue@tier4.jp
@@ -29,7 +29,7 @@ universe/autoware_mppi_optimizer/** daniel.sanchez@tier4.jp
 universe/autoware_path_optimizer/** takamasa.horibe@tier4.jp takayuki.murooka@tier4.jp
 universe/autoware_path_smoother/** arjun.ram@tier4.jp maxime.clement@tier4.jp takayuki.murooka@tier4.jp
 universe/autoware_remaining_distance_time_calculator/** ahmed.ebrahim@leodrive.ai takumi.odashima@tier4.jp
-universe/autoware_rtc_interface/** fumiya.watanabe@tier4.jp
+universe/autoware_rtc_interface/** fumiya.watanabe@tier4.jp taiki.yamada@tier4.jp takumi.odashima@tier4.jp
 universe/autoware_safety_planner/** hayate.sugahara@tier4.jp mamoru.sobue@tier4.jp takumi.odashima@tier4.jp
 universe/autoware_scenario_selector/** fumiya.watanabe@tier4.jp shumpei.wakabayashi@tier4.jp takamasa.horibe@tier4.jp takayuki.murooka@tier4.jp tomoya.kimura@tier4.jp
 universe/autoware_surround_obstacle_checker/** takumi.odashima@tier4.jp
