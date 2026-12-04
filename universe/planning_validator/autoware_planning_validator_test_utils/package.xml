@@ -6,8 +6,7 @@
   <description>package for common test utils for planning validator</description>
 
   <maintainer email="alqudah.mohammad@tier4.jp">Alqudah Mohammad</maintainer>
-  <maintainer email="kyoichi.sugahara@tier4.jp">Kyoichi Sugahara</maintainer>
-  <maintainer email="satoshi.ota@tier4.jp">Satoshi Ota</maintainer>
+  <maintainer email="zulfaqar.azmi@tier4.jp">Zulfaqar Azmi</maintainer>
 
   <license>Apache License 2.0</license>
 
