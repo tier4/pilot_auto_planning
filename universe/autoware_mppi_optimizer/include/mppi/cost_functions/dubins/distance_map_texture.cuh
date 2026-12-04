@@ -57,6 +57,31 @@ struct alignas(16) DistanceMapTextureState
   bool obstacle_texture_has_obstacles_ = false;
   bool nearest_segment_texture_valid_ = false;
   bool static_distance_visualization_dirty_ = true;
+  /** Obstacle mask broad phase (setObstacleMaskEnabled): per-cell bit masks of obstacles whose soft
+   * rectangle, inflated by the ego spine reach, can touch the cell (cells = kObstacleMaskDiv^2
+   * obstacle texels). Valid only while the current soft extents and spine reach do not exceed the
+   * stored ones. */
+  unsigned long long * obstacle_mask_ = nullptr;
+  bool obstacle_mask_valid_ = false;
+  float obstacle_mask_soft_lon_ = 0.0F;
+  float obstacle_mask_soft_lat_ = 0.0F;
+  float obstacle_mask_reach_ = 0.0F;
+  /** Same cells for the hard ego/obstacle box overlap test: obstacles whose collision box, grown by
+   * the ego box's half diagonal, can reach the cell. Valid with obstacle_mask_valid_ while the
+   * current ego radius and obstacle collision extras do not exceed the stored ones. */
+  unsigned long long * obstacle_hard_mask_ = nullptr;
+  float obstacle_hard_mask_ego_radius_ = 0.0F;
+  float obstacle_hard_mask_extra_length_ = 0.0F;
+  float obstacle_hard_mask_extra_width_ = 0.0F;
+  static constexpr int kObstacleMaskDiv = 4;
+  /** Projection candidate ranges (setProjectionRangeEnabled): for each nearest-segment texel, the
+   * contiguous index range that holds every segment that can be nearest to a point of the texel,
+   * packed as first | count << 16 (count 0: unknown, search all). Valid with
+   * nearest_segment_texture_valid_ for the polyline of nearest_segment_range_points_ points it was
+   * built from. */
+  unsigned int * nearest_segment_range_ = nullptr;
+  int nearest_segment_range_points_ = 0;
+  static constexpr int kNearestSegmentRangeMax = 32;
   friend struct DistanceMapTextureTestAccess;
 
   static constexpr int kStaticDistanceMapWidth = 1024;

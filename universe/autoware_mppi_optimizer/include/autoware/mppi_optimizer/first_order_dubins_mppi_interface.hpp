@@ -669,6 +669,8 @@ public:
    * reference kernels. Configure before initialize/optimizeTrajectory. */
   void setSplitObstacleMapEnabled(bool enabled);
   void setRoadBorderBroadphaseEnabled(bool enabled);
+  void setObstacleMaskEnabled(bool enabled);
+  void setProjectionRangeEnabled(bool enabled);
 
   /** Benchmark-only selection: force split rollouts; configure before initialize/optimize. */
   void setCooperativeDynamicsOutputStoresForBenchmark(bool enabled);
