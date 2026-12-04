@@ -252,6 +252,39 @@ __host__ __device__ __noinline__ float distanceToClosestObstacleAnalyticalFallba
   return min_distance;
 }
 
+/** fmaxf of max_violation and obstacle i's soft violation at each ego spine circle at step t. */
+template <int NUM_TIMESTEPS, class MARGINS_T>
+__host__ __device__ __forceinline__ float accumulateObstacleSoftViolation(
+  float max_violation, const float circle_x[kEgoSpineCircleCount],
+  const float circle_y[kEgoSpineCircleCount], const int i, const int t,
+  const FirstOrderDubinsRuntimeData<NUM_TIMESTEPS> & data, const MARGINS_T & margins,
+  const float collision_lon, const float collision_lat)
+{
+  if (!data.obstacleActiveAtStep(i, t)) return max_violation;
+  float obs_cos;
+  float obs_sin;
+  const float obs_yaw = mppi::memory::loadReadOnly(&data.obs_yaw_[i][t]);
+#ifdef __CUDA_ARCH__
+  __sincosf(obs_yaw, &obs_sin, &obs_cos);
+#else
+  obs_cos = std::cos(obs_yaw);
+  obs_sin = std::sin(obs_yaw);
+#endif
+  const float obs_x = mppi::memory::loadReadOnly(&data.obs_x_[i][t]);
+  const float obs_y = mppi::memory::loadReadOnly(&data.obs_y_[i][t]);
+  const float obs_half_length = mppi::memory::loadReadOnly(&data.obs_half_length_[i]);
+  const float obs_half_width = mppi::memory::loadReadOnly(&data.obs_half_width_[i]);
+#pragma unroll
+  for (int circle = 0; circle < kEgoSpineCircleCount; ++circle) {
+    max_violation = fmaxf(
+      max_violation,
+      mppi::cost::detail::anisotropicSoftViolation(
+        circle_x[circle], circle_y[circle], obs_x, obs_y, obs_cos, obs_sin, obs_half_length,
+        obs_half_width, collision_lon, collision_lat, margins.safe_lon, margins.safe_lat));
+  }
+  return max_violation;
+}
+
 template <int NUM_TIMESTEPS, class PARAMS_T>
 __host__ __device__ __forceinline__ float softViolationToClosestObstacleAnalytical(
   const float circle_x[kEgoSpineCircleCount], const float circle_y[kEgoSpineCircleCount],
@@ -264,31 +297,38 @@ __host__ __device__ __forceinline__ float softViolationToClosestObstacleAnalytic
   float max_violation = 0.0F;
   const int num_obstacles = mppi::memory::loadReadOnly(&data.num_obstacles_);
   for (int i = 0; i < num_obstacles; ++i) {
-    if (!data.obstacleActiveAtStep(i, t)) continue;
-    float obs_cos;
-    float obs_sin;
-    const float obs_yaw = mppi::memory::loadReadOnly(&data.obs_yaw_[i][t]);
-#ifdef __CUDA_ARCH__
-    __sincosf(obs_yaw, &obs_sin, &obs_cos);
-#else
-    obs_cos = std::cos(obs_yaw);
-    obs_sin = std::sin(obs_yaw);
-#endif
-    const float obs_x = mppi::memory::loadReadOnly(&data.obs_x_[i][t]);
-    const float obs_y = mppi::memory::loadReadOnly(&data.obs_y_[i][t]);
-    const float obs_half_length = mppi::memory::loadReadOnly(&data.obs_half_length_[i]);
-    const float obs_half_width = mppi::memory::loadReadOnly(&data.obs_half_width_[i]);
-#pragma unroll
-    for (int circle = 0; circle < kEgoSpineCircleCount; ++circle) {
-      max_violation = fmaxf(
-        max_violation,
-        mppi::cost::detail::anisotropicSoftViolation(
-          circle_x[circle], circle_y[circle], obs_x, obs_y, obs_cos, obs_sin, obs_half_length,
-          obs_half_width, collision_lon, collision_lat, margins.safe_lon, margins.safe_lat));
-    }
+    max_violation = accumulateObstacleSoftViolation(
+      max_violation, circle_x, circle_y, i, t, data, margins, collision_lon, collision_lat);
   }
   return max_violation;
 }
+
+#ifdef __CUDACC__
+/** softViolationToClosestObstacleAnalytical over the obstacles in `mask` only (obstacle mask
+ * broad phase, see buildObstacleMaskKernel). Same per-obstacle expressions, ascending obstacle
+ * order; the obstacles left out have violation exactly 0 at every circle, so fmaxf from 0 gives the
+ * same result. */
+template <int NUM_TIMESTEPS, class PARAMS_T>
+__device__ __forceinline__ float softViolationToClosestObstacleMasked(
+  const float circle_x[kEgoSpineCircleCount], const float circle_y[kEgoSpineCircleCount],
+  const float circle_radius, const int t, const FirstOrderDubinsRuntimeData<NUM_TIMESTEPS> & data,
+  const PARAMS_T & params, unsigned long long mask)
+{
+  const auto margins = params.obstacleMarginProfile();
+  const float collision_lon = margins.collision_lon + circle_radius;
+  const float collision_lat = margins.collision_lat + circle_radius;
+  float max_violation = 0.0F;
+  const int num_obstacles = mppi::memory::loadReadOnly(&data.num_obstacles_);
+  while (mask != 0ULL) {
+    const int i = __ffsll(static_cast<long long>(mask)) - 1;
+    if (i >= num_obstacles) break;  // stale bits after the obstacle count dropped
+    mask &= mask - 1ULL;
+    max_violation = accumulateObstacleSoftViolation(
+      max_violation, circle_x, circle_y, i, t, data, margins, collision_lon, collision_lat);
+  }
+  return max_violation;
+}
+#endif
 
 template <int NUM_TIMESTEPS>
 __host__ __device__ __noinline__ float cornerBufferCostAnalyticalFallback(
@@ -1086,6 +1126,7 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
 
   int hint_i = -1;
 #ifdef __CUDA_ARCH__
+  unsigned int segment_range = 0U;
   float * hint_slot = nullptr;
   const cudaTextureObject_t nearest_segment_texture =
     texture_state_.nearest_segment_texture_valid_ ? texture_state_.nearest_segment_texture_ : 0;
@@ -1097,6 +1138,13 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
     if (textureCoordinateInBounds(texture_x, texture_y, texture_state_.nearest_segment_map_grid_)) {
       hint_i =
         static_cast<int>(tex2D<NearestSegmentIndex>(nearest_segment_texture, texture_x, texture_y));
+      if (texture_state_.nearest_segment_range_points_ == n_pts) {
+        const auto & range_grid = texture_state_.nearest_segment_map_grid_;
+        const int cell_x = min(static_cast<int>(texture_x), range_grid.width - 1);
+        const int cell_y = min(static_cast<int>(texture_y), range_grid.height - 1);
+        segment_range = mppi::memory::loadReadOnly(
+          &texture_state_.nearest_segment_range_[cell_y * range_grid.width + cell_x]);
+      }
     }
   }
   if (theta_c != nullptr) {
@@ -1113,9 +1161,17 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
     buf.num_corridor >= 2 ? data.lateral_corridor_group_bounds_ : data.ref_group_bounds_;
   const bool valid = buf.num_corridor >= 2 ? data.lateral_corridor_group_bounds_valid_
                                            : data.ref_group_bounds_valid_;
-  const auto proj = projectPointToPrunedPolyline(
-    x, y, poly_x, poly_y, segment_delta, bounds, valid && data.projection_pruning_enabled_, n_pts,
-    hint_i);
+  // A candidate range of the nearest segment map (setProjectionRangeEnabled) replaces the search.
+  // The hint is still evaluated first, as in the full search: nvcc may contract the segment
+  // distance differently at each inlined call site, so the hint must come from the same site.
+  const auto proj =
+    segment_range != 0U
+      ? mppi::cost::detail::projectPointToPreparedPolyline(
+          x, y, poly_x, poly_y, segment_delta, n_pts, hint_i,
+          static_cast<int>(segment_range & 0xFFFFU), static_cast<int>(segment_range >> 16))
+      : projectPointToPrunedPolyline(
+          x, y, poly_x, poly_y, segment_delta, bounds, valid && data.projection_pruning_enabled_,
+          n_pts, hint_i);
   if (hint_slot != nullptr) {
     *hint_slot = static_cast<float>(proj.best_i);
   }
@@ -1238,9 +1294,36 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
   const int num_obstacles = mppi::memory::loadReadOnly(&data.num_obstacles_);
 
 #ifdef __CUDA_ARCH__
-#pragma unroll
-#endif
+  // Hard-mask broad phase (setObstacleMaskEnabled): only the obstacles whose collision box, grown
+  // by the ego box's half diagonal, can reach the ego centre's cell can overlap; the others are
+  // skipped. Ascending order is kept, so the first overlapping obstacle is the same.
+  unsigned long long candidates = ~0ULL;
+  if (texture_state_.obstacle_mask_valid_ && texture_state_.obstacle_hard_mask_ != nullptr) {
+    const auto & grid = texture_state_.obstacle_distance_map_grid_;
+    const float cell =
+      grid.resolution * static_cast<float>(DistanceMapTextureState::kObstacleMaskDiv);
+    const float fx = floorf((ego_cx - grid.origin_x) / cell);
+    const float fy = floorf((ego_cy - grid.origin_y) / cell);
+    const int cells_x = grid.width / DistanceMapTextureState::kObstacleMaskDiv;
+    const int cells_y = grid.height / DistanceMapTextureState::kObstacleMaskDiv;
+    if (
+      mppi::cost::detail::vectorLength(ego_hl, ego_hw) <=
+        texture_state_.obstacle_hard_mask_ego_radius_ &&
+      margins.collision_extra_length <= texture_state_.obstacle_hard_mask_extra_length_ &&
+      margins.collision_extra_width <= texture_state_.obstacle_hard_mask_extra_width_ &&
+      fx >= 0.0F && fy >= 0.0F && fx < static_cast<float>(cells_x) &&
+      fy < static_cast<float>(cells_y)) {
+      candidates = mppi::memory::loadReadOnly(
+        &texture_state_.obstacle_hard_mask_[static_cast<int>(fy) * cells_x + static_cast<int>(fx)]);
+    }
+  }
+  while (candidates != 0ULL) {
+    const int i = __ffsll(static_cast<long long>(candidates)) - 1;
+    if (i >= num_obstacles) break;
+    candidates &= candidates - 1ULL;
+#else
   for (int i = 0; i < num_obstacles; ++i) {
+#endif
     if (!data.obstacleActiveAtStep(i, t)) continue;
 #ifdef __CUDA_ARCH__
     const float obs_cos = mppi::memory::loadReadOnly(&obstacle_cos_device_[i][t]);
@@ -1514,6 +1597,37 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
   computeEgoSpineCircles(
     ego_cx, ego_cy, ego_cos, ego_sin, ego_half_length, ego_half_width, circle_x, circle_y,
     circle_radius);
+#ifdef __CUDA_ARCH__
+  if (texture_state_.obstacle_mask_valid_) {
+    const auto margins = this->params_.obstacleMarginProfile();
+    const float soft_lon =
+      fmaxf(margins.collision_lon + circle_radius, 0.0F) + fmaxf(margins.safe_lon, 0.0F);
+    const float soft_lat =
+      fmaxf(margins.collision_lat + circle_radius, 0.0F) + fmaxf(margins.safe_lat, 0.0F);
+    const float spine_x = 0.5F * (circle_x[0] + circle_x[kEgoSpineCircleCount - 1]);
+    const float spine_y = 0.5F * (circle_y[0] + circle_y[kEgoSpineCircleCount - 1]);
+    const float reach = 0.5F * mppi::cost::detail::vectorLength(
+                                 circle_x[kEgoSpineCircleCount - 1] - circle_x[0],
+                                 circle_y[kEgoSpineCircleCount - 1] - circle_y[0]);
+    const auto & grid = texture_state_.obstacle_distance_map_grid_;
+    const float cell =
+      grid.resolution * static_cast<float>(DistanceMapTextureState::kObstacleMaskDiv);
+    const float fx = floorf((spine_x - grid.origin_x) / cell);
+    const float fy = floorf((spine_y - grid.origin_y) / cell);
+    const int cells_x = grid.width / DistanceMapTextureState::kObstacleMaskDiv;
+    const int cells_y = grid.height / DistanceMapTextureState::kObstacleMaskDiv;
+    if (
+      soft_lon <= texture_state_.obstacle_mask_soft_lon_ &&
+      soft_lat <= texture_state_.obstacle_mask_soft_lat_ &&
+      reach <= texture_state_.obstacle_mask_reach_ && fx >= 0.0F && fy >= 0.0F &&
+      fx < static_cast<float>(cells_x) && fy < static_cast<float>(cells_y)) {
+      const unsigned long long mask = mppi::memory::loadReadOnly(
+        &texture_state_.obstacle_mask_[static_cast<int>(fy) * cells_x + static_cast<int>(fx)]);
+      return softViolationToClosestObstacleMasked(
+        circle_x, circle_y, circle_radius, t, runtimeData(), this->params_, mask);
+    }
+  }
+#endif
   return softViolationToClosestObstacleAnalytical(
     circle_x, circle_y, circle_radius, t, runtimeData(), this->params_);
 }
