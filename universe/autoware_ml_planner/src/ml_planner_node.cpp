@@ -34,6 +34,8 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -172,6 +174,15 @@ void MLPlanner::set_up_params()
     this->declare_parameter<bool>("remap_unsupported_objects_to_pedestrian", false);
   params_.traffic_light_group_msg_timeout_seconds =
     this->declare_parameter<double>("traffic_light_group_msg_timeout_seconds", 0.2);
+  {
+    const auto route_type_value = this->declare_parameter<std::string>("route_type", "ego_start");
+    const auto route_type = preprocess::parse_route_type(route_type_value);
+    if (!route_type) {
+      throw std::invalid_argument(
+        "route_type must be 'ego_start' or 'segment_start', got '" + route_type_value + "'");
+    }
+    params_.route_type = *route_type;
+  }
   params_.batch_size = this->declare_parameter<int>("batch_size", 1);
   params_.noise_scale_list = this->declare_parameter<std::vector<double>>("noise_scale", {1.0});
 
@@ -350,6 +361,13 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   update_param<double>(
     parameters, "traffic_light_group_msg_timeout_seconds",
     new_params.traffic_light_group_msg_timeout_seconds);
+  std::optional<std::string> requested_route_type;
+  {
+    std::string route_type_value;
+    if (update_param<std::string>(parameters, "route_type", route_type_value)) {
+      requested_route_type = route_type_value;
+    }
+  }
   update_param<int>(parameters, "batch_size", new_params.batch_size);
   update_param<std::vector<double>>(parameters, "noise_scale", new_params.noise_scale_list);
 
@@ -506,6 +524,13 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   }
   if (new_params.traffic_light_group_msg_timeout_seconds < 0.0) {
     return failure("traffic_light_group_msg_timeout_seconds must be non-negative");
+  }
+  if (requested_route_type) {
+    const auto route_type = preprocess::parse_route_type(*requested_route_type);
+    if (!route_type) {
+      return failure("route_type must be 'ego_start' or 'segment_start'");
+    }
+    new_params.route_type = *route_type;
   }
 #ifndef AUTOWARE_ML_PLANNER_USE_ACADOS
   if (opt.enable) {
