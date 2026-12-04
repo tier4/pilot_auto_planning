@@ -86,20 +86,7 @@ __device__ void FirstOrderDubinsBicycleImpl<CLASS_T, PARAMS_T>::updateState(
 #pragma unroll
 #endif
   for (int i = threadIdx.y; i < PARENT_CLASS::STATE_DIM; i += blockDim.y) {
-    next_state[i] = state[i] + state_der[i] * dt;
-    if (i == static_cast<int>(S::VEL_X) && this->params_.prevent_reverse_velocity) {
-      next_state[i] = fmaxf(next_state[i], 0.0F);
-    }
-    if (i == static_cast<int>(S::YAW)) {
-      next_state[i] = angle_utils::normalizeAngle(next_state[i]);
-    }
-    if (i == static_cast<int>(S::STEER_ANGLE)) {
-      next_state[i] =
-        fmaxf(fminf(next_state[i], this->params_.max_steer_angle), -this->params_.max_steer_angle);
-    }
-    if (i == static_cast<int>(S::ACCELERATION)) {
-      next_state[i] = fmaxf(fminf(next_state[i], this->params_.max_accel), this->params_.min_accel);
-    }
+    next_state[i] = integrateStateComponent(this->params_, i, state[i], state_der[i], dt);
   }
 }
 
@@ -139,15 +126,7 @@ void FirstOrderDubinsBicycleImpl<CLASS_T, PARAMS_T>::enforceConstraints(
 {
   PARENT_CLASS::enforceConstraints(state, control);
   enforceSteeringCommandContinuity(this->params_, state.data(), control.data());
-  if (!this->params_.prevent_reverse_velocity) return;
-
-  const int velocity_idx = static_cast<int>(S::VEL_X);
-  const int acceleration_idx = static_cast<int>(C::ACCELERATION_CMD);
-  const float velocity = state(velocity_idx);
-  const float acceleration_command = control(acceleration_idx);
-  if (velocity >= 0.0F && velocity + acceleration_command * PARAMS_T::kControlDt < 0.0F) {
-    control(acceleration_idx) = -velocity / PARAMS_T::kControlDt;
-  }
+  preventReverseCommand(this->params_, state.data(), control.data());
 }
 
 template <class CLASS_T, class PARAMS_T>
@@ -160,15 +139,7 @@ __device__ void FirstOrderDubinsBicycleImpl<CLASS_T, PARAMS_T>::enforceConstrain
   __syncthreads();
   if (threadIdx.y != 0) return;
   enforceSteeringCommandContinuity(this->params_, state, control);
-  if (!this->params_.prevent_reverse_velocity) return;
-  const int acceleration_idx = static_cast<int>(C::ACCELERATION_CMD);
-
-  const int velocity_idx = static_cast<int>(S::VEL_X);
-  const float velocity = state[velocity_idx];
-  const float acceleration_command = control[acceleration_idx];
-  if (velocity >= 0.0F && velocity + acceleration_command * PARAMS_T::kControlDt < 0.0F) {
-    control[acceleration_idx] = -velocity / PARAMS_T::kControlDt;
-  }
+  preventReverseCommand(this->params_, state, control);
 }
 
 template <class CLASS_T, class PARAMS_T>

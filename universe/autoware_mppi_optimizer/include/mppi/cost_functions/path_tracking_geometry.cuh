@@ -346,10 +346,15 @@ __host__ __device__ inline PolylineProjection projectPointToPolyline(
   return result;
 }
 
-/** Exhaustive projection using geometry prepared from the same local-frame vertices. */
+/** Exhaustive projection using geometry prepared from the same local-frame vertices. With
+ * count >= 0, only the segments [first, first + count) are searched (without a hint): the same
+ * result whenever that range holds every segment whose computed distance can be minimal (see
+ * generateNearestSegmentMapKernel's candidate ranges), as the ascending search keeps the lowest index
+ * among equal distances. */
 __host__ __device__ inline PolylineProjection projectPointToPreparedPolyline(
   const float px, const float py, const float * poly_x, const float * poly_y,
-  const PolylineSegmentDelta * deltas, const int n_pts, const int hint_i = -1)
+  const PolylineSegmentDelta * deltas, const int n_pts, const int hint_i = -1, const int first = 0,
+  const int count = -1)
 {
   PolylineProjection result;
   if (n_pts <= 0) {
@@ -371,7 +376,8 @@ __host__ __device__ inline PolylineProjection projectPointToPreparedPolyline(
     distanceToPreparedPolylineSegment(
       px, py, poly_x, poly_y, deltas, best_i, best_dist, best_t_raw);
   }
-  for (int i = 0; i < n_seg; ++i) {
+  const int end = count >= 0 && first + count < n_seg ? first + count : n_seg;
+  for (int i = first; i < end; ++i) {
     if (valid_hint && i == hint_i) {
       continue;
     }
@@ -384,33 +390,6 @@ __host__ __device__ inline PolylineProjection projectPointToPreparedPolyline(
       best_t_raw = t_raw;
     }
   }
-  finalizePolylineProjection(result, px, py, poly_x, poly_y, n_pts, best_i, best_t_raw, best_dist);
-  return result;
-}
-
-/** Projection onto segments [first, first + count) only, in index order: the same result as the
- * full search whenever that range holds every segment whose computed distance can be minimal (see
- * generateNearestSegmentMapKernel's candidate ranges). The strict comparison keeps the lowest index
- * among equal distances, like the full search's tie rule. */
-__host__ __device__ inline PolylineProjection projectPointToPolylineRange(
-  const float px, const float py, const float * poly_x, const float * poly_y,
-  const PolylineSegmentDelta * deltas, const int n_pts, const int first, const int count)
-{
-  const int end = first + count < n_pts - 1 ? first + count : n_pts - 1;
-  float best_dist = FLT_MAX;
-  int best_i = 0;
-  float best_t_raw = 0.5F;
-  for (int i = first; i < end; ++i) {
-    float dist = 0.0F;
-    float t_raw = 0.0F;
-    distanceToPreparedPolylineSegment(px, py, poly_x, poly_y, deltas, i, dist, t_raw);
-    if (dist < best_dist) {
-      best_dist = dist;
-      best_i = i;
-      best_t_raw = t_raw;
-    }
-  }
-  PolylineProjection result;
   finalizePolylineProjection(result, px, py, poly_x, poly_y, n_pts, best_i, best_t_raw, best_dist);
   return result;
 }

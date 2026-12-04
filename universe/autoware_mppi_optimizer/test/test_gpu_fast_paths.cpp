@@ -36,6 +36,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace autoware::mppi_optimizer
@@ -236,46 +237,56 @@ protected:
   }
 };
 
+void expectBitwiseEqual(const std::vector<Outputs> & reference, const std::vector<Outputs> & fast)
+{
+  ASSERT_EQ(reference.size(), fast.size());
+  for (std::size_t c = 0; c < reference.size(); ++c) {
+    SCOPED_TRACE("cycle " + std::to_string(c));
+    ASSERT_FALSE(reference[c].accel.empty());
+    EXPECT_EQ(reference[c].accel.size(), fast[c].accel.size());
+    for (std::size_t i = 0; i < reference[c].accel.size() && i < fast[c].accel.size(); ++i) {
+      EXPECT_EQ(bits(reference[c].accel[i]), bits(fast[c].accel[i])) << "accel " << i;
+      EXPECT_EQ(bits(reference[c].steer[i]), bits(fast[c].steer[i])) << "steer " << i;
+    }
+    EXPECT_EQ(reference[c].trajectory, fast[c].trajectory);
+    EXPECT_EQ(reference[c].diagnostics, fast[c].diagnostics);
+  }
+}
+
 TEST_F(GpuFastPaths, DefaultPathsAreBitwiseIdenticalToReferenceKernels)
 {
   constexpr int kCycles = 3;
   for (const auto & scene : scenes()) {
     SCOPED_TRACE(scene.name);
-    const auto reference = run(scene, "0", "0", kCycles);
-    const auto fast = run(scene, nullptr, nullptr, kCycles);
-    ASSERT_EQ(reference.size(), fast.size());
-    for (int c = 0; c < kCycles; ++c) {
-      SCOPED_TRACE("cycle " + std::to_string(c));
-      ASSERT_FALSE(reference[c].accel.empty());
-      EXPECT_EQ(reference[c].accel.size(), fast[c].accel.size());
-      for (std::size_t i = 0; i < reference[c].accel.size() && i < fast[c].accel.size(); ++i) {
-        EXPECT_EQ(bits(reference[c].accel[i]), bits(fast[c].accel[i])) << "accel " << i;
-        EXPECT_EQ(bits(reference[c].steer[i]), bits(fast[c].steer[i])) << "steer " << i;
-      }
-      EXPECT_EQ(reference[c].trajectory, fast[c].trajectory);
-      EXPECT_EQ(reference[c].diagnostics, fast[c].diagnostics);
-    }
+    expectBitwiseEqual(run(scene, "0", "0", kCycles), run(scene, nullptr, nullptr, kCycles));
   }
 }
 
-TEST_F(GpuFastPaths, RoundedCompactOutputsStayWithinTolerance)
+TEST_F(GpuFastPaths, EachPathAloneIsBitwiseIdenticalToReferenceKernels)
 {
-  // kCompactOutputsRounded stores the jerk and rate outputs as fp16 (relative error <= 2^-11);
-  // the optimized controls may move only within a small bound of the exact result.
-  constexpr int kCycles = 3;
-  constexpr unsigned kExactMask = 2U | 4U | 8U | 16U | 32U | 128U | 256U | 1024U | 4096U;
-  const std::string rounded = std::to_string(kExactMask | 2048U);
+  // One mppi::kernels::GpuOptimization path at a time (with the paths it needs), so that the paths
+  // the default configuration bypasses (full outputs, whole-horizon flat cost) are covered too.
+  constexpr int kCycles = 2;
+  const std::vector<std::pair<const char *, const char *>> paths{
+    {"split obstacle map", "2"},
+    {"register dynamics", "4"},
+    {"coalesced noise", "8"},
+    {"flat cost", "16"},
+    {"fused noise and controls", "32"},
+    {"staged min/max weight", "64"},
+    {"per-rollout cost reduce", "144"},    // 16 | 128
+    {"time pipeline", "276"},              // 4 | 16 | 256
+    {"dense terminal cost", "528"},        // 16 | 512
+  };
   for (const auto & scene : scenes()) {
     SCOPED_TRACE(scene.name);
-    const auto exact = run(scene, std::to_string(kExactMask).c_str(), nullptr, kCycles);
-    const auto approx = run(scene, rounded.c_str(), nullptr, kCycles);
-    for (int c = 0; c < kCycles; ++c) {
-      ASSERT_EQ(exact[c].accel.size(), approx[c].accel.size());
-      for (std::size_t i = 0; i < exact[c].accel.size(); ++i) {
-        EXPECT_NEAR(exact[c].accel[i], approx[c].accel[i], 1.0E-3F) << "cycle " << c << " accel " << i;
-        EXPECT_NEAR(exact[c].steer[i], approx[c].steer[i], 1.0E-3F) << "cycle " << c << " steer " << i;
-      }
+    const auto reference = run(scene, "0", "0", kCycles);
+    for (const auto & [name, mask] : paths) {
+      SCOPED_TRACE(name);
+      expectBitwiseEqual(reference, run(scene, mask, "0", kCycles));
     }
+    SCOPED_TRACE("broad phases and projection ranges");
+    expectBitwiseEqual(reference, run(scene, "0", nullptr, kCycles));
   }
 }
 

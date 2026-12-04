@@ -252,6 +252,39 @@ __host__ __device__ __noinline__ float distanceToClosestObstacleAnalyticalFallba
   return min_distance;
 }
 
+/** fmaxf of max_violation and obstacle i's soft violation at each ego spine circle at step t. */
+template <int NUM_TIMESTEPS, class MARGINS_T>
+__host__ __device__ __forceinline__ float accumulateObstacleSoftViolation(
+  float max_violation, const float circle_x[kEgoSpineCircleCount],
+  const float circle_y[kEgoSpineCircleCount], const int i, const int t,
+  const FirstOrderDubinsRuntimeData<NUM_TIMESTEPS> & data, const MARGINS_T & margins,
+  const float collision_lon, const float collision_lat)
+{
+  if (!data.obstacleActiveAtStep(i, t)) return max_violation;
+  float obs_cos;
+  float obs_sin;
+  const float obs_yaw = mppi::memory::loadReadOnly(&data.obs_yaw_[i][t]);
+#ifdef __CUDA_ARCH__
+  __sincosf(obs_yaw, &obs_sin, &obs_cos);
+#else
+  obs_cos = std::cos(obs_yaw);
+  obs_sin = std::sin(obs_yaw);
+#endif
+  const float obs_x = mppi::memory::loadReadOnly(&data.obs_x_[i][t]);
+  const float obs_y = mppi::memory::loadReadOnly(&data.obs_y_[i][t]);
+  const float obs_half_length = mppi::memory::loadReadOnly(&data.obs_half_length_[i]);
+  const float obs_half_width = mppi::memory::loadReadOnly(&data.obs_half_width_[i]);
+#pragma unroll
+  for (int circle = 0; circle < kEgoSpineCircleCount; ++circle) {
+    max_violation = fmaxf(
+      max_violation,
+      mppi::cost::detail::anisotropicSoftViolation(
+        circle_x[circle], circle_y[circle], obs_x, obs_y, obs_cos, obs_sin, obs_half_length,
+        obs_half_width, collision_lon, collision_lat, margins.safe_lon, margins.safe_lat));
+  }
+  return max_violation;
+}
+
 template <int NUM_TIMESTEPS, class PARAMS_T>
 __host__ __device__ __forceinline__ float softViolationToClosestObstacleAnalytical(
   const float circle_x[kEgoSpineCircleCount], const float circle_y[kEgoSpineCircleCount],
@@ -264,28 +297,8 @@ __host__ __device__ __forceinline__ float softViolationToClosestObstacleAnalytic
   float max_violation = 0.0F;
   const int num_obstacles = mppi::memory::loadReadOnly(&data.num_obstacles_);
   for (int i = 0; i < num_obstacles; ++i) {
-    if (!data.obstacleActiveAtStep(i, t)) continue;
-    float obs_cos;
-    float obs_sin;
-    const float obs_yaw = mppi::memory::loadReadOnly(&data.obs_yaw_[i][t]);
-#ifdef __CUDA_ARCH__
-    __sincosf(obs_yaw, &obs_sin, &obs_cos);
-#else
-    obs_cos = std::cos(obs_yaw);
-    obs_sin = std::sin(obs_yaw);
-#endif
-    const float obs_x = mppi::memory::loadReadOnly(&data.obs_x_[i][t]);
-    const float obs_y = mppi::memory::loadReadOnly(&data.obs_y_[i][t]);
-    const float obs_half_length = mppi::memory::loadReadOnly(&data.obs_half_length_[i]);
-    const float obs_half_width = mppi::memory::loadReadOnly(&data.obs_half_width_[i]);
-#pragma unroll
-    for (int circle = 0; circle < kEgoSpineCircleCount; ++circle) {
-      max_violation = fmaxf(
-        max_violation,
-        mppi::cost::detail::anisotropicSoftViolation(
-          circle_x[circle], circle_y[circle], obs_x, obs_y, obs_cos, obs_sin, obs_half_length,
-          obs_half_width, collision_lon, collision_lat, margins.safe_lon, margins.safe_lat));
-    }
+    max_violation = accumulateObstacleSoftViolation(
+      max_violation, circle_x, circle_y, i, t, data, margins, collision_lon, collision_lat);
   }
   return max_violation;
 }
@@ -309,23 +322,8 @@ __device__ __forceinline__ float softViolationToClosestObstacleMasked(
     const int i = __ffsll(static_cast<long long>(mask)) - 1;
     if (i >= num_obstacles) break;  // stale bits after the obstacle count dropped
     mask &= mask - 1ULL;
-    if (!data.obstacleActiveAtStep(i, t)) continue;
-    const float obs_x = mppi::memory::loadReadOnly(&data.obs_x_[i][t]);
-    const float obs_y = mppi::memory::loadReadOnly(&data.obs_y_[i][t]);
-    const float obs_half_length = mppi::memory::loadReadOnly(&data.obs_half_length_[i]);
-    const float obs_half_width = mppi::memory::loadReadOnly(&data.obs_half_width_[i]);
-    const float obs_yaw = mppi::memory::loadReadOnly(&data.obs_yaw_[i][t]);
-    float obs_cos;
-    float obs_sin;
-    __sincosf(obs_yaw, &obs_sin, &obs_cos);
-#pragma unroll
-    for (int circle = 0; circle < kEgoSpineCircleCount; ++circle) {
-      max_violation = fmaxf(
-        max_violation,
-        mppi::cost::detail::anisotropicSoftViolation(
-          circle_x[circle], circle_y[circle], obs_x, obs_y, obs_cos, obs_sin, obs_half_length,
-          obs_half_width, collision_lon, collision_lat, margins.safe_lon, margins.safe_lat));
-    }
+    max_violation = accumulateObstacleSoftViolation(
+      max_violation, circle_x, circle_y, i, t, data, margins, collision_lon, collision_lat);
   }
   return max_violation;
 }
@@ -1161,16 +1159,15 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
     buf.num_corridor >= 2 ? data.lateral_corridor_group_bounds_ : data.ref_group_bounds_;
   const bool valid = buf.num_corridor >= 2 ? data.lateral_corridor_group_bounds_valid_
                                            : data.ref_group_bounds_valid_;
-  mppi::cost::detail::PolylineProjection proj;
-  if (segment_range != 0U) {
-    proj = mppi::cost::detail::projectPointToPolylineRange(
-      x, y, poly_x, poly_y, segment_delta, n_pts, static_cast<int>(segment_range & 0xFFFFU),
-      static_cast<int>(segment_range >> 16));
-  } else {
-    proj = projectPointToPrunedPolyline(
-      x, y, poly_x, poly_y, segment_delta, bounds, valid && data.projection_pruning_enabled_, n_pts,
-      hint_i);
-  }
+  // A candidate range of the nearest segment map (setProjectionRangeEnabled) replaces the search.
+  const auto proj =
+    segment_range != 0U ?
+      mppi::cost::detail::projectPointToPreparedPolyline(
+        x, y, poly_x, poly_y, segment_delta, n_pts, -1, static_cast<int>(segment_range & 0xFFFFU),
+        static_cast<int>(segment_range >> 16)) :
+      projectPointToPrunedPolyline(
+        x, y, poly_x, poly_y, segment_delta, bounds, valid && data.projection_pruning_enabled_, n_pts,
+        hint_i);
   if (hint_slot != nullptr) {
     *hint_slot = static_cast<float>(proj.best_i);
   }
