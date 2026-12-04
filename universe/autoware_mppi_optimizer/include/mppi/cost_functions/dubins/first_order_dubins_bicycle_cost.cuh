@@ -340,6 +340,16 @@ public:
   __host__ __device__ float computePreferredLaneCenterCost(float x, float y) const;
   /** Exact-only mode for validation and backend benchmarks. */
   void setPreferredLaneCenterTextureEnabled(bool enabled);
+  /** Exact candidate ranges for path projection; disable for reference benchmarks. */
+  void setProjectionRangeEnabled(bool on)
+  {
+    projection_range_enabled_ = on;
+    if (!on && texture_state_.nearest_segment_range_points_ != 0) {
+      texture_state_.nearest_segment_range_points_ = 0;
+      if (this->GPUMemStatus_) distanceMapStateToDevice();
+    }
+  }
+  bool projection_range_enabled_ = true;
 
   /** Exact broad phase of the road-border SAT over groups of 8 segments (bitwise identical); on
    * by default. Takes effect at the next road-border update. */

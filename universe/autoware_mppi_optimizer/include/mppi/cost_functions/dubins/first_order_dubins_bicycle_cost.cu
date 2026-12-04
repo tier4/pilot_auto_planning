@@ -1060,6 +1060,7 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
 
   int hint_i = -1;
 #ifdef __CUDA_ARCH__
+  unsigned int segment_range = 0U;
   float * hint_slot = nullptr;
   const cudaTextureObject_t nearest_segment_texture =
     texture_state_.nearest_segment_texture_valid_ ? texture_state_.nearest_segment_texture_ : 0;
@@ -1071,6 +1072,13 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
     if (textureCoordinateInBounds(texture_x, texture_y, texture_state_.nearest_segment_map_grid_)) {
       hint_i =
         static_cast<int>(tex2D<NearestSegmentIndex>(nearest_segment_texture, texture_x, texture_y));
+      if (texture_state_.nearest_segment_range_points_ == n_pts) {
+        const auto & range_grid = texture_state_.nearest_segment_map_grid_;
+        const int cell_x = min(static_cast<int>(texture_x), range_grid.width - 1);
+        const int cell_y = min(static_cast<int>(texture_y), range_grid.height - 1);
+        segment_range = mppi::memory::loadReadOnly(
+          &texture_state_.nearest_segment_range_[cell_y * range_grid.width + cell_x]);
+      }
     }
   }
   if (theta_c != nullptr) {
@@ -1087,9 +1095,14 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
     buf.num_corridor >= 2 ? data.lateral_corridor_group_bounds_ : data.ref_group_bounds_;
   const bool valid = buf.num_corridor >= 2 ? data.lateral_corridor_group_bounds_valid_
                                            : data.ref_group_bounds_valid_;
-  const auto proj = projectPointToPrunedPolyline(
-    x, y, poly_x, poly_y, segment_delta, bounds, valid && data.projection_pruning_enabled_, n_pts,
-    hint_i);
+  const auto proj =
+    segment_range != 0U
+      ? mppi::cost::detail::projectPointToPreparedPolyline(
+          x, y, poly_x, poly_y, segment_delta, n_pts, hint_i,
+          static_cast<int>(segment_range & 0xFFFFU), static_cast<int>(segment_range >> 16))
+      : projectPointToPrunedPolyline(
+          x, y, poly_x, poly_y, segment_delta, bounds, valid && data.projection_pruning_enabled_,
+          n_pts, hint_i);
   if (hint_slot != nullptr) {
     *hint_slot = static_cast<float>(proj.best_i);
   }

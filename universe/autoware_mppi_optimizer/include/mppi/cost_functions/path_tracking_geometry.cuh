@@ -346,10 +346,12 @@ __host__ __device__ inline PolylineProjection projectPointToPolyline(
   return result;
 }
 
-/** Exhaustive projection using geometry prepared from the same local-frame vertices. */
+/** Projection using geometry prepared from the same local-frame vertices. When count >= 0, search
+ * only [first, first + count); the caller must provide a range containing every nearest segment. */
 __host__ __device__ inline PolylineProjection projectPointToPreparedPolyline(
   const float px, const float py, const float * poly_x, const float * poly_y,
-  const PolylineSegmentDelta * deltas, const int n_pts, const int hint_i = -1)
+  const PolylineSegmentDelta * deltas, const int n_pts, const int hint_i = -1, const int first = 0,
+  const int count = -1)
 {
   PolylineProjection result;
   if (n_pts <= 0) {
@@ -371,7 +373,8 @@ __host__ __device__ inline PolylineProjection projectPointToPreparedPolyline(
     distanceToPreparedPolylineSegment(
       px, py, poly_x, poly_y, deltas, best_i, best_dist, best_t_raw);
   }
-  for (int i = 0; i < n_seg; ++i) {
+  const int end = count >= 0 && first + count < n_seg ? first + count : n_seg;
+  for (int i = first; i < end; ++i) {
     if (valid_hint && i == hint_i) {
       continue;
     }
