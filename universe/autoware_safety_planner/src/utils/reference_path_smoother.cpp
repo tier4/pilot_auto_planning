@@ -333,7 +333,7 @@ std::optional<std::vector<double>> optimize_goal_shift(
 
   //! 1 - k l of the samples from the third on is kept at least this: the normals of the centerline
   //! meet at its center of curvature, where the samples would close up and fold over
-  constexpr double MIN_NORMAL_SCALE = 0.2;
+  constexpr double MARGIN_RATIO_TO_CURVATURE_CENTER = 0.2;
   //! [ds] three samples closer than this give no curvature
   constexpr double MIN_SAMPLE_SPACING = 0.1;
 
@@ -342,8 +342,8 @@ std::optional<std::vector<double>> optimize_goal_shift(
     return fail(
       LateralOptimizationStatus::TOO_SHORT);  // the end conditions leave nothing to optimize
   }
-  const bool use_reference_poses = !reference_poses.empty();
-  if (use_reference_poses && reference_poses.size() != n) {
+  const bool use_curvature_in_map = !reference_poses.empty();
+  if (use_curvature_in_map && reference_poses.size() != n) {
     return fail(LateralOptimizationStatus::INVALID_INPUT);
   }
   const int ni = static_cast<int>(n);
@@ -396,14 +396,14 @@ std::optional<std::vector<double>> optimize_goal_shift(
     lower[NUM_END_CONDITIONS + i] = lower_bound[i];
     upper[NUM_END_CONDITIONS + i] = upper_bound[i];
     // The first two samples are pinned to the ego and left as they are
-    if (use_reference_poses && i >= 2) {
+    if (use_curvature_in_map && i >= 2) {
       const double k_ref = centerline_curvature[i];
       if (k_ref > 0.0) {
         upper[NUM_END_CONDITIONS + i] =
-          std::min(upper[NUM_END_CONDITIONS + i], (1.0 - MIN_NORMAL_SCALE) / k_ref);
+          std::min(upper[NUM_END_CONDITIONS + i], (1.0 - MARGIN_RATIO_TO_CURVATURE_CENTER) / k_ref);
       } else if (k_ref < 0.0) {
         lower[NUM_END_CONDITIONS + i] =
-          std::max(lower[NUM_END_CONDITIONS + i], (1.0 - MIN_NORMAL_SCALE) / k_ref);
+          std::max(lower[NUM_END_CONDITIONS + i], (1.0 - MARGIN_RATIO_TO_CURVATURE_CENTER) / k_ref);
       }
     }
   }
@@ -433,7 +433,7 @@ std::optional<std::vector<double>> optimize_goal_shift(
     // at the previous pass in all three offsets: curvature_i = gradient_i . (l_{i-1}, l_i, l_{i+1})
     // + offset_i
     std::vector<std::array<double, 3>> gradient(n, {0.0, 0.0, 0.0});
-    for (int i = 1; use_reference_poses && i + 1 < ni; ++i) {
+    for (int i = 1; use_curvature_in_map && i + 1 < ni; ++i) {
       const auto idx = static_cast<std::size_t>(i);
       const auto curvature =
         polyline_curvature(profile, reference_poses, idx, MIN_SAMPLE_SPACING * ds);
@@ -455,7 +455,7 @@ std::optional<std::vector<double>> optimize_goal_shift(
         (i == 1 && start_curvature ? limit : -limit) - offset[idx];
       upper[static_cast<std::size_t>(row)] = limit - offset[idx];
     }
-    for (int i = 1; use_reference_poses && limit_rate && i + 2 < ni; ++i) {
+    for (int i = 1; use_curvature_in_map && limit_rate && i + 2 < ni; ++i) {
       const auto idx = static_cast<std::size_t>(i);
       const int row = rate_row + i - 1;
       a_matrix(row, i - 1) = -gradient[idx][0];
@@ -466,7 +466,7 @@ std::optional<std::vector<double>> optimize_goal_shift(
       lower[static_cast<std::size_t>(row)] = -max_curvature_rate * ds - constant;
       upper[static_cast<std::size_t>(row)] = max_curvature_rate * ds - constant;
     }
-    for (int i = 1; !use_reference_poses && i + 1 < ni; ++i) {
+    for (int i = 1; !use_curvature_in_map && i + 1 < ni; ++i) {
       const auto idx = static_cast<std::size_t>(i);
       const double k_ref = centerline_curvature[idx];
       const double a = 1.0 - k_ref * profile[idx];
@@ -486,7 +486,7 @@ std::optional<std::vector<double>> optimize_goal_shift(
         (i == 1 && start_curvature ? limit : -limit) * denominator - constant;
       upper[static_cast<std::size_t>(row)] = limit * denominator - constant;
     }
-    for (int i = 1; !use_reference_poses && limit_rate && i + 2 < ni; ++i) {
+    for (int i = 1; !use_curvature_in_map && limit_rate && i + 2 < ni; ++i) {
       const auto idx = static_cast<std::size_t>(i);
       const int row = rate_row + i - 1;
       a_matrix(row, i - 1) = -coefficient[idx];
