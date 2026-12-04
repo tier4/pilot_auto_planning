@@ -12,6 +12,7 @@
 #include <mppi/cost_functions/dubins/first_order_dubins_bicycle_kinematic_limits.cuh>
 #include <mppi/cost_functions/obstacle_margin_profile.cuh>
 #include <mppi/cost_functions/path_tracking_geometry.cuh>
+#include <mppi/cost_functions/sat.cuh>
 #include <mppi/dynamics/dubins/first_order_dubins_bicycle.cuh>
 #include <mppi/utils/pinned_host_buffer.cuh>
 
@@ -195,6 +196,10 @@ struct alignas(16) FirstOrderDubinsRuntimeData
   float road_border_y0_[kMaxRoadBorderSegments] = {};
   float road_border_x1_[kMaxRoadBorderSegments] = {};
   float road_border_y1_[kMaxRoadBorderSegments] = {};
+  /** Per-8-segment AABBs for the exact road-border SAT broad phase
+   * (setRoadBorderBroadphaseEnabled). */
+  SegmentGroupBounds road_border_groups_[kMaxRoadBorderSegments / kSegmentGroupSize] = {};
+  int road_border_broadphase_ = 0;
   static constexpr int kMaxPreferredLaneCenterSegments =
     autoware::mppi_optimizer::kMaxPreferredLaneCenterSegments;
   int num_preferred_lane_center_segments_ = 0;
@@ -352,6 +357,16 @@ public:
   __host__ __device__ float computePreferredLaneCenterCost(float x, float y) const;
   /** Exact-only mode for validation and backend benchmarks. */
   void setPreferredLaneCenterTextureEnabled(bool enabled);
+
+  /** Exact broad phase of the road-border SAT over groups of 8 segments (bitwise identical); on
+   * by default. Takes effect at the next road-border update. */
+  void setRoadBorderBroadphaseEnabled(bool on) { road_border_broadphase_enabled_ = on; }
+  bool road_border_broadphase_enabled_ = true;
+  /** Split obstacle distance map: obstacles active at every step with a bitwise-identical pose
+   * are evaluated once per texel instead of once per step slice (bitwise identical); on by
+   * default. */
+  void setSplitObstacleMapEnabled(bool on) { split_obstacle_map_enabled_ = on; }
+  bool split_obstacle_map_enabled_ = true;
 
   /** Diagnostic baseline switch; no ROS parameter. Call with exclusive access. */
   void setProjectionPruningEnabled(bool enabled)
