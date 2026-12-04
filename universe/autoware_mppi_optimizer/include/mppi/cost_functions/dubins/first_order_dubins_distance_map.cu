@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <vector>
@@ -261,18 +262,52 @@ __global__ void generateStaticDistanceMapKernel(
   }
 }
 
+/** Shared-memory copies of the obstacles that one obstacle distance map step reads. */
+template <int N>
+struct ObstacleSlots
+{
+  float x[N];
+  float y[N];
+  float cos[N];
+  float sin[N];
+  float half_length[N];
+  float half_width[N];
+  bool active[N];
+
+  /** Slot `slot` := obstacle `obstacle` at `timestep`, if it is active there. */
+  template <class DATA_T>
+  __device__ void load(const DATA_T & data, const int slot, const int obstacle, const int timestep)
+  {
+    active[slot] = data.obstacleActiveAtStep(obstacle, timestep);
+    if (!active[slot]) return;
+    x[slot] = mppi::memory::loadReadOnly(&data.obs_x_[obstacle][timestep]);
+    y[slot] = mppi::memory::loadReadOnly(&data.obs_y_[obstacle][timestep]);
+    __sincosf(
+      mppi::memory::loadReadOnly(&data.obs_yaw_[obstacle][timestep]), &sin[slot], &cos[slot]);
+    half_length[slot] = mppi::memory::loadReadOnly(&data.obs_half_length_[obstacle]);
+    half_width[slot] = mppi::memory::loadReadOnly(&data.obs_half_width_[obstacle]);
+  }
+
+  /** fminf of `minimum` and the distances to the active obstacles of slots [0, count), in order. */
+  __device__ float minimumDistance(
+    float minimum, const float world_x, const float world_y, const int count) const
+  {
+    for (int slot = 0; slot < count; ++slot) {
+      if (!active[slot]) continue;
+      minimum = fminf(
+        minimum, signedDistancePointToOrientedBox(
+                   world_x, world_y, x[slot], y[slot], cos[slot], sin[slot], half_length[slot],
+                   half_width[slot]));
+    }
+    return minimum;
+  }
+};
+
 template <class COST_T>
 __global__ void generateObstacleDistanceMapKernel(
   const COST_T * cost, const cudaSurfaceObject_t output, const DistanceMapTextureGrid grid)
 {
-  constexpr int kMaxObstacles = COST_T::kMaxObstacles;
-  __shared__ float obstacle_x[kMaxObstacles];
-  __shared__ float obstacle_y[kMaxObstacles];
-  __shared__ float obstacle_cos[kMaxObstacles];
-  __shared__ float obstacle_sin[kMaxObstacles];
-  __shared__ float obstacle_half_length[kMaxObstacles];
-  __shared__ float obstacle_half_width[kMaxObstacles];
-  __shared__ bool obstacle_active[kMaxObstacles];
+  __shared__ ObstacleSlots<COST_T::kMaxObstacles> obstacles;
   const int local_thread = static_cast<int>(threadIdx.y * blockDim.x + threadIdx.x);
   const int local_thread_count = static_cast<int>(blockDim.x * blockDim.y);
   const auto & data = cost->runtimeData();
@@ -280,15 +315,7 @@ __global__ void generateObstacleDistanceMapKernel(
   for (int timestep = static_cast<int>(blockIdx.z * blockDim.z + threadIdx.z);
        timestep < grid.time_steps; timestep += static_cast<int>(blockDim.z * gridDim.z)) {
     for (int obstacle = local_thread; obstacle < obstacle_count; obstacle += local_thread_count) {
-      obstacle_active[obstacle] = data.obstacleActiveAtStep(obstacle, timestep);
-      if (!obstacle_active[obstacle]) continue;
-      obstacle_x[obstacle] = mppi::memory::loadReadOnly(&data.obs_x_[obstacle][timestep]);
-      obstacle_y[obstacle] = mppi::memory::loadReadOnly(&data.obs_y_[obstacle][timestep]);
-      __sincosf(
-        mppi::memory::loadReadOnly(&data.obs_yaw_[obstacle][timestep]), &obstacle_sin[obstacle],
-        &obstacle_cos[obstacle]);
-      obstacle_half_length[obstacle] = mppi::memory::loadReadOnly(&data.obs_half_length_[obstacle]);
-      obstacle_half_width[obstacle] = mppi::memory::loadReadOnly(&data.obs_half_width_[obstacle]);
+      obstacles.load(data, obstacle, obstacle, timestep);
     }
     __syncthreads();
     for (int gy = static_cast<int>(blockIdx.y * blockDim.y + threadIdx.y); gy < grid.height;
@@ -297,21 +324,82 @@ __global__ void generateObstacleDistanceMapKernel(
            gx += static_cast<int>(blockDim.x * gridDim.x)) {
         const float world_x = grid.origin_x + (static_cast<float>(gx) + 0.5F) * grid.resolution;
         const float world_y = grid.origin_y + (static_cast<float>(gy) + 0.5F) * grid.resolution;
-        float minimum = kDistanceMapEmptyDistance;
-
-        for (int obstacle = 0; obstacle < obstacle_count; ++obstacle) {
-          if (!obstacle_active[obstacle]) continue;
-          minimum = fminf(
-            minimum, signedDistancePointToOrientedBox(
-                       world_x, world_y, obstacle_x[obstacle], obstacle_y[obstacle],
-                       obstacle_cos[obstacle], obstacle_sin[obstacle],
-                       obstacle_half_length[obstacle], obstacle_half_width[obstacle]));
-        }
-
+        const float minimum =
+          obstacles.minimumDistance(kDistanceMapEmptyDistance, world_x, world_y, obstacle_count);
         surf3Dwrite(minimum, output, gx * static_cast<int>(sizeof(float)), gy, timestep);
       }
     }
     __syncthreads();
+  }
+}
+
+// Split obstacle maps (setSplitObstacleMapEnabled). Same texels as
+// generateObstacleDistanceMapKernel: each texel is the minimum over the obstacles active at its
+// step. Obstacles whose pose is bitwise identical at every step and that are active at every step
+// (invariant_mask, decided on the host) give the same distances in every slice, so their minimum is
+// computed once per texel and the per-step loop only adds the others. fminf is order-independent
+// (NaN operands are dropped in either order), so only the sign of an exact zero could differ.
+template <class COST_T>
+__global__ void generateObstacleDistanceMapSplitKernel(
+  const COST_T * cost, const cudaSurfaceObject_t output, const DistanceMapTextureGrid grid,
+  const unsigned long long invariant_mask)
+{
+  constexpr int kMaxObstacles = COST_T::kMaxObstacles;
+  static_assert(kMaxObstacles <= 64, "invariant_mask holds one bit per obstacle");
+  __shared__ ObstacleSlots<kMaxObstacles> invariant;
+  __shared__ ObstacleSlots<kMaxObstacles> varying;
+  __shared__ int varying_index[kMaxObstacles];
+  __shared__ int varying_count;
+  const int local_thread = static_cast<int>(threadIdx.y * blockDim.x + threadIdx.x);
+  const int local_thread_count = static_cast<int>(blockDim.x * blockDim.y);
+  const auto & data = cost->runtimeData();
+  const int obstacle_count = mppi::memory::loadReadOnly(&data.num_obstacles_);
+  const int gx = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+  const int gy = static_cast<int>(blockIdx.y * blockDim.y + threadIdx.y);
+  const bool in_grid = gx < grid.width && gy < grid.height;
+  const float world_x = grid.origin_x + (static_cast<float>(gx) + 0.5F) * grid.resolution;
+  const float world_y = grid.origin_y + (static_cast<float>(gy) + 0.5F) * grid.resolution;
+  const auto is_invariant = [&](int obstacle) {
+    return ((invariant_mask >> obstacle) & 1ULL) != 0ULL;
+  };
+
+  // Pass 1: the time-invariant obstacles, read at step 0 (bitwise the same at every step). The
+  // others are compacted into varying_index once.
+  for (int obstacle = local_thread; obstacle < obstacle_count; obstacle += local_thread_count) {
+    if (is_invariant(obstacle)) {
+      invariant.load(data, obstacle, obstacle, 0);
+    } else {
+      invariant.active[obstacle] = false;
+    }
+  }
+  if (local_thread == 0) {
+    int count = 0;
+    for (int obstacle = 0; obstacle < obstacle_count; ++obstacle) {
+      if (!is_invariant(obstacle)) varying_index[count++] = obstacle;
+    }
+    varying_count = count;
+  }
+  __syncthreads();
+  const float invariant_minimum =
+    in_grid ? invariant.minimumDistance(kDistanceMapEmptyDistance, world_x, world_y, obstacle_count)
+            : 0.0F;
+  const int varying_obstacles = varying_count;
+
+  // Pass 2: per step, the varying obstacles active at that step, in index order; a step without
+  // any only writes the invariant minimum.
+  for (int timestep = 0; timestep < grid.time_steps; ++timestep) {
+    if (varying_obstacles > 0) {
+      for (int k = local_thread; k < varying_obstacles; k += local_thread_count) {
+        varying.load(data, k, varying_index[k], timestep);
+      }
+      __syncthreads();
+    }
+    if (in_grid) {
+      const float minimum =
+        varying.minimumDistance(invariant_minimum, world_x, world_y, varying_obstacles);
+      surf3Dwrite(minimum, output, gx * static_cast<int>(sizeof(float)), gy, timestep);
+    }
+    if (varying_obstacles > 0) __syncthreads();
   }
 }
 }  // namespace
@@ -778,9 +866,34 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
     (this->texture_state_.obstacle_distance_map_grid_.height + static_cast<int>(block.y) - 1) /
       static_cast<int>(block.y),
     this->texture_state_.obstacle_distance_map_grid_.time_steps);
-  generateObstacleDistanceMapKernel<<<grid, block, 0, this->stream_>>>(
-    this->cost_d_, this->texture_state_.obstacle_distance_surface_,
-    this->texture_state_.obstacle_distance_map_grid_);
+  if (split_obstacle_map_enabled_) {
+    // Split obstacle map: obstacles active at every step with a bitwise-identical pose at every
+    // step are evaluated once per texel (see generateObstacleDistanceMapSplitKernel).
+    const auto & data = this->runtimeData();
+    unsigned long long invariant_mask = 0ULL;
+    for (int obstacle = 0; obstacle < data.num_obstacles_ && obstacle < 64; ++obstacle) {
+      bool invariant = true;
+      for (int timestep = 0; timestep < NUM_TIMESTEPS && invariant; ++timestep) {
+        invariant =
+          data.obstacleActiveAtStep(obstacle, timestep) &&
+          std::memcmp(&data.obs_x_[obstacle][timestep], &data.obs_x_[obstacle][0], sizeof(float)) ==
+            0 &&
+          std::memcmp(&data.obs_y_[obstacle][timestep], &data.obs_y_[obstacle][0], sizeof(float)) ==
+            0 &&
+          std::memcmp(
+            &data.obs_yaw_[obstacle][timestep], &data.obs_yaw_[obstacle][0], sizeof(float)) == 0;
+      }
+      if (invariant) invariant_mask |= 1ULL << obstacle;
+    }
+    const dim3 split_grid(grid.x, grid.y, 1);
+    generateObstacleDistanceMapSplitKernel<<<split_grid, block, 0, this->stream_>>>(
+      this->cost_d_, this->texture_state_.obstacle_distance_surface_,
+      this->texture_state_.obstacle_distance_map_grid_, invariant_mask);
+  } else {
+    generateObstacleDistanceMapKernel<<<grid, block, 0, this->stream_>>>(
+      this->cost_d_, this->texture_state_.obstacle_distance_surface_,
+      this->texture_state_.obstacle_distance_map_grid_);
+  }
   HANDLE_ERROR(cudaGetLastError());
   this->texture_state_.obstacle_texture_valid_ = true;
 }

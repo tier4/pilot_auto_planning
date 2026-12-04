@@ -45,6 +45,7 @@
     "substeps",
     "xtensor",
     "Δpos",
+    "broadphase",
     "rngs"
   ]
 }
