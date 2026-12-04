@@ -179,7 +179,12 @@ If any check fails, the model is not loaded and inference is disabled.
 
 Each `lanes` point holds the left and right boundary points (4 values), without the centerline. Models that read the centerline and the boundary offsets (6 values) do not match this input.
 
-The route is given as `route_waypoints` (1 x 25 x 4): x, y, cos, sin of the route direction at points 5 m apart along the centerlines of the route lanelets, starting at the start of the route lane segment the ego is on (a lanelet piece of at most 40 m) rather than at the ego, with points beyond the end of the route set to zero. It replaces `route_lanes`, `route_lane_types`, `route_lanes_speed_limit`, `route_traffic_light_past` and `route_traffic_light_future`, so models that read those route lanelet inputs do not match this input.
+The route is given as `route_waypoints` (1 x 25 x 4): x, y, cos, sin of the route direction at points 5 m apart along the centerlines of the route lanelets, starting at the point the `route_type` parameter gives, with points beyond the end of the route set to zero. It replaces `route_lanes`, `route_lane_types`, `route_lanes_speed_limit`, `route_traffic_light_past` and `route_traffic_light_future`, so models that read those route lanelet inputs do not match this input.
+
+`route_type` selects where the first route waypoint lies, and must match the value the model was trained with:
+
+- `ego_start` (default): at the ego's projection on the route.
+- `segment_start`: at the start of the route lane segment the ego is on (a lanelet piece of at most 40 m). While the selected segments stay the same, the waypoints do not depend on the ego position.
 
 - **Major version**
   Incremented when there are changes in the model **inputs/outputs or architecture**.
