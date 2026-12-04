@@ -15,28 +15,38 @@
 #ifndef AUTOWARE__ML_PLANNER__DIMENSIONS_HPP_
 #define AUTOWARE__ML_PLANNER__DIMENSIONS_HPP_
 
-#include "autoware/ml_planner/preprocessing/items/map.hpp"
+#include <diffusion_planner_adapter/dimensions.hpp>
 
 #include <array>
 #include <cstdint>
 
 namespace autoware::ml_planner
 {
-inline constexpr int64_t NUM_SEGMENTS_IN_LANE = 140;
-inline constexpr int64_t NUM_SEGMENTS_IN_ROUTE = 25;
-inline constexpr int64_t NUM_INTERSECTION_AREAS = 10;
-inline constexpr int64_t NUM_STOP_LINES = 30;
-inline constexpr int64_t NUM_ROAD_BORDERS = 30;
+using ::diffusion_planner::adapter::INTERSECTION_AREA_SHAPE;
+using ::diffusion_planner::adapter::LANE_TYPES_SHAPE;
+using ::diffusion_planner::adapter::LANES_SHAPE;
+using ::diffusion_planner::adapter::LANES_SPEED_LIMIT_SHAPE;
+using ::diffusion_planner::adapter::LB_X;
+using ::diffusion_planner::adapter::LB_Y;
+using ::diffusion_planner::adapter::NUM_INTERSECTION_AREAS;
+using ::diffusion_planner::adapter::NUM_ROAD_BORDERS;
+using ::diffusion_planner::adapter::NUM_ROUTE_WAYPOINTS;
+using ::diffusion_planner::adapter::NUM_SEGMENTS_IN_LANE;
+using ::diffusion_planner::adapter::NUM_SEGMENTS_IN_ROUTE;
+using ::diffusion_planner::adapter::NUM_STOP_LINES;
+using ::diffusion_planner::adapter::RB_X;
+using ::diffusion_planner::adapter::RB_Y;
+using ::diffusion_planner::adapter::ROAD_BORDERS_SHAPE;
+using ::diffusion_planner::adapter::ROUTE_WAYPOINT_SPACING_M;
+using ::diffusion_planner::adapter::ROUTE_WAYPOINTS_SHAPE;
+using ::diffusion_planner::adapter::STOP_LINES_SHAPE;
+
 inline constexpr int64_t MAX_NUM_NEIGHBORS = 320;
 inline constexpr int64_t MAX_NUM_AGENTS = MAX_NUM_NEIGHBORS + 1;  // Including ego
 inline constexpr int64_t HIDDEN_DIM = 256;
 inline constexpr int64_t ENCODING_TOKEN_NUM =
   MAX_NUM_NEIGHBORS + NUM_SEGMENTS_IN_LANE + NUM_SEGMENTS_IN_ROUTE + NUM_INTERSECTION_AREAS +
   NUM_STOP_LINES + NUM_ROAD_BORDERS + 3;  // goal_pose, ego_shape, ego_history
-inline constexpr int64_t POINTS_PER_SEGMENT = 20;
-inline constexpr int64_t POINTS_PER_INTERSECTION_AREA = 40;
-inline constexpr int64_t POINTS_PER_STOP_LINE = 2;
-inline constexpr int64_t POINTS_PER_ROAD_BORDER = 20;
 // Traffic light state encoding:
 // [GREEN, AMBER, RED, UNKNOWN/no-data, WHITE or no light, is-arrow flag]
 // The first five slots are a one-hot color encoding; the last slot is set
@@ -55,15 +65,6 @@ inline constexpr int64_t EGO_HISTORY_DIM = 7;
 // Index for each field
 inline constexpr int64_t X = 0;
 inline constexpr int64_t Y = 1;
-// Lane and route lane points: left and right boundary points, without the centerline
-inline constexpr int64_t LB_X = 0;
-inline constexpr int64_t LB_Y = 1;
-inline constexpr int64_t RB_X = 2;
-inline constexpr int64_t RB_Y = 3;
-inline constexpr int64_t SEGMENT_POINT_DIM = 4;
-inline constexpr int64_t LINE_TYPE_LEFT_START = 0;
-inline constexpr int64_t LINE_TYPE_RIGHT_START = LINE_TYPE_NUM;
-inline constexpr int64_t LANE_TYPE_DIM = 2 * LINE_TYPE_NUM;
 
 inline constexpr int64_t INPUT_T = 30;
 inline constexpr int64_t INPUT_T_WITH_CURRENT = INPUT_T + 1;  // Including current time step
@@ -88,22 +89,6 @@ inline constexpr std::array<int64_t, 4> NEIGHBOR_SHAPE = {
   1, MAX_NUM_NEIGHBORS, INPUT_T + 1, POSE_DIM};
 inline constexpr std::array<int64_t, 3> AGENT_SHAPE_SHAPE = {1, MAX_NUM_NEIGHBORS, 2};
 inline constexpr std::array<int64_t, 3> AGENT_LABEL_SHAPE = {1, MAX_NUM_NEIGHBORS, 3};
-inline constexpr std::array<int64_t, 4> LANES_SHAPE = {
-  1, NUM_SEGMENTS_IN_LANE, POINTS_PER_SEGMENT, SEGMENT_POINT_DIM};
-inline constexpr std::array<int64_t, 3> LANE_TYPES_SHAPE = {1, NUM_SEGMENTS_IN_LANE, LANE_TYPE_DIM};
-inline constexpr std::array<int64_t, 3> LANES_HAS_SPEED_LIMIT_SHAPE = {1, NUM_SEGMENTS_IN_LANE, 1};
-inline constexpr std::array<int64_t, 3> LANES_SPEED_LIMIT_SHAPE = {1, NUM_SEGMENTS_IN_LANE, 1};
-// Route waypoints: x, y, cos, sin of the route direction at points ROUTE_WAYPOINT_SPACING_M apart
-// along the route, starting at the ego's projection on it. Points past the route end are zero.
-inline constexpr int64_t NUM_ROUTE_WAYPOINTS = 25;
-inline constexpr double ROUTE_WAYPOINT_SPACING_M = 5.0;
-inline constexpr std::array<int64_t, 3> ROUTE_WAYPOINTS_SHAPE = {1, NUM_ROUTE_WAYPOINTS, POSE_DIM};
-inline constexpr std::array<int64_t, 4> INTERSECTION_AREA_SHAPE = {
-  1, NUM_INTERSECTION_AREAS, POINTS_PER_INTERSECTION_AREA, 2};
-inline constexpr std::array<int64_t, 4> STOP_LINES_SHAPE = {
-  1, NUM_STOP_LINES, POINTS_PER_STOP_LINE, 2};
-inline constexpr std::array<int64_t, 4> ROAD_BORDERS_SHAPE = {
-  1, NUM_ROAD_BORDERS, POINTS_PER_ROAD_BORDER, 2};
 inline constexpr std::array<int64_t, 2> GOAL_POSE_SHAPE = {1, POSE_DIM};
 // ego_shape: [base_link_to_front, vehicle_length, vehicle_width, wheel_base]
 inline constexpr int64_t EGO_SHAPE_DIM = 4;

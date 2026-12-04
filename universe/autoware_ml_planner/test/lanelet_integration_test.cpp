@@ -12,17 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "autoware/ml_planner/dimensions.hpp"
-#include "autoware/ml_planner/preprocessing/items/map.hpp"
+#include "autoware/ml_planner/ml_planner_core.hpp"
 
 #include <autoware/lanelet2_utils/conversion.hpp>
 #include <autoware_test_utils/autoware_test_utils.hpp>
+#include <diffusion_planner_adapter/map.hpp>
 #include <rclcpp/rclcpp.hpp>
 
 #include <autoware_map_msgs/msg/lanelet_map_bin.hpp>
 
 #include <gtest/gtest.h>
 #include <lanelet2_core/LaneletMap.h>
+#include <lanelet2_core/primitives/BasicRegulatoryElements.h>
 #include <lanelet2_routing/RoutingGraph.h>
 #include <lanelet2_traffic_rules/TrafficRulesFactory.h>
 
@@ -33,8 +34,8 @@
 #include <string>
 #include <vector>
 
-using autoware::ml_planner::convert_to_internal_lanelet_map;
 using autoware_map_msgs::msg::LaneletMapBin;
+using ::diffusion_planner::adapter::convert_to_internal_lanelet_map;
 
 class LaneletIntegrationTest : public ::testing::Test
 {
@@ -62,7 +63,7 @@ protected:
 
 TEST_F(LaneletIntegrationTest, ConvertToLaneSegmentsBasic)
 {
-  using autoware::ml_planner::POINTS_PER_SEGMENT;
+  using ::diffusion_planner::adapter::POINTS_PER_SEGMENT;
   auto lane_segments = convert_to_internal_lanelet_map(lanelet_map_ptr_);
 
   // Basic assertions
@@ -279,15 +280,15 @@ TEST_F(LaneletIntegrationTest, CheckReasonableCoordinateRanges)
 
 TEST_F(LaneletIntegrationTest, LaneTensorHoldsBoundaryPoints)
 {
-  using autoware::ml_planner::LB_X;
-  using autoware::ml_planner::LB_Y;
-  using autoware::ml_planner::NUM_SEGMENTS_IN_LANE;
-  using autoware::ml_planner::POINTS_PER_SEGMENT;
-  using autoware::ml_planner::RB_X;
-  using autoware::ml_planner::RB_Y;
-  using autoware::ml_planner::SEGMENT_POINT_DIM;
+  using ::diffusion_planner::adapter::LB_X;
+  using ::diffusion_planner::adapter::LB_Y;
+  using ::diffusion_planner::adapter::NUM_SEGMENTS_IN_LANE;
+  using ::diffusion_planner::adapter::POINTS_PER_SEGMENT;
+  using ::diffusion_planner::adapter::RB_X;
+  using ::diffusion_planner::adapter::RB_Y;
+  using ::diffusion_planner::adapter::SEGMENT_POINT_DIM;
 
-  const autoware::ml_planner::preprocess::LaneSegmentContext context(lanelet_map_ptr_);
+  const ::diffusion_planner::adapter::LaneSegmentContext context(lanelet_map_ptr_);
   const auto lane_segments = convert_to_internal_lanelet_map(lanelet_map_ptr_);
   ASSERT_FALSE(lane_segments.lane_segments.empty());
 
@@ -324,4 +325,64 @@ int main(int argc, char ** argv)
   int result = RUN_ALL_TESTS();
   rclcpp::shutdown();
   return result;
+}
+
+TEST(LaneletRouteTrafficLightIntegration, ReturnsMappedLightAndMarksExpiredReportsUnknown)
+{
+  using autoware::ml_planner::LaneletRoute;
+  using autoware::ml_planner::MLPlannerCore;
+  using autoware::ml_planner::MLPlannerParams;
+  using autoware::ml_planner::Odometry;
+  using autoware::ml_planner::SteeringReport;
+  using autoware::ml_planner::TrackedObjects;
+  using autoware::ml_planner::TurnIndicatorsReport;
+  using autoware_perception_msgs::msg::TrafficLightElement;
+  using autoware_perception_msgs::msg::TrafficLightGroupArray;
+
+  const auto line = [](double x0, double y0, double x1, double y1) {
+    return lanelet::LineString3d(
+      lanelet::utils::getId(), {lanelet::Point3d(lanelet::utils::getId(), x0, y0, 0.0),
+                                lanelet::Point3d(lanelet::utils::getId(), x1, y1, 0.0)});
+  };
+  lanelet::Lanelet lane(lanelet::utils::getId(), line(0, 2, 30, 2), line(0, -2, 30, -2));
+  lane.setAttribute(lanelet::AttributeName::Subtype, lanelet::AttributeValueString::Road);
+  const auto light_id = lanelet::utils::getId();
+  lane.addRegulatoryElement(lanelet::TrafficLight::make(light_id, {}, {line(15, 2, 15, -2)}));
+  auto map = std::make_shared<lanelet::LaneletMap>();
+  map->add(lane);
+
+  MLPlannerParams params{};
+  params.batch_size = 1;
+  params.noise_scale_list = {0.0};
+  params.traffic_light_group_msg_timeout_seconds = 0.2;
+  MLPlannerCore core(params, {});
+  core.set_map(map);
+
+  auto route = std::make_shared<LaneletRoute>();
+  route->segments.emplace_back().preferred_primitive.id = lane.id();
+  auto odometry = std::make_shared<Odometry>();
+  odometry->header.stamp.sec = 1;
+  odometry->pose.pose.orientation.w = 1.0;
+  auto reports = std::make_shared<TrafficLightGroupArray>();
+  reports->stamp.sec = 1;
+  auto & group = reports->traffic_light_groups.emplace_back();
+  group.traffic_light_group_id = light_id;
+  auto & element = group.elements.emplace_back();
+  element.color = TrafficLightElement::GREEN;
+  element.shape = TrafficLightElement::CIRCLE;
+  element.status = TrafficLightElement::SOLID_ON;
+  element.confidence = 0.9F;
+
+  ASSERT_TRUE(core.update_buffer(
+    {odometry}, {std::make_shared<TrackedObjects>()}, {reports},
+    {std::make_shared<TurnIndicatorsReport>()}, {std::make_shared<SteeringReport>()}, route));
+  EXPECT_EQ(core.get_first_traffic_light_on_route(), group);
+
+  auto later = std::make_shared<Odometry>(*odometry);
+  later->header.stamp.sec = 2;
+  ASSERT_TRUE(core.update_buffer({later}, {}, {}, {}, {}, nullptr));
+  const auto expired = core.get_first_traffic_light_on_route();
+  EXPECT_EQ(expired.traffic_light_group_id, light_id);
+  ASSERT_EQ(expired.elements.size(), 1U);
+  EXPECT_EQ(expired.elements.front().color, TrafficLightElement::UNKNOWN);
 }
