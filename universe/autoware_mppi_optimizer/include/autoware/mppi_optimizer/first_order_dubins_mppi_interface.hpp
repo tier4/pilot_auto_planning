@@ -588,6 +588,11 @@ public:
   /** Benchmark baseline switch. Configure before initialize/optimizeTrajectory. */
   void setProjectionPruningEnabled(bool enabled);
 
+  /** Exact GPU fast paths, all on by default. Tests switch them off to compare against the
+   * reference kernels. Configure before initialize/optimizeTrajectory. */
+  void setSplitObstacleMapEnabled(bool enabled);
+  void setRoadBorderBroadphaseEnabled(bool enabled);
+
   /** Benchmark-only selection: force split rollouts; configure before initialize/optimize. */
   void setCooperativeDynamicsOutputStoresForBenchmark(bool enabled);
 

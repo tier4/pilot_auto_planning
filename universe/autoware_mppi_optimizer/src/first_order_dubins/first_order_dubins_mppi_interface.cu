@@ -2553,6 +2553,22 @@ void FirstOrderDubinsMppiInterface::setProjectionPruningEnabled(const bool enabl
   impl_->cost.setProjectionPruningEnabled(enabled);
 }
 
+void FirstOrderDubinsMppiInterface::setSplitObstacleMapEnabled(const bool enabled)
+{
+  if (!impl_) throw std::logic_error("MPPI interface has been moved from");
+  if (impl_->initialized)
+    throw std::logic_error("Configure the split obstacle map before initialize");
+  impl_->cost.setSplitObstacleMapEnabled(enabled);
+}
+
+void FirstOrderDubinsMppiInterface::setRoadBorderBroadphaseEnabled(const bool enabled)
+{
+  if (!impl_) throw std::logic_error("MPPI interface has been moved from");
+  if (impl_->initialized)
+    throw std::logic_error("Configure the road-border broad phase before initialize");
+  impl_->cost.setRoadBorderBroadphaseEnabled(enabled);
+}
+
 void FirstOrderDubinsMppiInterface::setCooperativeDynamicsOutputStoresForBenchmark(
   const bool enabled)
 {
