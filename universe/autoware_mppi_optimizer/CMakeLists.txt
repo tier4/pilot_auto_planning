@@ -394,6 +394,12 @@ if(CUDA_AVAIL)
       TIMEOUT 180
     )
 
+    ament_add_gtest(test_gpu_fast_paths test/test_gpu_fast_paths.cpp)
+    target_link_libraries(test_gpu_fast_paths first_order_dubins_mppi ${CUDA_LIBRARIES})
+    mppi_link_acados_runtime(test_gpu_fast_paths)
+    set_target_properties(test_gpu_fast_paths PROPERTIES CXX_STANDARD 17)
+    set_tests_properties(test_gpu_fast_paths PROPERTIES LABELS "gpu" TIMEOUT 300)
+
     # Host cases share the CUDA-linked executables but do not require a CUDA device.
     function(mppi_add_host_cases target filter)
       set(name "${target}_cpu")

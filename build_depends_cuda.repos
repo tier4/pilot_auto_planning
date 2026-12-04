@@ -6,4 +6,4 @@ repositories:
   vendor/mppi_generic_vendor:
     type: git
     url: https://github.com/tier4/mppi_generic_vendor.git
-    version: ffbc4432f8957b0413268da6e1580b17336c5f08
+    version: 2bfe1abfe9e1803011e777ebc678a1826ea760f2
