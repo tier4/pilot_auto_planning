@@ -79,10 +79,10 @@ universe/motion_velocity_planner/autoware_motion_velocity_road_user_stop_module/
 universe/motion_velocity_planner/autoware_motion_velocity_run_out_module/** alqudah.mohammad@tier4.jp maxime.clement@tier4.jp zulfaqar.azmi@tier4.jp
 universe/planning_validator/autoware_planning_validator/** alqudah.mohammad@tier4.jp takamasa.horibe@tier4.jp
 universe/planning_validator/autoware_planning_validator_intersection_collision_checker/** alqudah.mohammad@tier4.jp maxime.clement@tier4.jp
-universe/planning_validator/autoware_planning_validator_latency_checker/** alqudah.mohammad@tier4.jp
+universe/planning_validator/autoware_planning_validator_latency_checker/** alqudah.mohammad@tier4.jp zulfaqar.azmi@tier4.jp
 universe/planning_validator/autoware_planning_validator_rear_collision_checker/** alqudah.mohammad@tier4.jp maxime.clement@tier4.jp
-universe/planning_validator/autoware_planning_validator_test_utils/** alqudah.mohammad@tier4.jp
-universe/planning_validator/autoware_planning_validator_trajectory_checker/** alqudah.mohammad@tier4.jp
+universe/planning_validator/autoware_planning_validator_test_utils/** alqudah.mohammad@tier4.jp zulfaqar.azmi@tier4.jp
+universe/planning_validator/autoware_planning_validator_trajectory_checker/** alqudah.mohammad@tier4.jp zulfaqar.azmi@tier4.jp
 universe/sampling_based_planner/autoware_bezier_sampler/** maxime.clement@tier4.jp
 universe/sampling_based_planner/autoware_frenet_planner/** maxime.clement@tier4.jp
 universe/sampling_based_planner/autoware_path_sampler/** maxime.clement@tier4.jp
