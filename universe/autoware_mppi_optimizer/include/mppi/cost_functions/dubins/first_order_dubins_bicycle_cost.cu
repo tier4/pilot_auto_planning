@@ -972,6 +972,18 @@ void FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAM
     runtimeData().road_border_x1_[i] = static_cast<float>(segments[i].x1);
     runtimeData().road_border_y1_[i] = static_cast<float>(segments[i].y1);
   }
+  for (int g = 0; g * kSegmentGroupSize < n; ++g) {
+    auto & b = runtimeData().road_border_groups_[g];
+    b = {FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX};
+    for (int i = g * kSegmentGroupSize; i < std::min(n, (g + 1) * kSegmentGroupSize); ++i) {
+      const auto & d = runtimeData();
+      b.min_x = std::min({b.min_x, d.road_border_x0_[i], d.road_border_x1_[i]});
+      b.min_y = std::min({b.min_y, d.road_border_y0_[i], d.road_border_y1_[i]});
+      b.max_x = std::max({b.max_x, d.road_border_x0_[i], d.road_border_x1_[i]});
+      b.max_y = std::max({b.max_y, d.road_border_y0_[i], d.road_border_y1_[i]});
+    }
+  }
+  runtimeData().road_border_broadphase_ = road_border_broadphase_enabled_ ? 1 : 0;
   dataToDevice();
   refreshDistanceMapTextures(false, geometry_changed, false);
 }
@@ -1611,6 +1623,15 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
   const float right_ext = half_width;
   const float margin = this->params_.road_border_collision_margin;
 
+#ifdef __CUDA_ARCH__
+  if (runtimeData().road_border_broadphase_ != 0) {
+    return checkRectSegmentIntersectionsGrouped(
+      x, y, yaw, front_ext, back_ext, left_ext, right_ext, margin, runtimeData().road_border_x0_,
+      runtimeData().road_border_y0_, runtimeData().road_border_x1_, runtimeData().road_border_y1_,
+      mppi::memory::loadReadOnly(&runtimeData().num_road_border_segments_),
+      runtimeData().road_border_groups_, intersecting_segment);
+  }
+#endif
   return checkRectSegmentIntersections(
     x, y, yaw, front_ext, back_ext, left_ext, right_ext, margin, runtimeData().road_border_x0_,
     runtimeData().road_border_y0_, runtimeData().road_border_x1_, runtimeData().road_border_y1_,
