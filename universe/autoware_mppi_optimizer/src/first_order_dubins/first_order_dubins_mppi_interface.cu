@@ -27,6 +27,7 @@
 #include <mppi/cost_functions/moving_car_obstacles.hpp>
 #include <mppi/cost_functions/obstacle_margin_profile.cuh>
 #include <mppi/dynamics/dubins/first_order_dubins_bicycle.cuh>
+#include <mppi/dynamics/dubins/first_order_dubins_bicycle_register_rollout.cuh>
 #include <mppi/feedback_controllers/zero_feedback.cuh>
 #include <mppi/sampling_distributions/colored_noise/colored_noise.cuh>
 #include <mppi/sampling_distributions/gaussian/gaussian.cuh>
