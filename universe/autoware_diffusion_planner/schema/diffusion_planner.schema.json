@@ -102,6 +102,11 @@
             "multi_step_model"
           ]
         },
+        "plan_on_timer": {
+          "type": "boolean",
+          "default": true,
+          "description": "Plan on a timer at planning_frequency_hz; if false plans on each tracked-objects message"
+        },
         "planning_frequency_hz": {
           "type": "number",
           "default": 10.0,
