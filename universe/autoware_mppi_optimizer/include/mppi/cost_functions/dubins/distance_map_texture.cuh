@@ -57,6 +57,11 @@ struct alignas(16) DistanceMapTextureState
   bool obstacle_texture_valid_ = false;
   bool obstacle_texture_has_obstacles_ = false;
   bool nearest_segment_texture_valid_ = false;
+  /** Candidate segment range per nearest-segment texel, packed as first | count << 16.
+   * Count zero means the full search is needed. */
+  unsigned int * nearest_segment_range_ = nullptr;
+  int nearest_segment_range_points_ = 0;
+  static constexpr int kNearestSegmentRangeMax = 32;
   friend struct DistanceMapTextureTestAccess;
 
   static constexpr int kStaticDistanceMapWidth = 1024;

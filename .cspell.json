@@ -31,6 +31,8 @@
     "timesteps",
     "valinit",
     "broadphase",
+    "footpoint",
+    "fmul",
     "rngs"
   ]
 }

@@ -2569,6 +2569,14 @@ void FirstOrderDubinsMppiInterface::setRoadBorderBroadphaseEnabled(const bool en
   impl_->cost.setRoadBorderBroadphaseEnabled(enabled);
 }
 
+void FirstOrderDubinsMppiInterface::setProjectionRangeEnabled(const bool enabled)
+{
+  if (!impl_) throw std::logic_error("MPPI interface has been moved from");
+  if (impl_->initialized)
+    throw std::logic_error("Configure the projection ranges before initialize");
+  impl_->cost.setProjectionRangeEnabled(enabled);
+}
+
 void FirstOrderDubinsMppiInterface::setCooperativeDynamicsOutputStoresForBenchmark(
   const bool enabled)
 {

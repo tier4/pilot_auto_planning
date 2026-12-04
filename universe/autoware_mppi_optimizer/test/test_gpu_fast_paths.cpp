@@ -13,12 +13,13 @@
 // limitations under the License.
 
 // The GPU fast paths (mppi/core/gpu_optimizations.cuh, the register-resident dynamics, the split
-// obstacle map and the road-border broad phase) against the reference kernels they replace. The
-// reference is the original code path, selected with mppi::kernels::setGpuOptimizations(0) and the
-// interface's set*Enabled(false) switches; the fast configuration is the default (every path on).
-// Both run the same scenes with the same sampler seed, and every optimizer output must be bitwise
-// identical: optimized controls, output trajectory, baseline cost and the per-iteration rollout
-// population diagnostics (weight sum, effective sample size, violation counts).
+// obstacle map, the road-border broad phase and the projection candidate ranges)
+// against the reference kernels they replace. The reference is the original code path, selected
+// with mppi::kernels::setGpuOptimizations(0) and the interface's set*Enabled(false) switches; the
+// fast configuration is the default (every path on). Both run the same scenes with the same sampler
+// seed, and every optimizer output must be bitwise identical: optimized controls, output
+// trajectory, baseline cost and the per-iteration rollout population diagnostics (weight sum,
+// effective sample size, violation counts).
 
 #include "autoware/mppi_optimizer/first_order_dubins_mppi_interface.hpp"
 
@@ -154,6 +155,7 @@ struct FastPaths
   unsigned vendor = mppi::kernels::kAllGpuOptimizations;
   bool split_obstacle_map = true;
   bool road_border_broadphase = true;
+  bool projection_range = true;
 };
 
 /** The reference kernels: every fast path off. */
@@ -163,6 +165,7 @@ FastPaths referencePaths()
   paths.vendor = 0U;
   paths.split_obstacle_map = false;
   paths.road_border_broadphase = false;
+  paths.projection_range = false;
   return paths;
 }
 
@@ -173,6 +176,7 @@ std::vector<Outputs> run(const Scene & scene, const FastPaths & paths, const int
   FirstOrderDubinsMppiInterface interface;
   interface.setSplitObstacleMapEnabled(paths.split_obstacle_map);
   interface.setRoadBorderBroadphaseEnabled(paths.road_border_broadphase);
+  interface.setProjectionRangeEnabled(paths.projection_range);
   FirstOrderDubinsMppiVehicleParams vehicle;
   interface.setVehicleParams(vehicle);
   FirstOrderDubinsMppiCostParams costs;
@@ -285,6 +289,7 @@ TEST_F(GpuFastPaths, EachPathAloneIsBitwiseIdenticalToReferenceKernels)
     {"dense terminal cost", vendorOnly(opt::kFlatCost | opt::kDenseTerminalCost)},
     {"split obstacle map", only(&FastPaths::split_obstacle_map)},
     {"road-border broad phase", only(&FastPaths::road_border_broadphase)},
+    {"projection ranges", only(&FastPaths::projection_range)},
   };
   for (const auto & scene : scenes()) {
     SCOPED_TRACE(scene.name);

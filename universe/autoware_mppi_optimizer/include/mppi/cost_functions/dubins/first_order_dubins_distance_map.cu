@@ -124,7 +124,8 @@ __global__ void generatePreferredLaneCenterDistanceMapKernel(
 
 template <class COST_T>
 __global__ void generateNearestSegmentMapKernel(
-  const COST_T * cost, const cudaSurfaceObject_t output, const DistanceMapTextureGrid grid)
+  const COST_T * cost, const cudaSurfaceObject_t output, const DistanceMapTextureGrid grid,
+  unsigned int * range_output)
 {
   static_assert(
     COST_T::kMaxLateralCorridorPoints <= 256,
@@ -140,6 +141,7 @@ __global__ void generateNearestSegmentMapKernel(
   const int segment_count = path_points - 1;
   const int local_thread = static_cast<int>(threadIdx.y * blockDim.x + threadIdx.x);
   const int local_thread_count = static_cast<int>(blockDim.x * blockDim.y);
+  bool path_nonfinite = false;
   for (int segment = local_thread; segment < segment_count; segment += local_thread_count) {
     const float x0 = mppi::memory::loadReadOnly(
       use_corridor ? &data.lateral_corridor_x_[segment] : &data.ref_x_[segment]);
@@ -154,8 +156,10 @@ __global__ void generateNearestSegmentMapKernel(
     const float length_squared = dx * dx + dy * dy;
     segments[segment] = make_float4(x0, y0, dx, dy);
     inverse_length_squared[segment] = length_squared > 1.0E-8F ? 1.0F / length_squared : 0.0F;
+    path_nonfinite =
+      path_nonfinite || !isfinite(x0) || !isfinite(y0) || !isfinite(x1) || !isfinite(y1);
   }
-  __syncthreads();
+  if (__syncthreads_or(path_nonfinite)) range_output = nullptr;
 
   for (int gy = static_cast<int>(blockIdx.y * blockDim.y + threadIdx.y); gy < grid.height;
        gy += static_cast<int>(blockDim.y * gridDim.y)) {
@@ -180,6 +184,36 @@ __global__ void generateNearestSegmentMapKernel(
         }
       }
       surf2Dwrite(best_segment, output, gx * static_cast<int>(sizeof(NearestSegmentIndex)), gy);
+      if (range_output != nullptr) {
+        // Every point in the texel is within h of its center. All possible nearest segments at
+        // that point are within d(center, nearest) + 2h, including a floating-point margin.
+        const float h = 0.70711F * grid.resolution * 1.01F;
+        const float magnitude =
+          fmaxf(fabsf(grid.origin_x), fabsf(grid.origin_x + grid.width * grid.resolution)) +
+          fmaxf(fabsf(grid.origin_y), fabsf(grid.origin_y + grid.height * grid.resolution));
+        const float margin = 1.0E-3F + 1.0E-2F * grid.resolution + 64.0F * FLT_EPSILON * magnitude;
+        const float threshold = sqrtf(best_distance_squared) + 2.0F * h + margin;
+        int first = segment_count;
+        int last = -1;
+        for (int segment = 0; segment < segment_count; ++segment) {
+          const float4 line = segments[segment];
+          const float t = fmaxf(
+            0.0F, fminf(
+                    1.0F, ((world_x - line.x) * line.z + (world_y - line.y) * line.w) *
+                            inverse_length_squared[segment]));
+          const float error_x = world_x - (line.x + t * line.z);
+          const float error_y = world_y - (line.y + t * line.w);
+          if (!(sqrtf(error_x * error_x + error_y * error_y) > threshold)) {
+            first = min(first, segment);
+            last = segment;
+          }
+        }
+        const int count = last - first + 1;
+        const bool usable = isfinite(threshold) && last >= 0 &&
+                            count <= DistanceMapTextureState::kNearestSegmentRangeMax;
+        range_output[gy * grid.width + gx] =
+          usable ? static_cast<unsigned int>(first) | (static_cast<unsigned int>(count) << 16) : 0U;
+      }
     }
   }
 }
@@ -543,6 +577,12 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
     return;
   }
 
+  if (this->texture_state_.nearest_segment_range_ == nullptr) {
+    HANDLE_ERROR(cudaMalloc(
+      &this->texture_state_.nearest_segment_range_,
+      sizeof(unsigned int) * this->texture_state_.kNearestSegmentMapWidth *
+        this->texture_state_.kNearestSegmentMapHeight));
+  }
   const cudaChannelFormatDesc channel = cudaCreateChannelDesc<NearestSegmentIndex>();
   HANDLE_ERROR(cudaMallocArray(
     &this->texture_state_.nearest_segment_array_, &channel,
@@ -703,9 +743,17 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
     (this->texture_state_.nearest_segment_map_grid_.height + static_cast<int>(block.y) - 1) /
       static_cast<int>(block.y),
     1);
+  const bool use_corridor = runtimeData().num_lateral_corridor_points_ >= 2;
+  this->texture_state_.nearest_segment_range_points_ =
+    projection_range_enabled_ && this->texture_state_.nearest_segment_range_ != nullptr
+      ? (use_corridor ? runtimeData().num_lateral_corridor_points_ : NUM_TIMESTEPS)
+      : 0;
   generateNearestSegmentMapKernel<<<grid, block, 0, this->stream_>>>(
     this->cost_d_, this->texture_state_.nearest_segment_surface_,
-    this->texture_state_.nearest_segment_map_grid_);
+    this->texture_state_.nearest_segment_map_grid_,
+    this->texture_state_.nearest_segment_range_points_ > 0
+      ? this->texture_state_.nearest_segment_range_
+      : nullptr);
   HANDLE_ERROR(cudaGetLastError());
   this->texture_state_.nearest_segment_texture_valid_ = true;
 }
@@ -1127,6 +1175,11 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
     gpuAssert(
       cudaFreeArray(this->texture_state_.nearest_segment_array_), __FILE__, __LINE__, false);
     this->texture_state_.nearest_segment_array_ = nullptr;
+  }
+  if (this->texture_state_.nearest_segment_range_ != nullptr) {
+    gpuAssert(cudaFree(this->texture_state_.nearest_segment_range_), __FILE__, __LINE__, false);
+    this->texture_state_.nearest_segment_range_ = nullptr;
+    this->texture_state_.nearest_segment_range_points_ = 0;
   }
   this->texture_state_.road_border_texture_valid_ = false;
   this->texture_state_.drivable_area_texture_valid_ = false;
