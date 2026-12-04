@@ -29,6 +29,7 @@
     "retuned",
     "runpy",
     "timesteps",
-    "valinit"
+    "valinit",
+    "rngs"
   ]
 }
