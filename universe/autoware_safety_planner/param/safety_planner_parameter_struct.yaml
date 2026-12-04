@@ -549,6 +549,48 @@ safety_planner:
         description: "[m/s] hysteresis on moving_object_speed_threshold"
         validation:
           gt_eq<>: [0.0]
+      time_to_confirm_moving:
+        type: double
+        default_value: 0.5
+        read_only: true
+        description: "[s] a stationary object counts as moving after its speed has stayed above the threshold this long"
+        validation:
+          gt_eq<>: [0.0]
+      time_to_confirm_stationary:
+        type: double
+        default_value: 0.5
+        read_only: true
+        description: "[s] a moving object counts as stationary after its speed has stayed below the threshold this long"
+        validation:
+          gt_eq<>: [0.0]
+      reaction_range_deceleration:
+        type: double
+        default_value: 1.0
+        read_only: true
+        description: "[m/s^2] deceleration of the ego stopping distance; a new slow down starts only within the stopping distance plus reaction_range_margin, at most 100 m ahead"
+        validation:
+          gt<>: [0.0]
+      reaction_range_jerk:
+        type: double
+        default_value: 3.0
+        read_only: true
+        description: "[m/s^3] jerk of the ego stopping distance"
+        validation:
+          gt<>: [0.0]
+      reaction_range_delay_time:
+        type: double
+        default_value: 0.5
+        read_only: true
+        description: "[s] delay before the ego starts braking in the stopping distance"
+        validation:
+          gt_eq<>: [0.0]
+      reaction_range_margin:
+        type: double
+        default_value: 7.0
+        read_only: true
+        description: "[m] added to the ego stopping distance"
+        validation:
+          gt_eq<>: [0.0]
       # Velocity interpolated from min_ego_velocity at min_lat_margin to max_ego_velocity at max_lat_margin
       object_type_specified_params:
         car: &slow_down_class_params
@@ -566,9 +608,9 @@ safety_planner:
               min_lat_margin:
                 { type: double, default_value: 0.2, read_only: true, description: "[m]" }
               max_lat_margin:
-                { type: double, default_value: 1.8, read_only: true, description: "[m]" }
+                { type: double, default_value: 1.5, read_only: true, description: "[m]" }
               min_ego_velocity:
-                { type: double, default_value: 4.0, read_only: true, description: "[m/s]" }
+                { type: double, default_value: 5.5, read_only: true, description: "[m/s]" }
               max_ego_velocity:
                 { type: double, default_value: 12.0, read_only: true, description: "[m/s]" }
           right: *slow_down_side_params
