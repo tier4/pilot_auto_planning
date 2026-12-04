@@ -358,6 +358,23 @@ public:
   /** Exact-only mode for validation and backend benchmarks. */
   void setPreferredLaneCenterTextureEnabled(bool enabled);
 
+  /** Exact broad phase of the soft obstacle cost: per-cell masks of the obstacles that can reach
+   * a cell (buildObstacleMaskKernel). Outputs are bitwise identical with and without it; on by
+   * default. */
+  void setObstacleMaskEnabled(bool on) { obstacle_mask_enabled_ = on; }
+  bool obstacle_mask_enabled_ = true;
+  /** Exact candidate-segment ranges for the path projection (generateNearestSegmentMapKernel).
+   * Outputs are bitwise identical with and without them; on by default. Enabling takes effect at
+   * the next nearest-segment rebuild; disabling drops the current ranges at once. */
+  void setProjectionRangeEnabled(bool on)
+  {
+    projection_range_enabled_ = on;
+    if (!on && texture_state_.nearest_segment_range_points_ != 0) {
+      texture_state_.nearest_segment_range_points_ = 0;
+      if (this->GPUMemStatus_) distanceMapStateToDevice();
+    }
+  }
+  bool projection_range_enabled_ = true;
   /** Exact broad phase of the road-border SAT over groups of 8 segments (bitwise identical); on
    * by default. Takes effect at the next road-border update. */
   void setRoadBorderBroadphaseEnabled(bool on) { road_border_broadphase_enabled_ = on; }
