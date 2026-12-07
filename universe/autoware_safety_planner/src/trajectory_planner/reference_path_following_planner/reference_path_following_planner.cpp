@@ -456,10 +456,10 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
   ss.push_back(path.length());
   std::vector<Pose2d> reference_poses;
   reference_poses.reserve(ss.size());
-  const auto points = path.compute(ss);
+  const auto reference_points = path.compute(ss);
   const auto azimuths = path.azimuth(ss);
   for (std::size_t i = 0; i < ss.size(); ++i) {
-    const auto & position = points[i].point.pose.position;
+    const auto & position = reference_points[i].point.pose.position;
     reference_poses.push_back({Point2d{position.x, position.y}, azimuths[i]});
   }
   //! [m] three samples closer than this give no curvature (the circle through them is undetermined)
