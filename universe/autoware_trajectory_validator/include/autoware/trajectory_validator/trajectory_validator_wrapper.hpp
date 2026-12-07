@@ -111,8 +111,9 @@ private:
   /**
    * @brief Aggregates validation reports into diagnostic statuses and publishes them.
    * @param reports Per-trajectory validation reports produced this cycle.
+   * @param has_valid_trajectory True when at least one candidate passed every active filter.
    */
-  void publish_diagnostic(const std::vector<ValidationReport> & reports);
+  void publish_diagnostic(const std::vector<ValidationReport> & reports, bool has_valid_trajectory);
 
   /**
    * @brief Loads a single plugin by class name and configures it.

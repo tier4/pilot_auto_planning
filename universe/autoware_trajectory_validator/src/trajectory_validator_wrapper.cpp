@@ -164,7 +164,8 @@ TrajectoryValidatorReport TrajectoryValidatorWrapper::validate_trajectories(
 
   publish_validation_reports(report.validation_reports);
   publish_planning_factor(report.planning_factors);
-  publish_diagnostic(report.validation_reports);
+  publish_diagnostic(
+    report.validation_reports, !report.valid_trajectories.candidate_trajectories.empty());
 
   publish_debug(report.evaluation_tables, report.processing_time_ms, context.odometry->pose.pose);
 
@@ -312,16 +313,19 @@ std::unique_ptr<TrajectoryValidatorDiagnostic> TrajectoryValidatorWrapper::init_
     make_filter_configured_actions_map(diag_params.configured_actions);
   auto diag_by_name = build_diagnostic_interface_map(
     *node_ptr_, filter_configured_actions_map,
+    diag_params.no_valid_trajectory_moderate_diag_status_name,
     diag_params.no_valid_trajectory_emergency_diag_status_name);
 
   return std::make_unique<TrajectoryValidatorDiagnostic>(
     filter_configured_actions_map, diag_params, active_filter_names_, std::move(diag_by_name));
 }
 
-void TrajectoryValidatorWrapper::publish_diagnostic(const std::vector<ValidationReport> & reports)
+void TrajectoryValidatorWrapper::publish_diagnostic(
+  const std::vector<ValidationReport> & reports, const bool has_valid_trajectory)
 {
   autoware_utils_debug::ScopedTimeTrack st(__func__, *time_keeper_);
-  validator_diagnostic_ptr_->update_and_publish(reports, node_ptr_->get_clock()->now());
+  validator_diagnostic_ptr_->update_and_publish(
+    reports, has_valid_trajectory, node_ptr_->get_clock()->now());
 }
 
 void TrajectoryValidatorWrapper::add_planning_factors(
