@@ -533,11 +533,16 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
     std::vector<double> nominal(ss.size(), 0.0);
     nominal[0] = ego.l;
     // On the arc of the ego, which holds the ego heading however the reference_path turns before
-    // the second sample; the slope extrapolated over the interval takes it as straight
-    const auto second_offset = arc_offset_on_normal(
-      ego_pose.position.x, ego_pose.position.y, ego_yaw, start_curvature, reference_poses[1],
-      4.0 * SAMPLE_INTERVAL_M);
-    nominal[1] = second_offset ? *second_offset : ego.l + ego_slope * (ss[1] - ss[0]);
+    // the second sample; the slope extrapolated over the interval takes it as straight. The arc
+    // has the start curvature of the QP of the attempt
+    const auto second_offset = [&](const double max_curvature) {
+      const auto offset = arc_offset_on_normal(
+        ego_pose.position.x, ego_pose.position.y, ego_yaw,
+        std::clamp(ego_curvature, -max_curvature, max_curvature), reference_poses[1],
+        4.0 * SAMPLE_INTERVAL_M);
+      return offset ? *offset : ego.l + ego_slope * (ss[1] - ss[0]);
+    };
+    nominal[1] = second_offset(steerable_curvature);
 
     auto [lower, upper] =
       lateral_room_within_hard_bounds(context, compiled_constraints, ss, ego.s, p.clearance_m);
@@ -573,10 +578,16 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
     const auto solve = [&](
                          const LateralAttempt attempt, const double max_curvature,
                          const bool hold_end, const bool continuous_steer) {
+      auto attempt_nominal = nominal;
+      auto attempt_lower = lower;
+      auto attempt_upper = upper;
+      attempt_nominal[1] = second_offset(max_curvature);
+      attempt_lower[1] = std::min(attempt_lower[1], attempt_nominal[1]);
+      attempt_upper[1] = std::max(attempt_upper[1], attempt_nominal[1]);
       LateralOptimizationDiagnostics diagnostics;
       auto solved = optimize_goal_shift(
-        nominal, curvature, SAMPLE_INTERVAL_M, max_curvature, lower, upper, p.deviation_weight,
-        hold_end, previous, p.stability_weight,
+        attempt_nominal, curvature, SAMPLE_INTERVAL_M, max_curvature, attempt_lower, attempt_upper,
+        p.deviation_weight, hold_end, previous, p.stability_weight,
         continuous_steer ? std::make_optional(ego_curvature) : std::nullopt,
         continuous_steer ? max_curvature_rate : INF, &diagnostics, reference_poses);
       report.attempts[static_cast<std::size_t>(attempt)] = {true, diagnostics};
