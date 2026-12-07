@@ -302,18 +302,103 @@ __global__ void generateStaticDistanceMapKernel(
   }
 }
 
+/** Obstacle mask broad phase (setObstacleMaskEnabled), first pass: one block per obstacle. For
+ * each step that buildObstacleMaskKernel tests (active and not a repeat of the previous active
+ * pose; == is transitive for non-NaN values, so this is the same as comparing with the last tested
+ * pose), |cos| and |sin| of the yaw and the cell index ranges that contain every cell the step's
+ * soft or hard test can hit: the per-cell tolerance is bounded by its grid maximum and 1 mm covers
+ * the rounding. The obstacle's ranges are the union over its steps. Any non-finite pose or extent
+ * marks the obstacle `always`, as the cell test would include it in every cell. */
+template <class COST_T>
+__global__ void prepareObstacleMaskKernel(
+  const COST_T * cost, DistanceMapTextureState::ObstacleMaskStep * steps,
+  DistanceMapTextureState::ObstacleMaskBounds * bounds, const DistanceMapTextureGrid grid,
+  const float soft_lon, const float soft_lat, const float reach, const float hard_extra_lon,
+  const float hard_extra_lat, const float hard_reach)
+{
+  constexpr int kDiv = DistanceMapTextureState::kObstacleMaskDiv;
+  constexpr int kSteps = COST_T::kNumTimesteps;
+  __shared__ int lo_x, hi_x, lo_y, hi_y, always;
+  const int i = static_cast<int>(blockIdx.x);
+  const auto & data = cost->runtimeData();
+  const int cells_x = grid.width / kDiv;
+  const int cells_y = grid.height / kDiv;
+  const double cell = static_cast<double>(grid.resolution) * kDiv;
+  const double origin_x = grid.origin_x;
+  const double origin_y = grid.origin_y;
+  const double max_x = fmax(fabs(origin_x), fabs(origin_x + cells_x * cell));
+  const double max_y = fmax(fabs(origin_y), fabs(origin_y + cells_y * cell));
+  const double tol_max = 1.0e-2 + 1.0e-5 * (max_x + max_y + cell);
+  if (threadIdx.x == 0) {
+    lo_x = cells_x;
+    hi_x = -1;
+    lo_y = cells_y;
+    hi_y = -1;
+    always = 0;
+  }
+  __syncthreads();
+  const double sx = static_cast<double>(data.obs_half_length_[i]) + soft_lon;
+  const double sy = static_cast<double>(data.obs_half_width_[i]) + soft_lat;
+  const double hx = static_cast<double>(data.obs_half_length_[i]) + hard_extra_lon;
+  const double hy = static_cast<double>(data.obs_half_width_[i]) + hard_extra_lat;
+  const bool extents_finite = isfinite(sx) && isfinite(sy) && isfinite(hx) && isfinite(hy);
+  const auto to_cell = [](const double v, const int cells) {
+    return static_cast<int>(fmin(fmax(v, -1.0), static_cast<double>(cells)));
+  };
+  for (int t = static_cast<int>(threadIdx.x); t < kSteps; t += static_cast<int>(blockDim.x)) {
+    auto & step = steps[i * kSteps + t];
+    step = {0.0, 0.0, 0, -1, 0, -1};
+    if (!data.obstacleActiveAtStep(i, t)) continue;
+    const float ox = data.obs_x_[i][t];
+    const float oy = data.obs_y_[i][t];
+    const float yaw = data.obs_yaw_[i][t];
+    int previous = t - 1;
+    while (previous >= 0 && !data.obstacleActiveAtStep(i, previous)) --previous;
+    if (
+      previous >= 0 && ox == data.obs_x_[i][previous] && oy == data.obs_y_[i][previous] &&
+      yaw == data.obs_yaw_[i][previous]) {
+      continue;
+    }
+    if (!isfinite(ox) || !isfinite(oy) || !isfinite(yaw) || !extents_finite) {
+      atomicExch(&always, 1);
+      continue;
+    }
+    const double c = fabs(cos(static_cast<double>(yaw)));
+    const double s = fabs(sin(static_cast<double>(yaw)));
+    const double relative = 1.0e-5 * (fabs(ox) + fabs(oy)) + 2.0 * tol_max + 1.0e-3;
+    const double extent_x = fmax(c * sx + s * sy + reach, c * hx + s * hy + hard_reach) + relative;
+    const double extent_y = fmax(s * sx + c * sy + reach, s * hx + c * hy + hard_reach) + relative;
+    step.abs_cos = c;
+    step.abs_sin = s;
+    step.lo_x = to_cell(floor((ox - extent_x - cell - origin_x) / cell), cells_x);
+    step.hi_x = to_cell(ceil((ox + extent_x - origin_x) / cell), cells_x);
+    step.lo_y = to_cell(floor((oy - extent_y - cell - origin_y) / cell), cells_y);
+    step.hi_y = to_cell(ceil((oy + extent_y - origin_y) / cell), cells_y);
+    atomicMin(&lo_x, step.lo_x);
+    atomicMax(&hi_x, step.hi_x);
+    atomicMin(&lo_y, step.lo_y);
+    atomicMax(&hi_y, step.hi_y);
+  }
+  __syncthreads();
+  if (threadIdx.x == 0) bounds[i] = {lo_x, hi_x, lo_y, hi_y, always};
+}
+
 /** Obstacle mask broad phase (setObstacleMaskEnabled): one thread per mask cell. Obstacle i is in
  * the cell's mask when the world AABB of its soft rectangle at any active step, grown by `reach`
  * and a 1 cm + relative tolerance, overlaps the cell. Non-finite poses or extents are always
- * included. */
+ * included. Obstacles and steps whose prepared cell ranges exclude the cell are skipped; the other
+ * steps are tested as before. */
 template <class COST_T>
 __global__ void buildObstacleMaskKernel(
   const COST_T * cost, unsigned long long * masks, const DistanceMapTextureGrid grid,
   const float soft_lon, const float soft_lat, const float reach, unsigned long long * hard_masks,
-  const float hard_extra_lon, const float hard_extra_lat, const float hard_reach)
+  const float hard_extra_lon, const float hard_extra_lat, const float hard_reach,
+  const DistanceMapTextureState::ObstacleMaskStep * steps,
+  const DistanceMapTextureState::ObstacleMaskBounds * bounds)
 {
   static_assert(COST_T::kMaxObstacles <= 64, "A 64-bit mask must cover every obstacle");
   constexpr int kDiv = DistanceMapTextureState::kObstacleMaskDiv;
+  constexpr int kSteps = COST_T::kNumTimesteps;
   const int cells_x = grid.width / kDiv;
   const int cells_y = grid.height / kDiv;
   const int cx = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
@@ -328,33 +413,26 @@ __global__ void buildObstacleMaskKernel(
   unsigned long long mask = 0ULL;
   unsigned long long hard_mask = 0ULL;
   for (int i = 0; i < n; ++i) {
+    const auto b = bounds[i];
+    if (b.always) {
+      mask |= 1ULL << i;
+      hard_mask |= 1ULL << i;
+      continue;
+    }
+    if (cx < b.lo_x || cx > b.hi_x || cy < b.lo_y || cy > b.hi_y) continue;
     const double sx = static_cast<double>(data.obs_half_length_[i]) + soft_lon;
     const double sy = static_cast<double>(data.obs_half_width_[i]) + soft_lat;
     const double hx = static_cast<double>(data.obs_half_length_[i]) + hard_extra_lon;
     const double hy = static_cast<double>(data.obs_half_width_[i]) + hard_extra_lat;
     bool hit = false;
     bool hard_hit = false;
-    float px = 0.0F, py = 0.0F, pyaw = 0.0F;
-    bool have_prev = false;
-    for (int t = 0; t < COST_T::kNumTimesteps && !(hit && hard_hit); ++t) {
-      if (!data.obstacleActiveAtStep(i, t)) continue;
+    for (int t = 0; t < kSteps && !(hit && hard_hit); ++t) {
+      const auto & step = steps[i * kSteps + t];
+      if (cx < step.lo_x || cx > step.hi_x || cy < step.lo_y || cy > step.hi_y) continue;
       const float ox = data.obs_x_[i][t];
       const float oy = data.obs_y_[i][t];
-      const float yaw = data.obs_yaw_[i][t];
-      if (have_prev && ox == px && oy == py && yaw == pyaw) continue;
-      have_prev = true;
-      px = ox;
-      py = oy;
-      pyaw = yaw;
-      if (
-        !isfinite(ox) || !isfinite(oy) || !isfinite(yaw) || !isfinite(sx) || !isfinite(sy) ||
-        !isfinite(hx) || !isfinite(hy)) {
-        hit = true;
-        hard_hit = true;
-        break;
-      }
-      const double c = fabs(cos(static_cast<double>(yaw)));
-      const double s = fabs(sin(static_cast<double>(yaw)));
+      const double c = step.abs_cos;
+      const double s = step.abs_sin;
       const double ex = c * sx + s * sy + reach + tol + 1.0e-5 * (fabs(ox) + fabs(oy));
       const double ey = s * sx + c * sy + reach + tol + 1.0e-5 * (fabs(ox) + fabs(oy));
       hit = hit || (ox + ex >= x0 - tol && ox - ex <= x0 + cell + tol && oy + ey >= y0 - tol &&
@@ -996,6 +1074,12 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
                                      (this->texture_state_.kObstacleDistanceMapHeight / kDiv);
       HANDLE_ERROR(cudaMalloc(&this->texture_state_.obstacle_mask_, mask_bytes));
       HANDLE_ERROR(cudaMalloc(&this->texture_state_.obstacle_hard_mask_, mask_bytes));
+      HANDLE_ERROR(cudaMalloc(
+        &this->texture_state_.obstacle_mask_steps_,
+        sizeof(DistanceMapTextureState::ObstacleMaskStep) * kMaxObstacles * NUM_TIMESTEPS));
+      HANDLE_ERROR(cudaMalloc(
+        &this->texture_state_.obstacle_mask_bounds_,
+        sizeof(DistanceMapTextureState::ObstacleMaskBounds) * kMaxObstacles));
     }
     // Host copies of the query-side expressions, plus a margin; the query re-checks them.
     const auto margins = this->params_.obstacleMarginProfile();
@@ -1023,11 +1107,20 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
     const float hard_extra_lon =
       std::max(margins.collision_extra_length, 0.0F) * 1.00001F + 1.0E-4F;
     const float hard_extra_lat = std::max(margins.collision_extra_width, 0.0F) * 1.00001F + 1.0E-4F;
+    const int mask_obstacles = std::min(this->runtimeData().num_obstacles_, 64);
+    if (mask_obstacles > 0) {
+      prepareObstacleMaskKernel<<<mask_obstacles, 128, 0, this->stream_>>>(
+        this->cost_d_, this->texture_state_.obstacle_mask_steps_,
+        this->texture_state_.obstacle_mask_bounds_, grid_m, soft_lon, soft_lat, reach,
+        hard_extra_lon, hard_extra_lat, hard_radius);
+      HANDLE_ERROR(cudaGetLastError());
+    }
     const dim3 mblock(16, 16, 1);
     const dim3 mgrid((cells_x + 15) / 16, (cells_y + 15) / 16, 1);
     buildObstacleMaskKernel<<<mgrid, mblock, 0, this->stream_>>>(
       this->cost_d_, this->texture_state_.obstacle_mask_, grid_m, soft_lon, soft_lat, reach,
-      this->texture_state_.obstacle_hard_mask_, hard_extra_lon, hard_extra_lat, hard_radius);
+      this->texture_state_.obstacle_hard_mask_, hard_extra_lon, hard_extra_lat, hard_radius,
+      this->texture_state_.obstacle_mask_steps_, this->texture_state_.obstacle_mask_bounds_);
     HANDLE_ERROR(cudaGetLastError());
     this->texture_state_.obstacle_mask_soft_lon_ = soft_lon;
     this->texture_state_.obstacle_mask_soft_lat_ = soft_lat;
@@ -1522,6 +1615,14 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
   if (this->texture_state_.obstacle_hard_mask_ != nullptr) {
     gpuAssert(cudaFree(this->texture_state_.obstacle_hard_mask_), __FILE__, __LINE__, false);
     this->texture_state_.obstacle_hard_mask_ = nullptr;
+  }
+  if (this->texture_state_.obstacle_mask_steps_ != nullptr) {
+    gpuAssert(cudaFree(this->texture_state_.obstacle_mask_steps_), __FILE__, __LINE__, false);
+    this->texture_state_.obstacle_mask_steps_ = nullptr;
+  }
+  if (this->texture_state_.obstacle_mask_bounds_ != nullptr) {
+    gpuAssert(cudaFree(this->texture_state_.obstacle_mask_bounds_), __FILE__, __LINE__, false);
+    this->texture_state_.obstacle_mask_bounds_ = nullptr;
   }
   if (this->texture_state_.nearest_segment_range_ != nullptr) {
     gpuAssert(cudaFree(this->texture_state_.nearest_segment_range_), __FILE__, __LINE__, false);

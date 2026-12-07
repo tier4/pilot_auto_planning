@@ -73,6 +73,31 @@ struct alignas(16) DistanceMapTextureState
   float obstacle_hard_mask_ego_radius_ = 0.0F;
   float obstacle_hard_mask_extra_length_ = 0.0F;
   float obstacle_hard_mask_extra_width_ = 0.0F;
+  /** Scratch of the mask build, per obstacle and step: |cos|, |sin| of the yaw and the cell index
+   * ranges that hold every cell the soft or hard test of the step can hit. The range is empty
+   * (lo_x > hi_x) when the cell test skips the step: inactive or a repeat of the previous active
+   * pose. */
+  struct ObstacleMaskStep
+  {
+    double abs_cos;
+    double abs_sin;
+    int lo_x;
+    int hi_x;
+    int lo_y;
+    int hi_y;
+  };
+  /** Scratch of the mask build, per obstacle: cell index ranges that hold every cell the soft or
+   * hard test can hit (empty when lo > hi), or `always` for a non-finite pose or extent. */
+  struct ObstacleMaskBounds
+  {
+    int lo_x;
+    int hi_x;
+    int lo_y;
+    int hi_y;
+    int always;
+  };
+  ObstacleMaskStep * obstacle_mask_steps_ = nullptr;
+  ObstacleMaskBounds * obstacle_mask_bounds_ = nullptr;
   static constexpr int kObstacleMaskDiv = 4;
   /** Projection candidate ranges (setProjectionRangeEnabled): for each nearest-segment texel, the
    * contiguous index range that holds every segment that can be nearest to a point of the texel,
