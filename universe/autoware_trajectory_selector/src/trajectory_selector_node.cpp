@@ -259,7 +259,6 @@ void TrajectorySelectorNode::process_trajectories()
     RCLCPP_WARN_THROTTLE(
       get_logger(), *get_clock(), 1000, "No concatenated trajectories received yet");
     previous_selected_generator_name_ = std::nullopt;
-    return;
   }
 
   pub_concatenated_trajectories_->publish(concatenated_trajectories);
