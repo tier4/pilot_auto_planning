@@ -126,6 +126,39 @@ TEST_F(TrajectoryOptimizerTest, OptimizesNoisyTrajectory)
   }
 }
 
+TEST_F(TrajectoryOptimizerTest, StopsWhenSolveTimeBudgetIsExceeded)
+{
+  // Arrange
+  constexpr int acados_timeout = 7;  // ACADOS_TIMEOUT
+  TrajectoryOptimizationParams params;
+  params.enable = true;
+  // Far below the cost of linearizing the problem once, so acados stops before the first QP.
+  params.max_solve_time_ms = 1e-6;
+  TrajectoryOptimizer optimizer(params, vehicle_info_, 1);
+
+  // Act
+  const auto result = optimizer.optimize(make_noisy_trajectory(8.0, 0.15), odometry_, 0.0, 0);
+
+  // Assert
+  EXPECT_FALSE(result.optimized);
+  EXPECT_EQ(result.solver_status, acados_timeout);
+}
+
+TEST_F(TrajectoryOptimizerTest, ZeroSolveTimeBudgetDisablesTimeout)
+{
+  // Arrange
+  TrajectoryOptimizationParams params;
+  params.enable = true;
+  params.max_solve_time_ms = 0.0;
+  TrajectoryOptimizer optimizer(params, vehicle_info_, 1);
+
+  // Act
+  const auto result = optimizer.optimize(make_noisy_trajectory(8.0, 0.15), odometry_, 0.0, 0);
+
+  // Assert
+  ASSERT_TRUE(result.optimized) << "acados status: " << result.solver_status;
+}
+
 TEST_F(TrajectoryOptimizerTest, FallsBackOnShortTrajectory)
 {
   TrajectoryOptimizationParams params;
