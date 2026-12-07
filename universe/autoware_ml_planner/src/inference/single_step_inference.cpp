@@ -47,10 +47,11 @@ SingleStepInference::SingleStepInference(
   lane_types_d_ = autoware::cuda_utils::make_unique<float[]>(allocate(LANE_TYPES_SHAPE));
   lanes_speed_limit_d_ =
     autoware::cuda_utils::make_unique<float[]>(allocate(LANES_SPEED_LIMIT_SHAPE));
-  lane_traffic_light_past_d_ =
-    autoware::cuda_utils::make_unique<float[]>(allocate(LANE_TRAFFIC_LIGHT_PAST_SHAPE));
-  lane_traffic_light_future_d_ =
-    autoware::cuda_utils::make_unique<float[]>(allocate(LANE_TRAFFIC_LIGHT_FUTURE_SHAPE));
+  traffic_lights_d_ = autoware::cuda_utils::make_unique<float[]>(allocate(TRAFFIC_LIGHTS_SHAPE));
+  traffic_light_past_d_ =
+    autoware::cuda_utils::make_unique<float[]>(allocate(TRAFFIC_LIGHT_PAST_SHAPE));
+  traffic_light_future_d_ =
+    autoware::cuda_utils::make_unique<float[]>(allocate(TRAFFIC_LIGHT_FUTURE_SHAPE));
   route_waypoints_d_ = autoware::cuda_utils::make_unique<float[]>(allocate(ROUTE_WAYPOINTS_SHAPE));
   intersection_area_d_ =
     autoware::cuda_utils::make_unique<float[]>(allocate(INTERSECTION_AREA_SHAPE));
@@ -98,8 +99,9 @@ void SingleStepInference::load_engine(const std::string & model_path)
   add_input("lanes", LANES_SHAPE);
   add_input("lane_types", LANE_TYPES_SHAPE);
   add_input("lanes_speed_limit", LANES_SPEED_LIMIT_SHAPE);
-  add_input("lane_traffic_light_past", LANE_TRAFFIC_LIGHT_PAST_SHAPE);
-  add_input("lane_traffic_light_future", LANE_TRAFFIC_LIGHT_FUTURE_SHAPE);
+  add_input("traffic_lights", TRAFFIC_LIGHTS_SHAPE);
+  add_input("traffic_light_past", TRAFFIC_LIGHT_PAST_SHAPE);
+  add_input("traffic_light_future", TRAFFIC_LIGHT_FUTURE_SHAPE);
   add_input("route_waypoints", ROUTE_WAYPOINTS_SHAPE);
   add_input("intersection_area", INTERSECTION_AREA_SHAPE);
   add_input("stop_lines", STOP_LINES_SHAPE);
@@ -129,11 +131,9 @@ void SingleStepInference::bind_buffers()
   bind_input("lanes", LANES_SHAPE, lanes_d_.get());
   bind_input("lane_types", LANE_TYPES_SHAPE, lane_types_d_.get());
   bind_input("lanes_speed_limit", LANES_SPEED_LIMIT_SHAPE, lanes_speed_limit_d_.get());
-  bind_input(
-    "lane_traffic_light_past", LANE_TRAFFIC_LIGHT_PAST_SHAPE, lane_traffic_light_past_d_.get());
-  bind_input(
-    "lane_traffic_light_future", LANE_TRAFFIC_LIGHT_FUTURE_SHAPE,
-    lane_traffic_light_future_d_.get());
+  bind_input("traffic_lights", TRAFFIC_LIGHTS_SHAPE, traffic_lights_d_.get());
+  bind_input("traffic_light_past", TRAFFIC_LIGHT_PAST_SHAPE, traffic_light_past_d_.get());
+  bind_input("traffic_light_future", TRAFFIC_LIGHT_FUTURE_SHAPE, traffic_light_future_d_.get());
   bind_input("route_waypoints", ROUTE_WAYPOINTS_SHAPE, route_waypoints_d_.get());
   bind_input("intersection_area", INTERSECTION_AREA_SHAPE, intersection_area_d_.get());
   bind_input("stop_lines", STOP_LINES_SHAPE, stop_lines_d_.get());
@@ -158,8 +158,9 @@ void SingleStepInference::transfer_inputs_to_device(const preprocess::TensorMap 
   transfer("lanes", lanes_d_);
   transfer("lane_types", lane_types_d_);
   transfer("lanes_speed_limit", lanes_speed_limit_d_);
-  transfer("lane_traffic_light_past", lane_traffic_light_past_d_);
-  transfer("lane_traffic_light_future", lane_traffic_light_future_d_);
+  transfer("traffic_lights", traffic_lights_d_);
+  transfer("traffic_light_past", traffic_light_past_d_);
+  transfer("traffic_light_future", traffic_light_future_d_);
   transfer("route_waypoints", route_waypoints_d_);
   transfer("intersection_area", intersection_area_d_);
   transfer("stop_lines", stop_lines_d_);

@@ -57,8 +57,9 @@ private:
   autoware::cuda_utils::CudaUniquePtr<float[]> lanes_d_;
   autoware::cuda_utils::CudaUniquePtr<float[]> lane_types_d_;
   autoware::cuda_utils::CudaUniquePtr<float[]> lanes_speed_limit_d_;
-  autoware::cuda_utils::CudaUniquePtr<float[]> lane_traffic_light_past_d_;
-  autoware::cuda_utils::CudaUniquePtr<float[]> lane_traffic_light_future_d_;
+  autoware::cuda_utils::CudaUniquePtr<float[]> traffic_lights_d_;
+  autoware::cuda_utils::CudaUniquePtr<float[]> traffic_light_past_d_;
+  autoware::cuda_utils::CudaUniquePtr<float[]> traffic_light_future_d_;
   autoware::cuda_utils::CudaUniquePtr<float[]> route_waypoints_d_;
   autoware::cuda_utils::CudaUniquePtr<float[]> intersection_area_d_;
   autoware::cuda_utils::CudaUniquePtr<float[]> stop_lines_d_;

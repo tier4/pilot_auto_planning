@@ -230,16 +230,6 @@ public:
     const int64_t num_waypoints, const double spacing_m, const RouteType route_type) const;
 
   /**
-   * @brief Get (traffic light id, turn_direction) of the given lane segments.
-   *
-   * @param segment_indices Lane segment indices (as used for the lane tensor).
-   * @return One pair per index; traffic light id is
-   *         LaneSegment::TRAFFIC_LIGHT_ID_NONE for segments without a light.
-   */
-  std::vector<std::pair<lanelet::Id, int64_t>> get_traffic_light_ids(
-    const std::vector<int64_t> & segment_indices) const;
-
-  /**
    * @brief Get the first traffic light on the route from ego position forward.
    *
    * @param route The lanelet route.
@@ -274,27 +264,17 @@ public:
   xt::xarray<float> create_stop_line_tensor(const Eigen::Matrix4d & transform_matrix) const;
   xt::xarray<float> create_road_border_tensor(const Eigen::Matrix4d & transform_matrix) const;
 
+  /// Every physical traffic light of the map, for the traffic-light tokens.
+  const preprocess::TrafficLightTokenTable & traffic_light_token_table() const
+  {
+    return traffic_light_token_table_;
+  }
+
 private:
   const autoware::ml_planner::LaneletMap lanelet_map_;
   const std::map<lanelet::Id, std::vector<size_t>> lanelet_id_to_array_index_;
+  const preprocess::TrafficLightTokenTable traffic_light_token_table_;
 };
-
-/**
- * @brief Effective state of a traffic light group for a specific lane.
- */
-struct TrafficLightStatus
-{
-  uint8_t color{autoware_perception_msgs::msg::TrafficLightElement::UNKNOWN};
-  bool is_arrow{false};  ///< True when the decisive element is an arrow (not a circle).
-};
-
-/**
- * @brief Identify the effective light state of a traffic light group for a
- * lane with the given turn direction.
- */
-TrafficLightStatus identify_current_light_status(
-  const int64_t turn_direction,
-  const std::vector<autoware_perception_msgs::msg::TrafficLightElement> & traffic_light_elements);
 
 /**
  * @brief Place waypoints at equal spacing along a line.

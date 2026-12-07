@@ -510,7 +510,8 @@ xt::xarray<float> create_polyline_tensor(
 LaneSegmentContext::LaneSegmentContext(
   const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map_ptr)
 : lanelet_map_(convert_to_internal_lanelet_map(lanelet_map_ptr)),
-  lanelet_id_to_array_index_(create_lane_id_to_array_index_map(lanelet_map_.lane_segments))
+  lanelet_id_to_array_index_(create_lane_id_to_array_index_map(lanelet_map_.lane_segments)),
+  traffic_light_token_table_(preprocess::build_traffic_light_token_table(lanelet_map_ptr))
 {
   if (lanelet_map_.lane_segments.empty()) {
     throw std::runtime_error("No lane segments found in the map");
@@ -630,18 +631,6 @@ LaneSegmentContext::get_first_traffic_light_on_route(
     return result;
   }
 
-  return result;
-}
-
-std::vector<std::pair<lanelet::Id, int64_t>> LaneSegmentContext::get_traffic_light_ids(
-  const std::vector<int64_t> & segment_indices) const
-{
-  std::vector<std::pair<lanelet::Id, int64_t>> result;
-  result.reserve(segment_indices.size());
-  for (const int64_t segment_idx : segment_indices) {
-    const LaneSegment & segment = lanelet_map_.lane_segments[segment_idx];
-    result.emplace_back(segment.traffic_light_id, segment.turn_direction);
-  }
   return result;
 }
 
@@ -1038,85 +1027,5 @@ std::optional<size_t> find_closest_segment_index(
 }
 
 }  // namespace
-
-TrafficLightStatus identify_current_light_status(
-  const int64_t turn_direction, const std::vector<TrafficLightElement> & traffic_light_elements)
-{
-  auto is_arrow_shape = [](const uint8_t shape) {
-    return shape == TrafficLightElement::LEFT_ARROW || shape == TrafficLightElement::RIGHT_ARROW ||
-           shape == TrafficLightElement::UP_ARROW || shape == TrafficLightElement::DOWN_ARROW ||
-           shape == TrafficLightElement::DOWN_LEFT_ARROW ||
-           shape == TrafficLightElement::DOWN_RIGHT_ARROW;
-  };
-  auto to_status = [&](const TrafficLightElement & element) {
-    return TrafficLightStatus{element.color, is_arrow_shape(element.shape)};
-  };
-
-  // Filter out ineffective elements (color == 0 which is UNKNOWN)
-  std::vector<TrafficLightElement> effective_elements;
-  for (const auto & element : traffic_light_elements) {
-    if (element.color != TrafficLightElement::UNKNOWN) {
-      effective_elements.push_back(element);
-    }
-  }
-
-  // If no effective elements, return UNKNOWN (0)
-  if (effective_elements.empty()) {
-    return TrafficLightStatus{};
-  }
-
-  // If only one effective element, return its state
-  if (effective_elements.size() == 1) {
-    return to_status(effective_elements[0]);
-  }
-
-  // For multiple elements, find the one that matches the turn direction
-  // Map turn direction to corresponding arrow shape
-  const std::map<int64_t, uint8_t> direction_to_shape_map = {
-    {LaneSegment::TURN_DIRECTION_NONE, TrafficLightElement::UNKNOWN},       // none
-    {LaneSegment::TURN_DIRECTION_STRAIGHT, TrafficLightElement::UP_ARROW},  // straight
-    {LaneSegment::TURN_DIRECTION_LEFT, TrafficLightElement::LEFT_ARROW},    // left
-    {LaneSegment::TURN_DIRECTION_RIGHT, TrafficLightElement::RIGHT_ARROW}   // right
-  };
-
-  const auto target_shape_iter = direction_to_shape_map.find(turn_direction);
-  const uint8_t target_shape = (target_shape_iter != direction_to_shape_map.end())
-                                 ? target_shape_iter->second
-                                 : TrafficLightElement::UNKNOWN;
-
-  // If multiple matching elements, take the one with highest confidence
-  auto get_max_confidence_status = [&](const std::vector<TrafficLightElement> & elements) {
-    return to_status(*std::max_element(
-      elements.begin(), elements.end(),
-      [](const TrafficLightElement & a, const TrafficLightElement & b) {
-        return a.confidence < b.confidence;
-      }));
-  };
-
-  // First priority: Find elements with exactly matching direction
-  std::vector<TrafficLightElement> matching_elements;
-  for (const TrafficLightElement & element : effective_elements) {
-    if (element.shape == target_shape) {
-      matching_elements.push_back(element);
-    }
-  }
-  if (!matching_elements.empty()) {
-    return get_max_confidence_status(matching_elements);
-  }
-
-  // Second priority: Find circle elements
-  std::vector<TrafficLightElement> circle_elements;
-  for (const TrafficLightElement & element : effective_elements) {
-    if (element.shape == TrafficLightElement::CIRCLE) {
-      circle_elements.push_back(element);
-    }
-  }
-  if (!circle_elements.empty()) {
-    return get_max_confidence_status(circle_elements);
-  }
-
-  // If no matching direction or circle, return the element with highest confidence
-  return get_max_confidence_status(effective_elements);
-}
 
 }  // namespace autoware::ml_planner::preprocess
