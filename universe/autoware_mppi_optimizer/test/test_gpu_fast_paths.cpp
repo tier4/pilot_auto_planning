@@ -100,6 +100,34 @@ TrackedObjects makeParkedObstacles(const std::size_t count, const double clearan
   return objects;
 }
 
+/** Constant-velocity traffic on both sides of the path, at headings that differ from the path's,
+ * so that the obstacles vary over the horizon and their boxes are rotated. */
+TrackedObjects makeMovingObstacles(const std::size_t count)
+{
+  constexpr double pi = 3.14159265358979323846;
+  TrackedObjects objects;
+  objects.header.frame_id = "map";
+  objects.objects.resize(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    auto & object = objects.objects[i];
+    object.object_id.uuid[0] = static_cast<std::uint8_t>(i + 1);
+    object.existence_probability = 1.0F;
+    const bool oncoming = i % 2 != 0;
+    auto & pose = object.kinematics.pose_with_covariance.pose;
+    pose.position.x = -10.0 + 5.0 * static_cast<double>(i / 2);
+    pose.position.y = oncoming ? -3.2 : 3.2;
+    const double yaw = (oncoming ? pi : 0.0) + 0.25 * (static_cast<double>(i % 5) - 2.0);
+    pose.orientation.z = std::sin(0.5 * yaw);
+    pose.orientation.w = std::cos(0.5 * yaw);
+    object.kinematics.twist_with_covariance.twist.linear.x = 2.0 + 0.5 * static_cast<double>(i % 4);
+    object.shape.type = autoware_perception_msgs::msg::Shape::BOUNDING_BOX;
+    object.shape.dimensions.x = 4.0;
+    object.shape.dimensions.y = 1.7;
+    object.shape.dimensions.z = 1.5;
+  }
+  return objects;
+}
+
 std::vector<Segment> makeCorridor(const double half_width, const std::size_t per_side)
 {
   std::vector<Segment> borders;
@@ -128,6 +156,7 @@ std::vector<Scene> scenes()
   s.push_back(
     {"curve_obstacles_corridor", makeTrajectory(0.02), makeParkedObstacles(12, 2.0),
      makeCorridor(3.5, 32)});
+  s.push_back({"moving_traffic", makeTrajectory(0.0), makeMovingObstacles(24), {}});
   return s;
 }
 
