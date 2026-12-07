@@ -193,6 +193,14 @@ if(BUILD_TESTING)
       ${trajectory_validator_lib_target}
       rclcpp::rclcpp
     )
+
+    ament_add_ros_isolated_gtest(test_diagnostic_no_valid_trajectory
+      test/diagnostic/diagnostic_no_valid_trajectory.cpp
+    )
+    target_link_libraries(test_diagnostic_no_valid_trajectory
+      ${trajectory_validator_lib_target}
+      rclcpp::rclcpp
+    )
   endif()
 
 endif()
