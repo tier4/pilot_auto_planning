@@ -120,6 +120,8 @@ private:
   RoadBorderAvoidanceParams params_;
   // Inflated ego footprint in base_link frame.
   autoware_utils_geometry::LinearRing2d base_footprint_;
+  // Largest distance of a base_footprint_ corner from base_link.
+  double footprint_radius_m_{0.0};
   // Road border segments (two points each) in map frame.
   std::vector<RoadBorder> road_borders_;
   // Bounding box of each segment in road_borders_ (same index).
