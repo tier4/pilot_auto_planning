@@ -30,7 +30,7 @@ namespace autoware::trajectory_validator
 DiagnosticInterfaceMap build_diagnostic_interface_map(
   autoware::agnocast_wrapper::Node & node,
   const FilterConfiguredActionsMap & filter_configured_actions_map,
-  const std::string & no_candidates_diag_status_name)
+  const std::string & no_valid_trajectory_emergency_diag_status_name)
 {
   DiagnosticInterfaceMap diag_by_name;
 
@@ -50,7 +50,7 @@ DiagnosticInterfaceMap build_diagnostic_interface_map(
     }
   }
 
-  register_status(no_candidates_diag_status_name);
+  register_status(no_valid_trajectory_emergency_diag_status_name);
   return diag_by_name;
 }
 
@@ -60,7 +60,8 @@ TrajectoryValidatorDiagnostic::TrajectoryValidatorDiagnostic(
   const std::unordered_set<std::string> & active_filter_names, DiagnosticInterfaceMap diag_by_name)
 : filter_configured_actions_map_(std::move(filter_configured_actions_map)),
   active_filter_names_(active_filter_names),
-  no_candidates_diag_status_name_(diagnostic_params.no_candidates_diag_status_name),
+  no_valid_trajectory_emergency_diag_status_name_(
+    diagnostic_params.no_valid_trajectory_emergency_diag_status_name),
   diag_by_name_(std::move(diag_by_name))
 {
 }
@@ -136,8 +137,8 @@ void TrajectoryValidatorDiagnostic::update_and_publish(
   }
 
   if (reports.empty()) {
-    if (!no_candidates_diag_status_name_.empty()) {
-      diag_level_by_status_name[no_candidates_diag_status_name_] =
+    if (!no_valid_trajectory_emergency_diag_status_name_.empty()) {
+      diag_level_by_status_name[no_valid_trajectory_emergency_diag_status_name_] =
         diagnostic_msgs::msg::DiagnosticStatus::ERROR;
     }
   } else {
