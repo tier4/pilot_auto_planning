@@ -581,7 +581,7 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
       auto attempt_nominal = nominal;
       auto attempt_lower = lower;
       auto attempt_upper = upper;
-      attempt_nominal[1] = second_offset(max_curvature);
+      attempt_nominal[1] = second_offset(continuous_steer ? max_curvature : steerable_curvature);
       attempt_lower[1] = std::min(attempt_lower[1], attempt_nominal[1]);
       attempt_upper[1] = std::max(attempt_upper[1], attempt_nominal[1]);
       LateralOptimizationDiagnostics diagnostics;
