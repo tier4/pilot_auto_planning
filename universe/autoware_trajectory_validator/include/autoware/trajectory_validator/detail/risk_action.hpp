@@ -16,9 +16,12 @@
 #define AUTOWARE__TRAJECTORY_VALIDATOR__DETAIL__RISK_ACTION_HPP_
 
 #include <autoware_internal_planning_msgs/msg/risk_level.hpp>
+#include <autoware_internal_planning_msgs/msg/validation_report.hpp>
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
 
+#include <algorithm>
 #include <string>
+#include <vector>
 
 namespace autoware::trajectory_validator
 {
@@ -45,6 +48,28 @@ inline Action convert_risk_level_to_action(uint8_t risk_level)
     default:
       return Action::NONE;
   }
+}
+
+/**
+ * @brief Least severe action across candidate reports.
+ *
+ * Takes the minimum of convert_risk_level_to_action(report.risk.level) and raises it to at least
+ * MODERATE. An empty vector returns EMERGENCY.
+ * @param reports One ValidationReport per candidate. report.risk.level is that candidate's worst
+ *        active-filter risk.
+ */
+inline Action least_severe_action(
+  const std::vector<autoware_internal_planning_msgs::msg::ValidationReport> & reports)
+{
+  if (reports.empty()) {
+    return Action::EMERGENCY;
+  }
+
+  Action least = Action::EMERGENCY;
+  for (const auto & report : reports) {
+    least = std::min(least, convert_risk_level_to_action(report.risk.level));
+  }
+  return std::max(least, Action::MODERATE);
 }
 
 /**
