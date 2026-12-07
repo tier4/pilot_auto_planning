@@ -40,7 +40,7 @@
       max_jerk_mps3: 5.0             # input bound [m/s^3]
       max_steering_rate_rps: 1.0     # [rad/s]
       max_lateral_acceleration_mps2: 3.0  # soft constraint bound [m/s^2]
-      max_sqp_iterations: 50
+      max_sqp_iterations: 20         # Increasing this iterations might improve the rate of convergence, but consumes much GPU resource and cause topic delay
       max_solve_time_ms: 150.0       # per-solve time budget, 0 disables; timeout = failed solve [ms]
       temporal_consistency:
         # Track this candidate's own previous plan so consecutive outputs stay coherent.
