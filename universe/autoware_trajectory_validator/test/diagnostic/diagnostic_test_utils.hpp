@@ -96,8 +96,8 @@ inline TrajectoryValidatorDiagnostic make_diag(
   trajectory_validator_diagnostic::Params params;
   params.no_valid_trajectory_emergency_diag_status_name =
     no_valid_trajectory_emergency_diag_status_name;
-  auto diag_by_name =
-    build_diagnostic_interface_map(node, filter_map, no_valid_trajectory_emergency_diag_status_name);
+  auto diag_by_name = build_diagnostic_interface_map(
+    node, filter_map, no_valid_trajectory_emergency_diag_status_name);
   return {std::move(filter_map), params, active_filter_names, std::move(diag_by_name)};
 }
 

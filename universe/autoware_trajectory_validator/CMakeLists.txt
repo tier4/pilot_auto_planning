@@ -162,6 +162,13 @@ if(BUILD_TESTING)
     ${trajectory_validator_lib_target}
   )
 
+  ament_add_gtest(test_risk_action
+    test/detail/test_risk_action.cpp
+  )
+  target_link_libraries(test_risk_action
+    ${trajectory_validator_lib_target}
+  )
+
   ament_add_gtest(test_trajectory_validator
     test/detail/test_trajectory_validator.cpp
   )
