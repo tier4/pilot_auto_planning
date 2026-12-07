@@ -9,10 +9,28 @@ trajectory_validator_diagnostic:
       (from plugin->get_name()), action is one of none/comfortable/moderate/emergency, and
       diagnostic_name is the status name to publish when the action fires.
     read_only: true
-  no_candidates_diag_status_name:
+  no_valid_trajectory_moderate_diag_status_name:
     type: string
-    default_value: trajectory_validator_no_candidate_trajectory
+    default_value: trajectory_validator_no_valid_trajectory_moderate
     description: >-
-      Diagnostic status name published at ERROR when no candidate trajectory is available.
+      Diagnostic status name for the moderate tier, published at ERROR when no candidate
+      passes all active filters and the least-severe action is moderate.
       Set to an empty string to disable this status.
+    read_only: true
+  no_valid_trajectory_emergency_diag_status_name:
+    type: string
+    default_value: trajectory_validator_no_valid_trajectory_emergency
+    description: >-
+      Diagnostic status name for the emergency tier, published at ERROR when no candidate
+      trajectory is available or the no-valid state has escalated to emergency.
+      Set to an empty string to disable this status.
+    read_only: true
+  no_valid_trajectory_escalation_time_s:
+    type: double
+    default_value: 1.0
+    description: >-
+      Seconds the no-valid-trajectory state must persist before the moderate tier
+      escalates to the emergency tier. Zero escalates immediately.
+    validation:
+      gt_eq<>: [0.0]
     read_only: true

@@ -90,13 +90,14 @@ inline const DiagnosticStatus * find_status(
 
 inline TrajectoryValidatorDiagnostic make_diag(
   autoware::agnocast_wrapper::Node & node, FilterConfiguredActionsMap filter_map,
-  std::string no_candidates_diag_status_name,
+  std::string no_valid_trajectory_emergency_diag_status_name,
   const std::unordered_set<std::string> & active_filter_names = {})
 {
   trajectory_validator_diagnostic::Params params;
-  params.no_candidates_diag_status_name = no_candidates_diag_status_name;
+  params.no_valid_trajectory_emergency_diag_status_name =
+    no_valid_trajectory_emergency_diag_status_name;
   auto diag_by_name =
-    build_diagnostic_interface_map(node, filter_map, no_candidates_diag_status_name);
+    build_diagnostic_interface_map(node, filter_map, no_valid_trajectory_emergency_diag_status_name);
   return {std::move(filter_map), params, active_filter_names, std::move(diag_by_name)};
 }
 

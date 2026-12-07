@@ -5,4 +5,6 @@
       - trajectory_feasibility_filter:comfortable:trajectory_feasibility_filter_high_caution
       - crosswalk_filter:comfortable:trajectory_validator_crosswalk_filter_high_caution
       - crosswalk_filter:moderate:trajectory_validator_crosswalk_filter_danger
-    no_candidates_diag_status_name: trajectory_validator_no_candidate_trajectory
+    no_valid_trajectory_moderate_diag_status_name: trajectory_validator_no_valid_trajectory_moderate
+    no_valid_trajectory_emergency_diag_status_name: trajectory_validator_no_valid_trajectory_emergency
+    no_valid_trajectory_escalation_time_s: 1.0
