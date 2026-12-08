@@ -568,8 +568,7 @@ std::optional<CollisionPoint> ObstacleStop::check_pointcloud(
         transform_stamped = context_->tf_buffer.lookupTransform(
           "map", input.obstacle_pointcloud->header.frame_id, stamp);
       } catch (tf2::TransformException & e) {
-        RCLCPP_WARN(
-          get_logger(), "no transform found for pointcloud: %s", e.what());
+        RCLCPP_WARN(get_logger(), "no transform found for pointcloud: %s", e.what());
         pointcloud_cache_.reset();
         return std::nullopt;
       }
