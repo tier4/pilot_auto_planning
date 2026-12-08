@@ -56,8 +56,8 @@ TrajectoryOptimizer::TrajectoryOptimizer(
 
 OptimizationResult TrajectoryOptimizer::optimize(
   const Trajectory & raw_trajectory, const Odometry & ego_odometry,
-  const double current_steering_angle_rad, const size_t batch_index,
-  const std::optional<geometry_msgs::msg::Pose> & goal_pose)
+  const double current_steering_angle_rad, const double current_acceleration_mps2,
+  const size_t batch_index, const std::optional<geometry_msgs::msg::Pose> & goal_pose)
 {
   OptimizationResult result;
   result.trajectory = raw_trajectory;
@@ -78,8 +78,10 @@ OptimizationResult TrajectoryOptimizer::optimize(
 
   const double delta0 =
     std::clamp(current_steering_angle_rad, -max_steering_angle_rad_, max_steering_angle_rad_);
+  const double a0 = std::clamp(
+    current_acceleration_mps2, params_.min_acceleration_mps2, params_.max_acceleration_mps2);
 
-  const std::array<double, opt_nx> initial_state{0.0, 0.0, yaw0, v0, delta0};
+  const std::array<double, opt_nx> initial_state{0.0, 0.0, yaw0, v0, delta0, a0};
 
   // References for stages 1..N from the raw 80-point sequence (t = k * 0.1 s).
   // Yaw is unwrapped so the reference stays continuous across the +-pi boundary.
@@ -109,13 +111,24 @@ OptimizationResult TrajectoryOptimizer::optimize(
     }
     observed_goal_pose_ = goal_pose;
 
-    const auto & terminal = raw_trajectory.points[opt_horizon - 1].pose.position;
-    const double distance =
-      std::hypot(terminal.x - goal_pose->position.x, terminal.y - goal_pose->position.y);
-    if (!latched_goal_pose_ && distance <= params_.goal.snap_distance_m) {
-      latched_goal_pose_ = goal_pose;
-    } else if (latched_goal_pose_) {
-      latched_goal_pose_ = goal_pose;
+    const double ego_to_goal_m = std::hypot(
+      goal_pose->position.x - ego_pose.position.x, goal_pose->position.y - ego_pose.position.y);
+    const bool ego_too_far_from_goal =
+      params_.goal.unlatch_horizon_s > 0.0 &&
+      ego_to_goal_m >
+        params_.goal.unlatch_horizon_s *
+          std::max(std::abs(ego_odometry.twist.twist.linear.x), params_.goal.unlatch_min_speed_mps);
+    if (ego_too_far_from_goal) {
+      latched_goal_pose_.reset();
+    } else {
+      const auto & terminal = raw_trajectory.points[opt_horizon - 1].pose.position;
+      const double distance =
+        std::hypot(terminal.x - goal_pose->position.x, terminal.y - goal_pose->position.y);
+      if (!latched_goal_pose_ && distance <= params_.goal.snap_distance_m) {
+        latched_goal_pose_ = goal_pose;
+      } else if (latched_goal_pose_) {
+        latched_goal_pose_ = goal_pose;
+      }
     }
   }
 
@@ -132,21 +145,27 @@ OptimizationResult TrajectoryOptimizer::optimize(
   }
 
   // Warm start from the previous solution of this candidate, re-centered on the current
-  // ego position. Discarded when stale.
+  // ego position. Discarded when stale. A goal-snap latch mismatch must not wipe this
+  // memory: clearing it also drops temporal consistency for the following cycle.
   const rclcpp::Time stamp(raw_trajectory.header.stamp);
   const bool goal_active = goal_terminal_reference.has_value();
+  result.goal_snap_active = goal_active;
   SolverSolution warm_start;
   const SolverSolution * warm_start_ptr = nullptr;
+  bool temporal_goal_compatible = true;
   auto & previous = previous_solutions_[batch_index];
   if (previous.has_value()) {
     const double age_s = (stamp - previous->stamp).seconds();
-    if (age_s >= 0.0 && age_s <= max_warm_start_age_s && previous->goal_active == goal_active) {
+    if (age_s >= 0.0 && age_s <= max_warm_start_age_s) {
       warm_start = previous->solution;
       for (auto & state : warm_start.states) {
         state[0] -= base_x;
         state[1] -= base_y;
       }
       warm_start_ptr = &warm_start;
+      if (previous->goal_active != goal_active) {
+        temporal_goal_compatible = false;
+      }
     } else {
       previous.reset();
     }
@@ -155,12 +174,14 @@ OptimizationResult TrajectoryOptimizer::optimize(
   // Temporal consistency reference: the previous plan of this candidate, resampled onto the
   // absolute times of this cycle's stages. Current stage k sits at t_now + k * dt, which in
   // the previous plan is index k + (t_now - t_prev) / dt, so the whole plan is shifted by
-  // the elapsed interval and interpolated. It is available under exactly the conditions that
-  // make the previous solution usable as a warm start, and `warm_start` is already
-  // re-centered on the current ego position, so it shares the solver's frame.
+  // the elapsed interval and interpolated. `warm_start` is already re-centered on the
+  // current ego position, so it shares the solver's frame. Skipped on a goal-snap latch
+  // mismatch so a latched terminal does not keep pulling after unlatch.
   std::array<StageTemporalReference, opt_horizon> temporal_references;
   const std::array<StageTemporalReference, opt_horizon> * temporal_references_ptr = nullptr;
-  if (params_.temporal_consistency.enable && warm_start_ptr != nullptr) {
+  result.temporal_applied = false;
+  if (
+    params_.temporal_consistency.enable && warm_start_ptr != nullptr && temporal_goal_compatible) {
     const double stage_shift = std::max(0.0, (stamp - previous->stamp).seconds() / opt_dt_s);
     for (size_t k = 0; k < opt_horizon; ++k) {
       // Beyond the end of the previous horizon there is nothing left to be consistent with,
@@ -186,6 +207,7 @@ OptimizationResult TrajectoryOptimizer::optimize(
       ref.velocity = interpolate(from[3], to[3]);
     }
     temporal_references_ptr = &temporal_references;
+    result.temporal_applied = true;
   }
 
   SolverSolution solution = solver_->solve(
@@ -216,10 +238,10 @@ OptimizationResult TrajectoryOptimizer::optimize(
     point.pose.position.z = raw_trajectory.points[i - 1].pose.position.z;
     point.pose.orientation =
       autoware_utils::create_quaternion_from_yaw(autoware_utils::normalize_radian(state[2]));
-    point.longitudinal_velocity_mps = static_cast<float>(state[3]);
-    point.front_wheel_angle_rad = static_cast<float>(state[4]);
-    point.acceleration_mps2 = (i < opt_horizon) ? static_cast<float>(solution.inputs[i][0]) : 0.0F;
-    point.heading_rate_rps = static_cast<float>(state[3] * std::tan(state[4]) / wheelbase_m_);
+    point.longitudinal_velocity_mps = static_cast<float>(state[kV]);
+    point.front_wheel_angle_rad = static_cast<float>(state[kDelta]);
+    point.acceleration_mps2 = static_cast<float>(state[kA]);
+    point.heading_rate_rps = static_cast<float>(state[kV] * std::tan(state[kDelta]) / wheelbase_m_);
     optimized.points.push_back(point);
   }
   result.trajectory = std::move(optimized);
