@@ -142,15 +142,58 @@ TEST(ShiftPathPoints, MovesTheSamplesAlongTheNormalAndTurnsTheHeadings)
   const std::vector<double> ss{10.0, 11.0, 12.0, 13.0};
   const std::vector<double> offsets{0.0, 0.5, 1.0, 1.0};  // positive = left = +y
   const auto shifted = shift_path_points(*path, ss, offsets);
-  ASSERT_EQ(shifted.size(), 10 + ss.size());
-  EXPECT_DOUBLE_EQ(shifted[9].point.pose.position.x, 9.0);  // kept as it was
-  EXPECT_NEAR(shifted[11].point.pose.position.x, 11.0, 1.0e-9);
-  EXPECT_NEAR(shifted[11].point.pose.position.y, 0.5, 1.0e-9);
-  EXPECT_NEAR(shifted[13].point.pose.position.y, 1.0, 1.0e-9);
-  // The heading at a sample is the chord between its neighbors
+  ASSERT_EQ(shifted.size(), ss.size());
+  EXPECT_NEAR(shifted[1].point.pose.position.x, 11.0, 1.0e-9);
+  EXPECT_NEAR(shifted[1].point.pose.position.y, 0.5, 1.0e-9);
+  EXPECT_NEAR(shifted[3].point.pose.position.y, 1.0, 1.0e-9);
+  // The heading at a sample is the chord between its neighbors, the first keeps the centerline's
+  EXPECT_NEAR(autoware_utils_geometry::get_rpy(shifted[0].point.pose).z, 0.0, 1.0e-9);
   EXPECT_NEAR(
-    autoware_utils_geometry::get_rpy(shifted[11].point.pose).z, std::atan2(1.0, 2.0), 1.0e-9);
-  EXPECT_NEAR(autoware_utils_geometry::get_rpy(shifted[13].point.pose).z, 0.0, 1.0e-9);
+    autoware_utils_geometry::get_rpy(shifted[1].point.pose).z, std::atan2(1.0, 2.0), 1.0e-9);
+  EXPECT_NEAR(autoware_utils_geometry::get_rpy(shifted[3].point.pose).z, 0.0, 1.0e-9);
+}
+
+TEST(PointsOnArc, LieOnTheArcInTheOrderOfTravel)
+{
+  constexpr double x = 10.0;
+  constexpr double y = 0.5;
+  constexpr double yaw = 0.2;
+  constexpr std::size_t count = 4;
+  PathPointWithLaneId start;
+  start.point.pose.position.x = x;
+  start.point.pose.position.y = y;
+  start.point.pose.position.z = 3.0;
+  start.point.pose.orientation = autoware_utils_geometry::create_quaternion_from_yaw(yaw);
+  start.lane_ids = {7};
+  for (const double curvature : {0.0, 0.1, -0.1}) {
+    for (const double interval : {1.5, -1.5}) {
+      const auto points = points_on_arc(start, curvature, interval, count);
+      ASSERT_EQ(points.size(), count);
+      for (std::size_t j = 0; j < count; ++j) {
+        const double k = static_cast<double>(interval > 0.0 ? j + 1 : count - j);
+        const double u = k * interval;
+        const auto & p = points[j].point.pose;
+        // On the straight line or circle through (x, y) tangent to yaw, u along it
+        if (curvature == 0.0) {
+          EXPECT_NEAR(p.position.x, x + u * std::cos(yaw), 1.0e-9);
+          EXPECT_NEAR(p.position.y, y + u * std::sin(yaw), 1.0e-9);
+        } else {
+          const double cx = x - std::sin(yaw) / curvature;
+          const double cy = y + std::cos(yaw) / curvature;
+          EXPECT_NEAR(
+            std::hypot(p.position.x - cx, p.position.y - cy), 1.0 / std::abs(curvature), 1.0e-9);
+          EXPECT_NEAR(
+            std::hypot(p.position.x - x, p.position.y - y),
+            2.0 * std::abs(std::sin(0.5 * curvature * u) / curvature), 1.0e-9);
+          EXPECT_GT(
+            u * ((p.position.x - x) * std::cos(yaw) + (p.position.y - y) * std::sin(yaw)), 0.0);
+        }
+        EXPECT_NEAR(autoware_utils_geometry::get_rpy(p).z, yaw + curvature * u, 1.0e-9);
+        EXPECT_DOUBLE_EQ(p.position.z, start.point.pose.position.z);
+        EXPECT_EQ(points[j].lane_ids, start.lane_ids);
+      }
+    }
+  }
 }
 
 }  // namespace autoware::safety_planner
