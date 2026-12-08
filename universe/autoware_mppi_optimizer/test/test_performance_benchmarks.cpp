@@ -250,11 +250,6 @@ Json phaseJson(const FirstOrderDubinsMppiPerformanceReport & report)
   return phases;
 }
 
-float resolvedLongitudinalMargin(float lateral, float longitudinal)
-{
-  return longitudinal < 0.0F ? lateral : longitudinal;
-}
-
 class MppiPerformanceBenchmark : public ::testing::Test
 {
 protected:
@@ -319,7 +314,7 @@ protected:
   {
     Scene scene;
     scene.objects = makeObstacles(
-      count, profile_.vehicle.ego_width * 0.5 + profile_.cost.obstacle_safe_margin_lateral + 1.5);
+      count, profile_.vehicle.ego_width * 0.5 + profile_.cost.obstacle_safe_margin + 1.5);
     return scene;
   }
 
@@ -328,7 +323,7 @@ protected:
     Scene scene;
     scene.objects = makeMovingObstacles(
       count,
-      profile_.vehicle.ego_width * 0.5 + profile_.cost.obstacle_safe_margin_lateral + 0.9 + 1.5);
+      profile_.vehicle.ego_width * 0.5 + profile_.cost.obstacle_safe_margin + 0.9 + 1.5);
     scene.change = SceneChange::object_motion;
     return scene;
   }
@@ -352,22 +347,16 @@ protected:
     }
     interface_->setPreferredLaneCenterTextureEnabled(!base.exact_centerline);
     profile_.description["preferred_lane_center_texture_enabled"] = !base.exact_centerline;
-    const ObstacleMargin hard_obstacle_margin{
-      profile_.cost.obstacle_collision_margin_lateral,
-      resolvedLongitudinalMargin(
-        profile_.cost.obstacle_collision_margin_lateral,
-        profile_.cost.obstacle_collision_margin_longitudinal)};
-    const ObstacleMargin soft_obstacle_margin{
-      profile_.cost.obstacle_safe_margin_lateral,
-      resolvedLongitudinalMargin(
-        profile_.cost.obstacle_safe_margin_lateral,
-        profile_.cost.obstacle_safe_margin_longitudinal)};
+    const float hard_obstacle_margin = profile_.cost.obstacle_collision_margin;
+    const float soft_obstacle_margin =
+      profile_.cost.obstacle_collision_margin + profile_.cost.obstacle_safe_margin;
     const auto hard_input = checkInputTrajectoryCollisions(
       base.trajectory, base.objects, base.borders, profile_.vehicle, hard_obstacle_margin,
       profile_.cost.road_border_collision_margin, {true, true});
     const auto soft_input = checkInputTrajectoryCollisions(
       base.trajectory, base.objects, base.borders, profile_.vehicle, soft_obstacle_margin,
-      profile_.cost.road_border_safe_margin, {true, true});
+      profile_.cost.road_border_collision_margin + profile_.cost.road_border_safe_margin,
+      {true, true});
     if (base.reference_issue == ReferenceIssue::static_collision) {
       ASSERT_TRUE(hard_input.static_object);
     }
@@ -761,7 +750,7 @@ TEST_F(MppiPerformanceBenchmark, StaticObstacleReferenceCollision)
   pose.position.x = 8.0;
   // A shallow hard-margin overlap, leaving a feasible lateral correction within the corridor.
   pose.position.y =
-    profile_.vehicle.ego_width * 0.5 + 0.4 + profile_.cost.obstacle_collision_margin_lateral - 0.05;
+    profile_.vehicle.ego_width * 0.5 + 0.4 + profile_.cost.obstacle_collision_margin - 0.05;
   scene.reference_issue = ReferenceIssue::static_collision;
   runBenchmark(scene);
 }

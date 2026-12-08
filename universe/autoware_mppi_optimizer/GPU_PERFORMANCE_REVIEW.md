@@ -2097,17 +2097,17 @@ target compatibility evidence.
 
 ### 1. Reduce repeated analytical obstacle work
 
-Source: [soft obstacle cost](include/mppi/cost_functions/dubins/first_order_dubins_bicycle_cost.cu),
-particularly `softViolationToClosestObstacleAnalytical`. The distance texture does not replace
-this anisotropic soft-penalty calculation. The existing exact-axis cache serves exact collision
-geometry; it does not eliminate the repeated trigonometry in this soft loop.
+Source: [obstacle distance evaluation](include/mppi/cost_functions/dubins/first_order_dubins_bicycle_cost.cu),
+particularly `distanceToClosestObstacleAnalyticalFallback`. The distance texture handles in-grid
+queries, while out-of-grid queries evaluate the four-circle clearance analytically. The exact-axis
+cache serves collision geometry; it does not remove repeated transforms from that fallback.
 
 1. Attribute `StaticObstacles64Cached` cost time with Nsight Systems and then Nsight Compute.
    Compare 16 versus 64 obstacles; inspect instruction mix, special-function activity, divergence,
    memory transactions and source-correlated local traffic.
 2. If repeated transforms dominate, precompute obstacle/timestep orientation and other invariant
-   coefficients once per scene update. Reuse a cache only if it reproduces the required arithmetic:
-   exact-axis `cosf/sinf` values are not automatically interchangeable with soft-loop `__sincosf`.
+   coefficients once per scene update. Reuse a cache only if it reproduces the fallback arithmetic:
+   exact-axis `cosf/sinf` values are not automatically interchangeable with its `__sincosf`.
    Include added upload/cache generation in changing-scene latency.
 3. If many obstacles contribute exactly zero, derive a conservative rejection bound before the
    four-circle evaluation. Start with a cheap bound; add spatial candidate lists or a hierarchy

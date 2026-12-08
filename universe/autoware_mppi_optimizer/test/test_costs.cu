@@ -1186,8 +1186,7 @@ TEST_F(GpuCostEvaluation, CachedObstacleAxesPreserveExactIntersectionsAndFirstIn
   ObstacleAxesTestStream stream;
   Cost target(stream.stream);
   auto p = disabledParams();
-  p.obstacle_collision_margin_lateral = 0.125F;
-  p.obstacle_collision_margin_longitudinal = 0.125F;
+  p.obstacle_collision_margin = 0.125F;
   target.setParams(p);
   constexpr int count = Cost::kMaxObstacles;
   std::vector<float> x(count * H), y(count * H), yaw(count * H);
