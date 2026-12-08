@@ -172,18 +172,9 @@ inline Profile loadProfile(const Settings & settings)
   scalar(node, "lateral_acceleration_coeff", cost.lateral_acceleration_coeff, cost_json, true);
   scalar(node, "lateral_jerk_coeff", cost.lateral_jerk_coeff, cost_json, true);
   scalar(node, "longitudinal_jerk_coeff", cost.longitudinal_jerk_coeff, cost_json, true);
-  scalar(
-    node, "obstacle_collision_margin_lateral", cost.obstacle_collision_margin_lateral, cost_json,
-    true);
-  scalar(
-    node, "obstacle_collision_margin_longitudinal", cost.obstacle_collision_margin_longitudinal,
-    cost_json, true);
+  scalar(node, "obstacle_collision_margin", cost.obstacle_collision_margin, cost_json, true);
   scalar(node, "road_border_collision_margin", cost.road_border_collision_margin, cost_json, true);
-  scalar(
-    node, "obstacle_safe_margin_lateral", cost.obstacle_safe_margin_lateral, cost_json, true);
-  scalar(
-    node, "obstacle_safe_margin_longitudinal", cost.obstacle_safe_margin_longitudinal, cost_json,
-    true);
+  scalar(node, "obstacle_safe_margin", cost.obstacle_safe_margin, cost_json, true);
   scalar(node, "obstacle_barrier_weight", cost.obstacle_barrier_weight, cost_json, false);
   scalar(node, "vegetation_collision_margin", cost.vegetation_collision_margin, cost_json, true);
   scalar(node, "vegetation_safe_margin", cost.vegetation_safe_margin, cost_json, true);
@@ -196,13 +187,8 @@ inline Profile loadProfile(const Settings & settings)
   scalar(
     node, "enable_debug_trajectory_log", runtime.enable_debug_trajectory_log, runtime_json, false);
   scalar(
-    node, "enable_static_costmap_debug", runtime.enable_static_costmap_debug, runtime_json,
-    false);
-  scalar(
-    node, "enable_obstacle_costmap_debug", runtime.enable_obstacle_costmap_debug, runtime_json,
-    false);
-  scalar(
-    node, "obstacle_costmap_time_step", runtime.obstacle_costmap_time_step, runtime_json, false);
+    node, "enable_distance_map_texture_debug", runtime.enable_distance_map_texture_debug,
+    runtime_json, false);
   scalar(
     node, "enable_iteration_rollout_debug", runtime.enable_iteration_rollout_debug, runtime_json,
     false);
@@ -292,15 +278,14 @@ inline Profile loadProfile(const Settings & settings)
   // Repeat snapshots without accumulating assumed actuator commands from unapplied outputs.
   // RNG and cycle-level ESS adaptation persist; parameter resets are excluded from warm timing.
   runtime.enable_debug_trajectory_log = false;
-  runtime.enable_static_costmap_debug = false;
-  runtime.enable_obstacle_costmap_debug = false;
+  runtime.enable_distance_map_texture_debug = false;
   runtime.enable_iteration_rollout_debug = false;
   runtime.force_cold_start_each_step = false;
   runtime.use_last_control_as_nominal = false;
   runtime.skip_if_invalid = true;
   for (const char * key :
-       {"enable_debug_trajectory_log", "enable_static_costmap_debug",
-        "enable_obstacle_costmap_debug", "enable_iteration_rollout_debug",
+       {"enable_debug_trajectory_log", "enable_distance_map_texture_debug",
+        "enable_iteration_rollout_debug",
         "force_cold_start_each_step", "use_last_control_as_nominal"}) {
     runtime_json[key] = false;
   }

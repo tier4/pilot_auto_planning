@@ -2097,10 +2097,10 @@ target compatibility evidence.
 
 ### 1. Reduce repeated analytical obstacle work
 
-Source: [soft obstacle cost](include/mppi/cost_functions/dubins/first_order_dubins_bicycle_cost.cu),
-particularly `softViolationToClosestObstacleAnalytical`. The distance texture does not replace
-this anisotropic soft-penalty calculation. The existing exact-axis cache serves exact collision
-geometry; it does not eliminate the repeated trigonometry in this soft loop.
+Source: [obstacle distance and cost](include/mppi/cost_functions/dubins/first_order_dubins_bicycle_cost.cu),
+particularly `distanceToClosestObstacleAnalyticalFallback`. The distance texture screens many
+queries, but out-of-grid queries still scan obstacle geometry. The existing exact-axis cache serves
+collision checks; it does not eliminate trigonometry in the analytical distance loop.
 
 1. Attribute `StaticObstacles64Cached` cost time with Nsight Systems and then Nsight Compute.
    Compare 16 versus 64 obstacles; inspect instruction mix, special-function activity, divergence,
