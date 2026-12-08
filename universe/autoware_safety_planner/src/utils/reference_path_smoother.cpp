@@ -28,6 +28,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <utility>
@@ -170,8 +171,18 @@ std::optional<std::vector<double>> optimize_goal_shift(
   const double ds, const double max_curvature, const std::vector<double> & lower_bound,
   const std::vector<double> & upper_bound, const double deviation_weight, const bool hold_end,
   const std::vector<double> & previous, const double previous_weight,
-  const std::optional<double> start_curvature, const double max_curvature_rate)
+  const std::optional<double> start_curvature, const double max_curvature_rate,
+  LateralOptimizationDiagnostics * diagnostics)
 {
+  LateralOptimizationDiagnostics unused;
+  LateralOptimizationDiagnostics & report = diagnostics ? *diagnostics : unused;
+  report = LateralOptimizationDiagnostics{};
+  const auto fail =
+    [&](const LateralOptimizationStatus status) -> std::optional<std::vector<double>> {
+    report.status = status;
+    return std::nullopt;
+  };
+
   //! The curvature of the offset path is nonlinear in l through 1 - k_ref l and l'; both are
   //! frozen at the profile of the previous pass and the QP re-run. k_ref * l reaches ~1 on the
   //! tight lanelets this is for, so linearizing those terms away is not enough
@@ -182,7 +193,8 @@ std::optional<std::vector<double>> optimize_goal_shift(
 
   const auto n = nominal.size();
   if (n < 4) {
-    return std::nullopt;  // the end conditions leave nothing to optimize
+    return fail(
+      LateralOptimizationStatus::TOO_SHORT);  // the end conditions leave nothing to optimize
   }
   const int ni = static_cast<int>(n);
 
@@ -290,7 +302,7 @@ std::optional<std::vector<double>> optimize_goal_shift(
 
     for (std::size_t row = 0; row < lower.size(); ++row) {
       if (!(lower[row] <= upper[row])) {
-        return std::nullopt;
+        return fail(LateralOptimizationStatus::BOUNDS_INVERTED);
       }
     }
 
@@ -301,15 +313,16 @@ std::optional<std::vector<double>> optimize_goal_shift(
       solver.setWarmStart(profile, dual);
     }
     const auto result = solver.optimize();
+    report.osqp_status = static_cast<std::int32_t>(result.solution_status);
     if (
       result.solution_status != OSQP_SOLVED ||
       static_cast<int>(result.primal_solution.size()) != ni) {
-      return std::nullopt;
+      return fail(LateralOptimizationStatus::OSQP_FAILED);
     }
     double change = 0.0;
     for (std::size_t i = 0; i < n; ++i) {
       if (!std::isfinite(result.primal_solution[i])) {
-        return std::nullopt;
+        return fail(LateralOptimizationStatus::NON_FINITE);
       }
       change = std::max(change, std::abs(result.primal_solution[i] - profile[i]));
     }
