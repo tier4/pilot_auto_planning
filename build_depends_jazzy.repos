@@ -3,7 +3,8 @@ repositories:
   autoware/common:
     type: git
     url: https://github.com/tier4/pilot_auto_common.git
-    version: a2daddaf7514e01a857f49bb1609b28a2ef17414 # com2.2-alpha
+    # cspell:disable-next-line
+    version: exp/plancont/2026-12-10
   autoware/autoware_cmake:
     type: git
     url: https://github.com/autowarefoundation/autoware_cmake.git
