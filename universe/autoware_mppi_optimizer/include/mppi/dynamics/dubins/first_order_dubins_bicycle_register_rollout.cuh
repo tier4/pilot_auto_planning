@@ -13,6 +13,8 @@
 //
 // Included by the interface translation unit after the model and sampler headers (the model's
 // helpers live in an anonymous namespace of first_order_dubins_bicycle.cu).
+#include "autoware/mppi_optimizer/detail/trajectory_utils.hpp"
+
 #include <mppi/core/mppi_common.cuh>
 #include <mppi/cost_functions/dubins/first_order_dubins_bicycle_cost.cuh>
 #include <mppi/dynamics/dubins/first_order_dubins_bicycle.cuh>
@@ -183,8 +185,9 @@ struct CustomRolloutDynamics<
   }
 };
 
-template <int T>
-struct CompactCostOutputs<FirstOrderDubinsBicycleCost<T>>
+template <>
+struct CompactCostOutputs<
+  FirstOrderDubinsBicycleCost<autoware::mppi_optimizer::detail::kMppiHorizon>>
 {
   static constexpr int kWords = mppi_compact_outputs::kWords;
   __device__ static void expand(const float * w, float * y) { mppi_compact_outputs::expand(w, y); }
