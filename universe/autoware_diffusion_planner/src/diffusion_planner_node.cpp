@@ -150,9 +150,15 @@ DiffusionPlanner::DiffusionPlanner(const rclcpp::NodeOptions & options)
     }
   }
 
-  timer_ = autoware::agnocast_wrapper::create_timer(
-    this, get_clock(), rclcpp::Rate(params_.planning_frequency_hz).period(),
-    std::bind(&DiffusionPlanner::on_timer, this));
+  if (this->declare_parameter<bool>("plan_on_timer", true)) {
+    timer_ = autoware::agnocast_wrapper::create_timer(
+      this, get_clock(), rclcpp::Rate(params_.planning_frequency_hz).period(),
+      std::bind(&DiffusionPlanner::on_timer, this));
+  } else {
+    sub_planning_trigger_ = create_subscription<TrackedObjects>(
+      "~/input/tracked_objects", rclcpp::QoS{1},
+      [this](const AUTOWARE_MESSAGE_CONST_SHARED_PTR(TrackedObjects) &) { on_timer(); });
+  }
 
   sub_map_ = create_subscription<HADMapBin>(
     "~/input/vector_map", rclcpp::QoS{1}.transient_local(),
