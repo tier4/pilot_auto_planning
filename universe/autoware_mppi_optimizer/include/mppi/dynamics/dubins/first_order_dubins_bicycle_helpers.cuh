@@ -251,4 +251,41 @@ __host__ __device__ void transitionRates(
     (control[static_cast<int>(C::STEER_CMD)] - state[static_cast<int>(S::PREVIOUS_STEER_CMD)]) *
     inv_dt;
 }
+
+/** Euler step of state component i, then that component's limit (updateState). */
+__host__ __device__ __forceinline__ float integrateStateComponent(
+  const FirstOrderDubinsBicycleParams & p, const int i, const float state, const float state_der,
+  const float dt)
+{
+  float next = state + state_der * dt;
+  if (i == static_cast<int>(S::VEL_X) && p.prevent_reverse_velocity) {
+    next = fmaxf(next, 0.0F);
+  }
+  if (i == static_cast<int>(S::YAW)) {
+    next = angle_utils::normalizeAngle(next);
+  }
+  if (i == static_cast<int>(S::STEER_ANGLE)) {
+    next = fmaxf(fminf(next, p.max_steer_angle), -p.max_steer_angle);
+  }
+  if (i == static_cast<int>(S::ACCELERATION)) {
+    next = fmaxf(fminf(next, p.max_accel), p.min_accel);
+  }
+  return next;
+}
+
+/** prevent_reverse_velocity: limit the acceleration command so that it cannot reverse the vehicle.
+ */
+__host__ __device__ __forceinline__ void preventReverseCommand(
+  const FirstOrderDubinsBicycleParams & p, const float * state, float * control)
+{
+  if (!p.prevent_reverse_velocity) return;
+  const int acceleration_idx = static_cast<int>(C::ACCELERATION_CMD);
+  const float velocity = state[static_cast<int>(S::VEL_X)];
+  const float acceleration_command = control[acceleration_idx];
+  if (
+    velocity >= 0.0F &&
+    velocity + acceleration_command * FirstOrderDubinsBicycleParams::kControlDt < 0.0F) {
+    control[acceleration_idx] = -velocity / FirstOrderDubinsBicycleParams::kControlDt;
+  }
+}
 }  // namespace
