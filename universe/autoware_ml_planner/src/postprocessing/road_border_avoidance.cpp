@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <utility>
@@ -29,6 +30,7 @@
 namespace autoware::ml_planner::postprocess
 {
 namespace bg = boost::geometry;
+namespace bgi = boost::geometry::index;
 using autoware_utils_geometry::Box2d;
 using autoware_utils_geometry::LinearRing2d;
 using autoware_utils_geometry::LineString2d;
@@ -82,11 +84,18 @@ NearestPoint nearest_point_on_border(const RoadBorder & border, const Point2d & 
   return nearest;
 }
 
-// The box checks below only skip a boost::geometry call whose result is certain: boxes farther
-// apart than this cannot intersect, and a box farther than radius + this is beyond the radius.
-// The margin is far above boost's floating-point tolerance at map coordinates (~1e-9 m), so
-// touching and at-radius cases always go to the exact test.
+// The box checks and R-tree queries below only skip a boost::geometry call whose result is
+// certain: boxes farther apart than this cannot intersect, and a box farther than radius + this is
+// beyond the radius. The margin is far above boost's floating-point tolerance at map coordinates
+// (~1e-9 m), so touching and at-radius cases always go to the exact test.
 constexpr double k_prefilter_margin_m = 1e-3;
+
+Box2d get_square_box(const Point2d & center, const double half_width)
+{
+  return Box2d{
+    Point2d(center.x() - half_width, center.y() - half_width),
+    Point2d(center.x() + half_width, center.y() + half_width)};
+}
 
 /// Box around the footprint, grown by the margin: a border box disjoint from it is more than the
 /// margin away from the footprint.
@@ -184,6 +193,9 @@ RoadBorderAvoidance::RoadBorderAvoidance(
   const autoware::vehicle_info_utils::VehicleInfo & vehicle_info)
 : params_(params), base_footprint_(vehicle_info.createFootprint(params.footprint_margin_m))
 {
+  for (const auto & corner : base_footprint_) {
+    footprint_radius_m_ = std::max(footprint_radius_m_, corner.norm());
+  }
 }
 
 void RoadBorderAvoidance::set_map(const lanelet::LaneletMap & lanelet_map)
@@ -224,6 +236,12 @@ void RoadBorderAvoidance::set_road_borders(std::vector<RoadBorder> road_borders)
   for (const auto & border : road_borders_) {
     road_border_boxes_.push_back(bg::return_envelope<Box2d>(border.line));
   }
+  std::vector<IndexedBox> indexed_boxes;
+  indexed_boxes.reserve(road_border_boxes_.size());
+  for (size_t i = 0; i < road_border_boxes_.size(); ++i) {
+    indexed_boxes.emplace_back(road_border_boxes_[i], i);
+  }
+  road_border_index_ = decltype(road_border_index_)(indexed_boxes);
 }
 
 void RoadBorderAvoidance::set_road_borders(const std::vector<LineString2d> & road_borders)
@@ -247,21 +265,32 @@ RoadBorderAvoidanceResult RoadBorderAvoidance::adjust(
 
   // Pre-filter borders reachable within the horizon.
   const Point2d ego_point(ego_pose.position.x, ego_pose.position.y);
-  std::vector<const RoadBorder *> nearby_borders;
+  std::vector<char> is_nearby(road_borders_.size(), 0);
+  bool any_nearby = false;
+  std::vector<IndexedBox> found;
+  road_border_index_.query(
+    bgi::intersects(get_square_box(ego_point, params_.search_radius_m + k_prefilter_margin_m)),
+    std::back_inserter(found));
   const double skip_sq_dist = std::pow(params_.search_radius_m + k_prefilter_margin_m, 2);
-  for (size_t i = 0; i < road_borders_.size(); ++i) {
-    const RoadBorder & border = road_borders_[i];
+  for (const auto & [box, index] : found) {
     // The segment lies inside its box, so it is beyond the radius too: skip bg::distance.
-    if (bg::comparable_distance(ego_point, road_border_boxes_[i]) > skip_sq_dist) {
+    if (bg::comparable_distance(ego_point, box) > skip_sq_dist) {
       continue;
     }
-    if (bg::distance(ego_point, border.line) <= params_.search_radius_m) {
-      nearby_borders.push_back(&border);
+    if (bg::distance(ego_point, road_borders_[index].line) <= params_.search_radius_m) {
+      is_nearby[index] = 1;
+      any_nearby = true;
     }
   }
-  if (nearby_borders.empty()) {
+  if (!any_nearby) {
     return result;
   }
+
+  // Around a trajectory point, the borders that a probed footprint can touch or that the height
+  // tracking can follow.
+  const double point_query_half_width =
+    std::max(k_height_tracking_distance_m, footprint_radius_m_ + params_.max_lateral_shift_m) +
+    k_prefilter_margin_m;
 
   // Borders at the height of the current trajectory point (updated per point).
   std::vector<const RoadBorder *> same_level_borders;
@@ -291,10 +320,23 @@ RoadBorderAvoidanceResult RoadBorderAvoidance::adjust(
     const double raw_x = point.pose.position.x;
     const double raw_y = point.pose.position.y;
 
+    found.clear();
+    road_border_index_.query(
+      bgi::intersects(get_square_box(Point2d(raw_x, raw_y), point_query_half_width)),
+      std::back_inserter(found));
+    // In map order, so that ties between equally near borders resolve as in a scan of all borders.
+    std::sort(found.begin(), found.end(), [](const IndexedBox & lhs, const IndexedBox & rhs) {
+      return lhs.second < rhs.second;
+    });
+
     // Keep only borders on the same level and let the reference height follow the nearest one.
     same_level_borders.clear();
     NearestPoint nearest_same_level;
-    for (const RoadBorder * border : nearby_borders) {
+    for (const IndexedBox & entry : found) {
+      if (!is_nearby[entry.second]) {
+        continue;
+      }
+      const RoadBorder * border = &road_borders_[entry.second];
       const NearestPoint nearest = nearest_point_on_border(*border, Point2d(raw_x, raw_y));
       if (std::abs(nearest.z - reference_z) > k_max_height_difference_m) {
         continue;
