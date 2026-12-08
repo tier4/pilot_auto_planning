@@ -159,7 +159,7 @@ __global__ void generateNearestSegmentMapKernel(
     path_nonfinite =
       path_nonfinite || !isfinite(x0) || !isfinite(y0) || !isfinite(x1) || !isfinite(y1);
   }
-  if (__syncthreads_or(path_nonfinite)) range_output = nullptr;
+  const bool path_has_nonfinite = __syncthreads_or(path_nonfinite);
 
   for (int gy = static_cast<int>(blockIdx.y * blockDim.y + threadIdx.y); gy < grid.height;
        gy += static_cast<int>(blockDim.y * gridDim.y)) {
@@ -184,7 +184,10 @@ __global__ void generateNearestSegmentMapKernel(
         }
       }
       surf2Dwrite(best_segment, output, gx * static_cast<int>(sizeof(NearestSegmentIndex)), gy);
-      if (range_output != nullptr) {
+      if (range_output != nullptr && path_has_nonfinite) {
+        // Invalidate any ranges left by a previous, finite path.
+        range_output[gy * grid.width + gx] = 0U;
+      } else if (range_output != nullptr) {
         // Every point in the texel is within h of its center. All possible nearest segments at
         // that point are within d(center, nearest) + 2h, including a floating-point margin.
         const float h = 0.70711F * grid.resolution * 1.01F;
