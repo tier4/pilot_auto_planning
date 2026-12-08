@@ -10,7 +10,6 @@
 #include <mppi/cost_functions/cost.cuh>
 #include <mppi/cost_functions/dubins/distance_map_texture.cuh>
 #include <mppi/cost_functions/dubins/first_order_dubins_bicycle_kinematic_limits.cuh>
-#include <mppi/cost_functions/obstacle_margin_profile.cuh>
 #include <mppi/cost_functions/path_tracking_geometry.cuh>
 #include <mppi/cost_functions/sat.cuh>
 #include <mppi/dynamics/dubins/first_order_dubins_bicycle.cuh>

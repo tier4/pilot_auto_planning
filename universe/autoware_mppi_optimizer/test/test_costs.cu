@@ -886,11 +886,10 @@ __device__ __noinline__ bool legacyObstacleIntersection(
   const float ego_cos = cosf(probe.yaw);
   const float ego_sin = sinf(probe.yaw);
   const auto p = cost->getParams();
-  const auto margins = p.obstacleMarginProfile();
   const float ego_cx = probe.x + p.ego_axle_to_box_center * ego_cos;
   const float ego_cy = probe.y + p.ego_axle_to_box_center * ego_sin;
-  const float ego_hl = p.ego_length * 0.5F + margins.collision_ego_margin;
-  const float ego_hw = p.ego_width * 0.5F + margins.collision_ego_margin;
+  const float ego_hl = p.ego_length * 0.5F + p.obstacle_collision_margin;
+  const float ego_hw = p.ego_width * 0.5F + p.obstacle_collision_margin;
   const auto & data = cost->runtimeData();
   const int count = mppi::memory::loadReadOnly(&data.num_obstacles_);
 #pragma unroll
@@ -903,8 +902,8 @@ __device__ __noinline__ bool legacyObstacleIntersection(
           ego_cx, ego_cy, ego_cos, ego_sin, ego_hl, ego_hw,
           mppi::memory::loadReadOnly(&data.obs_x_[i][t]),
           mppi::memory::loadReadOnly(&data.obs_y_[i][t]), obs_cos, obs_sin,
-          mppi::memory::loadReadOnly(&data.obs_half_length_[i]) + margins.collision_extra_length,
-          mppi::memory::loadReadOnly(&data.obs_half_width_[i]) + margins.collision_extra_width)) {
+          mppi::memory::loadReadOnly(&data.obs_half_length_[i]),
+          mppi::memory::loadReadOnly(&data.obs_half_width_[i]))) {
       *intersecting_obstacle = i;
       return true;
     }
