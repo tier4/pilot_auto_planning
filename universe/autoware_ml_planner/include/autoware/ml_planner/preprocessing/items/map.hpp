@@ -16,7 +16,6 @@
 #define AUTOWARE__ML_PLANNER__PREPROCESSING__ITEMS__MAP_HPP_
 
 #include "autoware/ml_planner/preprocessing/items/traffic_signals.hpp"
-#include "autoware/traffic_light_utils/traffic_light_utils.hpp"
 
 #include <Eigen/Core>
 #include <xtensor/xarray.hpp>
