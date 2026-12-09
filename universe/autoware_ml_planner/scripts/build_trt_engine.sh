@@ -200,7 +200,7 @@ import onnx
 model = onnx.load(sys.argv[1], load_external_data=False)
 batch = int(sys.argv[2])
 initializers = {i.name for i in model.graph.initializer}
-mins, maxs = [], []
+min_shapes, max_shapes = [], []
 for inp in model.graph.input:
     if inp.name in initializers:
         continue
@@ -210,11 +210,11 @@ for inp in model.graph.input:
         if not d.HasField("dim_value"):
             sys.exit(f"input '{inp.name}' has a dynamic non-batch dimension; cannot build a profile")
         rest.append(str(d.dim_value))
-    mins.append(f"{inp.name}:" + "x".join(["1", *rest]))
-    maxs.append(f"{inp.name}:" + "x".join([str(batch), *rest]))
-print("--minShapes=" + ",".join(mins))
-print("--optShapes=" + ",".join(maxs))
-print("--maxShapes=" + ",".join(maxs))
+    min_shapes.append(f"{inp.name}:" + "x".join(["1", *rest]))
+    max_shapes.append(f"{inp.name}:" + "x".join([str(batch), *rest]))
+print("--minShapes=" + ",".join(min_shapes))
+print("--optShapes=" + ",".join(max_shapes))
+print("--maxShapes=" + ",".join(max_shapes))
 PY
     ) || die "Failed to read input shapes from the ONNX"
 elif [[ $batch_size -eq 1 ]]; then
