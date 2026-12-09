@@ -1,5 +1,7 @@
 # GPU performance review of the MPPI optimizer
 
+<!-- cspell:ignore gafab ORKW Wcpv Dldv -->
+
 ## Local sampling follow-up (2026-12-03)
 
 The new local baseline is planning `9d08152c3f64f50e4285e8bcc84eae7a6ae785af` and vendor

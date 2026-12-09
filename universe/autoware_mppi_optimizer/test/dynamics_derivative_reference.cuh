@@ -89,7 +89,7 @@ __host__ __device__ inline void originalDerivative(
   state_der[static_cast<int>(S::STEERING_COMMAND_HOLD_ACTIVE)] = 0.0F;
   state_der[static_cast<int>(S::SHORT_REFERENCE_STEERING_HOLD_ACTIVE)] = 0.0F;
 
-  // Delay taps are discrete; keep continuous ders at zero then overwrite in step().
+  // Delay taps are discrete; keep continuous derivatives at zero then overwrite in step().
 #ifdef __CUDA_ARCH__
 #pragma unroll
 #endif

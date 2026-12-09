@@ -1,5 +1,7 @@
 # Standalone MPPI performance benchmarks
 
+<!-- cspell:ignore Wcpv -->
+
 This GTest executable measures the CPU and GPU work of `FirstOrderDubinsMppiInterface` without a
 ROS graph, simulator, rosbag, map server, or display. It uses the real optimizer library and still
 requires its normal runtime libraries and a compatible CUDA GPU. It does not provide a CPU MPPI
