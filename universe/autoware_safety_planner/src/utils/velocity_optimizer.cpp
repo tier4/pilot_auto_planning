@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// cspell:ignore igamma isigma
 #include "velocity_optimizer.hpp"
 
 #include <Eigen/Sparse>
