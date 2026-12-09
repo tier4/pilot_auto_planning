@@ -43,7 +43,6 @@ To build the engine without building or running this node, use `scripts/build_tr
 ./scripts/build_trt_engine.py --onnx <path/to/onnx> --precision fp16 --force
 ```
 
-- Before building, it checks the model against `metadata.json` in the same way as the node (`onnx_sha256` and `major_version`). Pass `--skip-metadata-check` to skip this.
 - If a ROS workspace is sourced, it loads `libautoware_tensorrt_plugins.so` from `autoware_tensorrt_plugins`; pass `--plugins <path>` or `--no-plugins` to change this.
 - It reads the input shapes from the ONNX with the Python `onnx` module. Without the module, only `--batch-size 1` is supported.
 - `--precision` and `--batch-size` must match `model.precision` and `batch_size` in the parameter file, or the node does not find the engine and builds its own.

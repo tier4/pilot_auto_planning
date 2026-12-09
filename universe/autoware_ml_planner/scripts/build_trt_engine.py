@@ -25,16 +25,12 @@ Build on the target machine: an engine only loads with the same TensorRT version
 """
 
 import argparse
-import hashlib
-import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
 
-SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_TRTEXEC = Path("/usr/src/tensorrt/bin/trtexec")
 PLUGINS_PACKAGE = "autoware_tensorrt_plugins"
 PLUGINS_LIBRARY = "plugins/libautoware_tensorrt_plugins.so"
@@ -87,17 +83,6 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--workspace-mib", type=int, default=1024, help="workspace memory pool in MiB"
-    )
-    parser.add_argument(
-        "--major-version",
-        type=int,
-        help="expected metadata.json major_version. Default: ML_PLANNER_WEIGHT_MAJOR_VERSION "
-        "from this package's CMakeLists.txt when available, otherwise not checked",
-    )
-    parser.add_argument(
-        "--skip-metadata-check",
-        action="store_true",
-        help="skip the metadata.json sha256 / major_version check",
     )
     parser.add_argument("--force", action="store_true", help="overwrite an existing engine")
     args = parser.parse_args()
@@ -154,54 +139,6 @@ def find_plugins_in_ros_workspace() -> Path | None:
     return candidate if candidate.is_file() else None
 
 
-def sha256sum(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def package_major_version() -> int | None:
-    """Read ML_PLANNER_WEIGHT_MAJOR_VERSION from this package's CMakeLists.txt, if present."""
-    cmake = SCRIPT_DIR.parent / "CMakeLists.txt"
-    if not cmake.is_file():
-        return None
-    match = re.search(r"set\(ML_PLANNER_WEIGHT_MAJOR_VERSION\s+(\d+)\)", cmake.read_text())
-    return int(match.group(1)) if match else None
-
-
-def check_metadata(onnx: Path, expected_major: int | None) -> None:
-    """Check the model against metadata.json in the same way as the node does before building."""
-    metadata_path = onnx.parent / "metadata.json"
-    if not metadata_path.is_file():
-        raise BuildError(
-            f"metadata.json not found next to the ONNX: {metadata_path} "
-            "(use --skip-metadata-check to skip)"
-        )
-    metadata = json.loads(metadata_path.read_text())
-
-    expected_sha = metadata.get("onnx_sha256")
-    if not expected_sha:
-        raise BuildError(f"onnx_sha256 is missing in {metadata_path}")
-    info(f"Verifying sha256 of {onnx} ...")
-    actual_sha = sha256sum(onnx)
-    if actual_sha != expected_sha:
-        raise BuildError(f"sha256 mismatch: metadata={expected_sha} actual={actual_sha}")
-
-    model_major = metadata.get("major_version")
-    if expected_major is None:
-        expected_major = package_major_version()
-    if expected_major is None:
-        warn(f"Expected major_version unknown; skipped its check (metadata={model_major}).")
-        return
-    if model_major != expected_major:
-        raise BuildError(
-            f"major_version mismatch: metadata={model_major} expected={expected_major}"
-        )
-    info(f"metadata OK (sha256 matched, major_version={model_major})")
-
-
 def shape_args(onnx: Path, batch_size: int) -> list[str]:
     """Return trtexec shape options matching the node's optimization profile.
 
@@ -255,8 +192,6 @@ def build(args: argparse.Namespace) -> Path:
 
     trtexec = find_trtexec(args.trtexec)
     plugins = find_plugins(args.plugins, args.no_plugins)
-    if not args.skip_metadata_check:
-        check_metadata(onnx, args.major_version)
     shapes = shape_args(onnx, args.batch_size)
 
     # Write to a temporary file first so a failed build never leaves a broken engine for the node.
