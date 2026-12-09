@@ -15,6 +15,7 @@
 #include "dynamics_output_reference.cuh"
 
 #include <mppi/dynamics/dubins/first_order_dubins_bicycle.cuh>
+#include <mppi/dynamics/dubins/first_order_dubins_bicycle_register_rollout.cuh>
 #include <mppi/sampling_distributions/colored_noise/colored_noise.cuh>
 
 #include <gtest/gtest.h>
@@ -457,6 +458,125 @@ TEST_F(GpuDynamicsOutput, ProductionRolloutMatchesLegacyStoresBits)
               <<<blocks, shape, shared_bytes>>>(
                 model.model_d_, sampler.sampling_d_, kDt, kSteps, rollouts, input.data + guard,
                 actual.data + guard);
+          }
+          HANDLE_ERROR(cudaGetLastError());
+          HANDLE_ERROR(cudaDeviceSynchronize());
+          const auto values = download(actual.data, sentinel.size());
+          ASSERT_NO_FATAL_FAILURE(expectSameBits(values, download(expected.data, sentinel.size())));
+          ASSERT_NO_FATAL_FAILURE(
+            expectSameBits(download(controls, commands.size()), expected_controls));
+          ASSERT_NO_FATAL_FAILURE(expectSameBits(download(input.data, initial.size()), initial));
+          for (std::size_t i = 0; i < values.size(); ++i) {
+            ASSERT_TRUE(std::isfinite(values[i])) << "element=" << i;
+            const bool is_guard = i < guard || i >= guard + output_count;
+            ASSERT_EQ(values[i] == kSentinel, is_guard) << "element=" << i;
+          }
+        }
+      }
+    }
+  }
+}
+TEST_F(GpuDynamicsOutput, RegisterAndCompactChunksMatchRawLegacyOutputs)
+{
+  using Model = FirstOrderDubinsBicycle;
+  using Params = FirstOrderDubinsBicycleParams;
+  using S = Params::StateIndex;
+  using Sampler = mppi::sampling_distributions::ColoredNoiseDistribution<Params>;
+  // Preserve the alignment used by the legacy scalar/vector copy helpers.
+  constexpr int guard = 4;
+  for (const int delay : {0, 3, Params::kMaxInputDelaySteps}) {
+    Params params;
+    params.wheel_base = 2.8F;
+    params.acc_delay_steps = delay;
+    params.steer_delay_steps = delay == 3 ? 2 : delay;
+    params.prevent_reverse_velocity = delay != Params::kMaxInputDelaySteps;
+    Model model(params);
+    std::array<float2, Model::CONTROL_DIM> limits{
+      make_float2(-6.0F, 4.0F), make_float2(-0.45F, 0.45F)};
+    model.setControlRanges(limits);
+    model.GPUSetup();
+    for (const int steps : {1, 3, 7, 32, 80}) {
+      dim3 shape(32, 2, 1);
+      // Include an undersized launch and a partial last block across Z distributions.
+      for (const int rollouts :
+           {kBlocks * static_cast<int>(shape.x), kBlocks * static_cast<int>(shape.x) - 1, 1}) {
+        SCOPED_TRACE(
+          ::testing::Message() << "delay=" << delay << " block=" << shape.x << ',' << shape.y << ','
+                               << shape.z << " rollouts=" << rollouts);
+        Sampler::SAMPLING_PARAMS_T sampling_params(rollouts, steps, shape.z);
+        sampling_params.use_same_noise_for_all_distributions = false;
+        Sampler sampler(sampling_params);
+        sampler.GPUSetup();
+        std::vector<float> initial(shape.z * Model::STATE_DIM + 2 * guard, kSentinel);
+        for (unsigned int z = 0; z < shape.z; ++z) {
+          float * x = initial.data() + guard + z * Model::STATE_DIM;
+          std::fill_n(x, Model::STATE_DIM, 0.0F);
+          x[static_cast<int>(S::VEL_X)] = z == 0 ? 0.0F : -2.0F;
+          x[static_cast<int>(S::POS_X)] = 5.0F + z;
+          x[static_cast<int>(S::POS_Y)] = -3.0F * z;
+          x[static_cast<int>(S::YAW)] = z == 0 ? -0.0F : 0.25F;
+          x[static_cast<int>(S::STEER_ANGLE)] = 0.1F;
+          x[static_cast<int>(S::PREVIOUS_STEER_CMD)] = 0.1F;
+          x[static_cast<int>(S::STEERING_COMMAND_HOLD_ACTIVE)] = z == 0 ? 1.0F : 0.0F;
+          for (int tap = 0; tap < Params::kMaxInputDelaySteps; ++tap) {
+            x[static_cast<int>(S::ACCEL_CMD_D0) + tap] = 0.125F * (tap + 1);
+            x[static_cast<int>(S::STEER_CMD_D0) + tap] = 0.025F * (tap - 3);
+          }
+        }
+        std::vector<float> commands(shape.z * rollouts * steps * Model::CONTROL_DIM);
+        for (unsigned int z = 0; z < shape.z; ++z) {
+          for (int rollout = 0; rollout < rollouts; ++rollout) {
+            for (int t = 0; t < steps; ++t) {
+              const int offset = ((z * rollouts + rollout) * steps + t) * Model::CONTROL_DIM;
+              commands[offset] = (t / 10 % 2 ? -7.0F : 5.0F) + 0.125F * (rollout % 7);
+              commands[offset + 1] = ((t / 8 + rollout + z) % 2 ? -0.6F : 0.6F);
+            }
+          }
+        }
+        const std::size_t output_count = shape.z * rollouts * steps * Model::OUTPUT_DIM;
+        const std::vector<float> sentinel(output_count + 2 * guard, kSentinel);
+        DeviceBuffer input(initial.size()), actual(sentinel.size()), expected(sentinel.size());
+        upload(input.data, initial);
+        upload(actual.data, sentinel);
+        upload(expected.data, sentinel);
+        float * controls = sampler.getControlSample(0, 0, 0);
+        upload(controls, commands);
+        // X=1 keeps the frozen reference's full-tile contract for any rollout count.
+        dim3 reference_shape(1, shape.y, shape.z);
+        const auto reference_shared_bytes =
+          mppi::kernels::calcRolloutDynamicsKernelSharedMemSize(&model, &sampler, reference_shape);
+        legacyRolloutDynamics<<<rollouts, reference_shape, reference_shared_bytes>>>(
+          model.model_d_, sampler.sampling_d_, kDt, steps, rollouts, input.data + guard,
+          expected.data + guard);
+        HANDLE_ERROR(cudaGetLastError());
+        HANDLE_ERROR(cudaDeviceSynchronize());
+        const auto expected_controls = download(controls, commands.size());
+        ASSERT_FALSE(
+          std::equal(expected_controls.begin(), expected_controls.end(), commands.begin()))
+          << "Fixture must exercise constrained-control writes";
+        for (const bool compact : {false, true}) {
+          SCOPED_TRACE(::testing::Message() << "compact=" << compact);
+          // Both specializations start from the original samples and sentinel outputs.
+          upload(controls, commands);
+          upload(actual.data, sentinel);
+          using Custom = mppi::kernels::CustomRolloutDynamics<Model, Sampler>;
+          DeviceBuffer continuation(rollouts * Model::STATE_DIM);
+          DeviceBuffer packed(rollouts * steps * mppi_compact_outputs::kWords);
+          if (compact) {
+            // Four-aligned chunk boundaries with a partial final chunk and partial warp/block.
+            for (int begin = 0; begin < steps; begin += 4) {
+              ASSERT_TRUE(Custom::launch(
+                &model, &sampler, kDt, steps, rollouts, begin, std::min(steps, begin + 4),
+                input.data + guard, continuation.data, packed.data, true, nullptr));
+            }
+            using Cost = FirstOrderDubinsBicycleCost<detail::kMppiHorizon>;
+            const auto count = static_cast<std::size_t>(rollouts) * steps;
+            mppi::kernels::expandCompactOutputs<Cost><<<(count + 127) / 128, 128>>>(
+              packed.data, actual.data + guard, count);
+          } else {
+            ASSERT_TRUE(Custom::launch(
+              &model, &sampler, kDt, steps, rollouts, 0, steps, input.data + guard,
+              nullptr, actual.data + guard, false, nullptr));
           }
           HANDLE_ERROR(cudaGetLastError());
           HANDLE_ERROR(cudaDeviceSynchronize());

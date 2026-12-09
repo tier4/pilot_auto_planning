@@ -128,6 +128,11 @@ std::vector<Scene> scenes()
   s.push_back(
     {"curve_obstacles_corridor", makeTrajectory(0.02), makeParkedObstacles(12, 2.0),
      makeCorridor(3.5, 32)});
+  auto moving = makeParkedObstacles(8, 3.0);
+  for (auto & object : moving.objects) {
+    object.kinematics.twist_with_covariance.twist.linear.x = 1.0;
+  }
+  s.push_back({"moving_obstacles", makeTrajectory(0.0), moving, makeCorridor(3.5, 16)});
   return s;
 }
 
@@ -172,8 +177,9 @@ FastPaths referencePaths()
 /** Runs `cycles` optimizer calls on a fresh interface with the given fast paths. */
 std::vector<Outputs> run(const Scene & scene, const FastPaths & paths, const int cycles)
 {
-  mppi::kernels::setGpuOptimizations(paths.vendor);
+  const mppi::kernels::ScopedGpuOptimizations mask(paths.vendor);
   FirstOrderDubinsMppiInterface interface;
+  interface.forceSplitRolloutsForBenchmark();
   interface.setSplitObstacleMapEnabled(paths.split_obstacle_map);
   interface.setRoadBorderBroadphaseEnabled(paths.road_border_broadphase);
   interface.setProjectionRangeEnabled(paths.projection_range);
@@ -188,6 +194,15 @@ std::vector<Outputs> run(const Scene & scene, const FastPaths & paths, const int
       scene.trajectory, makeOdometry(), std::nullopt, std::nullopt, scene.objects, scene.borders,
       {}, {});
     EXPECT_EQ(cudaDeviceSynchronize(), cudaSuccess);
+    const auto dispatch = interface.performanceReport();
+    EXPECT_EQ(dispatch.kernel, "split");
+    const unsigned rollout_bits = mppi::kernels::kRegisterDynamics | mppi::kernels::kFlatCost |
+      mppi::kernels::kDenseTerminalCost | mppi::kernels::kTimePipeline;
+    EXPECT_EQ(dispatch.effective_gpu_optimizations & rollout_bits, paths.vendor & rollout_bits)
+      << "Required rollout path did not execute: " << dispatch.rollout_fallback;
+    EXPECT_FALSE(dispatch.projection_range_enabled);
+    EXPECT_FALSE(dispatch.road_border_broadphase_enabled);
+
     Outputs o;
     EXPECT_TRUE(interface.copyLastOptimizedControl(o.accel, o.steer));
     for (const auto & p : result.trajectory.points) {
@@ -214,7 +229,6 @@ std::vector<Outputs> run(const Scene & scene, const FastPaths & paths, const int
     }
     out.push_back(std::move(o));
   }
-  mppi::kernels::setGpuOptimizations(mppi::kernels::kAllGpuOptimizations);
   return out;
 }
 
