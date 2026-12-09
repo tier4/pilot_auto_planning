@@ -131,20 +131,20 @@ The wrapper passes `has_valid_trajectory` from `!report.valid_trajectories.candi
 - An empty `ValidationReport` array (no input candidates) returns `EMERGENCY`.
 - Otherwise it takes the minimum of `convert_risk_level_to_action(report.risk.level)` across candidates, then clamps the result to at least `MODERATE`. `report.risk.level` is already that candidate's worst active-filter risk, so shadow filters do not affect the tier.
 
-| Situation | Action before the timer |
-| --------- | ----------------------- |
-| no reports | `EMERGENCY` |
-| mixed rejection, least risk `DANGER` | `MODERATE` |
-| every candidate `FATAL` | `EMERGENCY` |
+| Situation                            | Action before the timer |
+| ------------------------------------ | ----------------------- |
+| no reports                           | `EMERGENCY`             |
+| mixed rejection, least risk `DANGER` | `MODERATE`              |
+| every candidate `FATAL`              | `EMERGENCY`             |
 
 **Timer.** `TrajectoryValidatorDiagnostic` stores `no_valid_since_` (`std::optional<rclcpp::Time>`). The first no-valid sample records the stamp. Later samples keep that stamp; a change in severity does not restart it. Once `(stamp - no_valid_since_).seconds() >= no_valid_trajectory_escalation_time_s`, the action becomes `EMERGENCY`. A threshold of `0` escalates on the first sample. One valid trajectory clears `no_valid_since_`.
 
 **Two tier statuses.** Only the active tier is set to `ERROR`. The other stays at the prefilled `OK`.
 
-| Active action | Status at `ERROR` |
-| ------------- | ----------------- |
-| `MODERATE` | `no_valid_trajectory_moderate_diag_status_name` |
-| `EMERGENCY` | `no_valid_trajectory_emergency_diag_status_name` |
+| Active action | Status at `ERROR`                                |
+| ------------- | ------------------------------------------------ |
+| `MODERATE`    | `no_valid_trajectory_moderate_diag_status_name`  |
+| `EMERGENCY`   | `no_valid_trajectory_emergency_diag_status_name` |
 
 The defaults are `trajectory_validator_no_valid_trajectory_moderate` and `trajectory_validator_no_valid_trajectory_emergency`. An empty name is not registered. If the moderate name is empty and the active action is `MODERATE`, nothing is set to `ERROR` for that tier, so the emergency status stays `OK`. An empty emergency name disables the emergency tier the same way.
 
