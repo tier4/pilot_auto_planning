@@ -209,7 +209,9 @@ std::vector<Outputs> run(const Scene & scene, const FastPaths & paths, const int
       scene.trajectory, makeOdometry(), std::nullopt, std::nullopt, objects, scene.borders, {}, {});
     EXPECT_EQ(cudaDeviceSynchronize(), cudaSuccess);
     const auto dispatch = interface.performanceReport();
-    if (paths.force_split) EXPECT_EQ(dispatch.kernel, "split");
+    if (paths.force_split) {
+      EXPECT_EQ(dispatch.kernel, "split");
+    }
     const unsigned rollout_bits = mppi::kernels::kRegisterDynamics | mppi::kernels::kFlatCost |
                                   mppi::kernels::kDenseTerminalCost | mppi::kernels::kTimePipeline;
     if (paths.force_split) {
