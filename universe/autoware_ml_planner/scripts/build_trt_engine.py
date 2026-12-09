@@ -30,6 +30,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import uuid
 
 DEFAULT_TRTEXEC = Path("/usr/src/tensorrt/bin/trtexec")
 
@@ -165,7 +166,7 @@ def build(args: argparse.Namespace) -> Path:
 
     # Write to a temporary file first so a failed build never leaves a broken engine for the node.
     output.parent.mkdir(parents=True, exist_ok=True)
-    tmp_output = output.with_name(f"{output.name}.tmp.{os.getpid()}")
+    tmp_output = output.with_name(f"{output.name}.{uuid.uuid4().hex}.tmp")
     cmd = [
         str(trtexec),
         f"--onnx={onnx}",
