@@ -937,6 +937,7 @@ struct FirstOrderDubinsMppiInterface::Impl
 
   bool initialized{false};
   std::optional<bool> benchmark_cooperative_output_stores;
+  bool benchmark_force_split = false;
   bool road_border_capacity_warning_emitted{false};
   bool drivable_area_capacity_warning_emitted{false};
   int step_count{0};
@@ -1211,8 +1212,12 @@ struct FirstOrderDubinsMppiInterface::Impl
       // Startup selection trials are unchanged and excluded from steady-state measurements.
       // Both benchmark variants explicitly use the same split pipeline after construction.
       controller->setCooperativeDynamicsOutputStores(*benchmark_cooperative_output_stores);
+      controller->setRolloutOptimizationMask(
+        mppi::kernels::kAllGpuOptimizations &
+        ~(mppi::kernels::kRegisterDynamics | mppi::kernels::kTimePipeline));
       controller->setKernelChoice(kernelType::USE_SPLIT_KERNELS);
     }
+    if (benchmark_force_split) controller->setKernelChoice(kernelType::USE_SPLIT_KERNELS);
     controller->configureEssLambdaAdaptation(
       user_cost_params_.target_ess_ratio, user_cost_params_.lambda_adaptation_gain,
       user_cost_params_.lambda_min, user_cost_params_.lambda_max,
@@ -2536,11 +2541,11 @@ void FirstOrderDubinsMppiInterface::setPerformanceInstrumentationEnabled(const b
 {
   if (!impl_) throw std::logic_error("MPPI interface has been moved from");
   if (enabled && !impl_->performance_recorder) {
-    // Six device ranges per split iteration: sampling, inclusive rollout, dynamics, cost,
-    // weighting and reduction. Reserve extra slots for uploads, maps and nested host ranges.
+    // Reserve for four dynamics/cost chunk pairs, expansion, reduction, inclusive ranges,
+    // sampling and weighting, plus uploads, maps and nested host ranges.
     // Allocation and event creation never happen in a timed cycle.
     impl_->performance_recorder = std::make_unique<mppi::instrumentation::PerformanceRecorder>(
-      10U * kMaxMppiIterations + 128U, 6U * kMaxMppiIterations + 64U);
+      20U * kMaxMppiIterations + 128U, 16U * kMaxMppiIterations + 64U);
   } else if (!enabled) {
     impl_->performance_recorder.reset();
   }
@@ -2586,6 +2591,13 @@ void FirstOrderDubinsMppiInterface::setCooperativeDynamicsOutputStoresForBenchma
   impl_->benchmark_cooperative_output_stores = enabled;
 }
 
+void FirstOrderDubinsMppiInterface::forceSplitRolloutsForBenchmark()
+{
+  if (!impl_) throw std::logic_error("MPPI interface has been moved from");
+  if (impl_->initialized) throw std::logic_error("Configure rollout selection before initialize");
+  impl_->benchmark_force_split = true;
+}
+
 FirstOrderDubinsMppiPerformanceReport FirstOrderDubinsMppiInterface::performanceReport() const
 {
   if (!impl_) throw std::logic_error("MPPI interface has been moved from");
@@ -2606,14 +2618,29 @@ FirstOrderDubinsMppiPerformanceReport FirstOrderDubinsMppiInterface::performance
   report.iterations = impl_->user_cost_params_.max_iter;
   report.dt = kDt;
   report.seed = kRandomSeed;
+  report.requested_gpu_optimizations = mppi::kernels::gpuOptimizations();
+  report.projection_range_enabled = impl_->cost.projection_range_enabled_;
+  report.road_border_broadphase_enabled = impl_->cost.road_border_broadphase_enabled_;
+  report.split_obstacle_map_enabled = impl_->cost.split_obstacle_map_enabled_;
+#ifdef USE_COLOURED_NOISE
+  report.effective_gpu_optimizations = impl_->sampler.getEffectiveGpuOptimizations();
+#endif
   if (impl_->controller) {
     report.kernel = impl_->controller->getKernelChoiceAsEnum() == kernelType::USE_SPLIT_KERNELS
                       ? "split"
                       : "combined";
-    report.dynamics_output_store =
-      report.kernel == "split"
-        ? (impl_->controller->getCooperativeDynamicsOutputStores() ? "cooperative" : "legacy")
-        : "not_applicable";
+    if (impl_->controller->usedStagedWeights())
+      report.effective_gpu_optimizations |= mppi::kernels::kStagedMinMaxWeight;
+    if (report.kernel == "split") {
+      const auto & dispatch = impl_->controller->getRolloutDispatch();
+      report.dynamics_output_store = dispatch.dynamics;
+      report.effective_gpu_optimizations |= dispatch.effective;
+      report.rollout_fallback = dispatch.fallback;
+      report.pipeline_chunks = dispatch.chunks;
+      if (dispatch.chunks) report.output_layout = "compact_private_full_public";
+    } else {
+      report.dynamics_output_store = "not_applicable";
+    }
   }
   if (impl_->performance_recorder) {
     for (const auto & phase : impl_->performance_recorder->collect()) {

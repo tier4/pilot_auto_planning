@@ -434,6 +434,14 @@ struct FirstOrderDubinsMppiPerformanceReport
   unsigned int seed{0};
   std::string kernel{"uninitialized"};
   std::string dynamics_output_store{"uninitialized"};
+  unsigned requested_gpu_optimizations{0};
+  unsigned effective_gpu_optimizations{0};
+  std::string rollout_fallback{"none"};
+  std::string output_layout{"full"};
+  int pipeline_chunks{0};
+  bool projection_range_enabled{false};
+  bool road_border_broadphase_enabled{false};
+  bool split_obstacle_map_enabled{false};
   std::vector<FirstOrderDubinsMppiPerformancePhase> phases;
 };
 
@@ -588,7 +596,7 @@ public:
   /** Benchmark baseline switch. Configure before initialize/optimizeTrajectory. */
   void setProjectionPruningEnabled(bool enabled);
 
-  /** Exact GPU fast paths, all on by default. Tests switch them off to compare against the
+  /** GPU fast-path requests; unsupported paths fall back. Tests compare against the
    * reference kernels. Configure before initialize/optimizeTrajectory. */
   void setSplitObstacleMapEnabled(bool enabled);
   void setRoadBorderBroadphaseEnabled(bool enabled);
@@ -596,6 +604,8 @@ public:
 
   /** Benchmark-only selection: force split rollouts; configure before initialize/optimize. */
   void setCooperativeDynamicsOutputStoresForBenchmark(bool enabled);
+  /** Force split selection without masking register/pipeline paths, for parity tests. */
+  void forceSplitRolloutsForBenchmark();
 
   /**
    * Collect the last optimizeTrajectory call's ranges and effective workload configuration.
