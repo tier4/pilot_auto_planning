@@ -50,15 +50,15 @@ Direct baseline versus combined comparison, four alternating rounds, 100 warm sa
 Entries are medians of the four per-round statistics; the gain range shows all four paired rounds.
 All reports passed expected-outcome/workload checks. No measured scene regressed.
 
-| Scene | Median ms, baseline → combined | p95 ms, baseline → combined | Paired median reduction |
-| --- | --- | --- | --- |
-| FreeSpaceCached | 12.402 → 10.475 | 12.428 → 10.499 | 15.45–15.62% |
-| GridBoundaryCrossings | 20.386 → 18.441 | 20.468 → 18.521 | 9.44–9.60% |
-| Hairpin256Cached | 13.464 → 11.524 | 13.490 → 11.553 | 14.36–14.46% |
-| OverlappingProjectionGroups | 23.234 → 21.290 | 23.263 → 21.332 | 8.18–8.37% |
-| StaticObstacleGeometryUpdates | 16.610 → 14.665 | 16.634 → 14.692 | 11.45–11.74% |
-| StaticObstacles16Cached | 16.148 → 14.209 | 16.173 → 14.235 | 11.74–12.06% |
-| StaticObstacles64Cached | 26.297 → 24.388 | 26.330 → 24.427 | 7.08–7.36% |
+| Scene                         | Median ms, baseline → combined | p95 ms, baseline → combined | Paired median reduction |
+| ----------------------------- | ------------------------------ | --------------------------- | ----------------------- |
+| FreeSpaceCached               | 12.402 → 10.475                | 12.428 → 10.499             | 15.45–15.62%            |
+| GridBoundaryCrossings         | 20.386 → 18.441                | 20.468 → 18.521             | 9.44–9.60%              |
+| Hairpin256Cached              | 13.464 → 11.524                | 13.490 → 11.553             | 14.36–14.46%            |
+| OverlappingProjectionGroups   | 23.234 → 21.290                | 23.263 → 21.332             | 8.18–8.37%              |
+| StaticObstacleGeometryUpdates | 16.610 → 14.665                | 16.634 → 14.692             | 11.45–11.74%            |
+| StaticObstacles16Cached       | 16.148 → 14.209                | 16.173 → 14.235             | 11.74–12.06%            |
+| StaticObstacles64Cached       | 26.297 → 24.388                | 26.330 → 24.427             | 7.08–7.36%              |
 
 Warm hairpin GPU kernel time falls from 13.200 to 11.290 ms/call. Frequency configuration falls
 from 1.591 to 0.270 ms, reorder from 0.733 to 0.141 ms, while cost/dynamics remain effectively
@@ -131,7 +131,7 @@ transactional history. Percentile normalization and cycle-level ESS adaptation a
 | Exact obstacle axes            | A device-generated 40 KiB sine/cosine cache is retained. The historical static-64 comparison reports 6.65% complete-call median reduction, not a current-head or deployment-wide result. Latest yaw invalidation distinguishes signed zero and invalidates every NaN comparison.                                              |
 | Circle-coordinate scalar calls | Experiment reverted after failing to remove the targeted stores; the current code retains circle arrays.                                                                                                                                                                                                                      |
 | Register cap                   | `--maxrregcount=64` retained; a higher-cap experiment remains deferred for target compatibility.                                                                                                                                                                                                                              |
-| Latest correctness changes     | The supplied candidate benchmarks cover five successful scenarios at planning `226ba3407`. Dedicated barrier, partial-block, yaw-invalidation and sanitizer results are still needed; benchmark success does not establish those regression checks. |
+| Latest correctness changes     | The supplied candidate benchmarks cover five successful scenarios at planning `226ba3407`. Dedicated barrier, partial-block, yaw-invalidation and sanitizer results are still needed; benchmark success does not establish those regression checks.                                                                           |
 
 The dated sections below are an **experiment history**: “current”, “next”, source matches, and
 validation results within them refer to that experiment's snapshot. Saved binary hashes and manifests
@@ -153,16 +153,16 @@ The supplied artifacts identify planning **`113c3992a` → `226ba3407`**, with v
 in both builds**. This comparison measures planning changes on top of the same vendor optimizations;
 it does not isolate cooperative stores or device-only weighting as new candidate gains.
 
-| Property | Matched configuration |
-| --- | --- |
-| GPU | NVIDIA RTX 4000 SFF Ada, 48 SMs, 20 GB, compute capability 8.9 |
-| CPU / OS | Intel Core i9-12900E, 24 logical CPUs; Linux 6.8.0-100-generic |
-| Build | Release, GNU 13.3.0; CUDA compiler 12.8.93, runtime 12080, driver 13020 |
-| CUDA policy | Same flags, including `--maxrregcount=64`; no blanket fast math |
-| Work | 16,384 rollouts × 80 steps × 10 iterations, dt 0.1 s, seed 1 |
-| Sampling | 10 warmup calls, then 100 measured calls per scene; phase timing off |
-| Rollouts | Split dynamics/cost in both; cooperative stores confirmed by trace specialization |
-| Inputs | Matching runtime, cost and vehicle settings |
+| Property    | Matched configuration                                                             |
+| ----------- | --------------------------------------------------------------------------------- |
+| GPU         | NVIDIA RTX 4000 SFF Ada, 48 SMs, 20 GB, compute capability 8.9                    |
+| CPU / OS    | Intel Core i9-12900E, 24 logical CPUs; Linux 6.8.0-100-generic                    |
+| Build       | Release, GNU 13.3.0; CUDA compiler 12.8.93, runtime 12080, driver 13020           |
+| CUDA policy | Same flags, including `--maxrregcount=64`; no blanket fast math                   |
+| Work        | 16,384 rollouts × 80 steps × 10 iterations, dt 0.1 s, seed 1                      |
+| Sampling    | 10 warmup calls, then 100 measured calls per scene; phase timing off              |
+| Rollouts    | Split dynamics/cost in both; cooperative stores confirmed by trace specialization |
+| Inputs      | Matching runtime, cost and vehicle settings                                       |
 
 Artifact roots are local to the supplied machine:
 
@@ -183,13 +183,13 @@ run. The other base profile JSON, process `112222`, is not paired with the provi
 These are **unprofiled** warm-call statistics in milliseconds. Reduction is
 `100 × (base median − candidate median) / base median`.
 
-| Scenario | Base median | Candidate median | Reduction | Base p95 | Candidate p95 | Base max | Candidate max |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| FreeSpaceCached | 55.615 | 44.437 | 20.1% | 62.278 | 49.004 | 63.411 | 51.916 |
-| Hairpin256Cached | 92.752 | 48.238 | 48.0% | 97.542 | 50.991 | 100.466 | 66.313 |
-| StaticObstacles64Cached | 110.406 | 100.046 | 9.4% | 111.627 | 106.615 | 113.263 | 113.773 |
-| StaticObstacleGeometryUpdates | 75.255 | 63.840 | 15.2% | 81.542 | 65.736 | 88.468 | 70.094 |
-| GridBoundaryCrossings | 94.806 | 82.549 | 12.9% | 96.562 | 84.171 | 101.776 | 87.447 |
+| Scenario                      | Base median | Candidate median | Reduction | Base p95 | Candidate p95 | Base max | Candidate max |
+| ----------------------------- | ----------: | ---------------: | --------: | -------: | ------------: | -------: | ------------: |
+| FreeSpaceCached               |      55.615 |           44.437 |     20.1% |   62.278 |        49.004 |   63.411 |        51.916 |
+| Hairpin256Cached              |      92.752 |           48.238 |     48.0% |   97.542 |        50.991 |  100.466 |        66.313 |
+| StaticObstacles64Cached       |     110.406 |          100.046 |      9.4% |  111.627 |       106.615 |  113.263 |       113.773 |
+| StaticObstacleGeometryUpdates |      75.255 |           63.840 |     15.2% |   81.542 |        65.736 |   88.468 |        70.094 |
+| GridBoundaryCrossings         |      94.806 |           82.549 |     12.9% |   96.562 |        84.171 |  101.776 |        87.447 |
 
 All 500 measured calls in each build passed the success gates and completed ten iterations.
 Recorded non-timing sample fields match exactly across paired samples and the separately recorded
@@ -213,20 +213,20 @@ selection, ten warmup calls and teardown are excluded. Each window has 1,800 ker
 of each of nine families. Both use one observed stream without kernel overlap, so summing durations
 is meaningful for these windows.
 
-| Kernel or group | Base ms/call | Candidate ms/call | Candidate kernel share |
-| --- | ---: | ---: | ---: |
-| `rolloutCostKernel` | 57.411 | 17.617 | 44.3% |
-| `rolloutDynamicsKernel` | 14.084 | 11.120 | 27.9% |
-| Sampling, total | 8.935 | 8.730 | 21.9% |
-| Sampling: `configureFrequencyNoise` | 4.023 | 3.951 | 9.9% |
-| Sampling: `rearrangeNoise` | 1.903 | 1.905 | 4.8% |
-| Sampling: cuRAND `gen_sequenced` | 0.911 | 0.876 | 2.2% |
-| Sampling: cuFFT `regular_fft_c2r` | 0.705 | 0.686 | 1.7% |
-| Sampling: `setGaussianControls` | 1.393 | 1.313 | 3.3% |
-| `minMaxWeightKernel` | 1.836 | 1.731 | 4.3% |
-| `weightedReductionKernel` | 0.644 | 0.597 | 1.5% |
-| **All kernels** | **82.910** | **39.795** | **100%** |
-| Profiled complete-call mean | 90.016 | 46.927 | — |
+| Kernel or group                     | Base ms/call | Candidate ms/call | Candidate kernel share |
+| ----------------------------------- | -----------: | ----------------: | ---------------------: |
+| `rolloutCostKernel`                 |       57.411 |            17.617 |                  44.3% |
+| `rolloutDynamicsKernel`             |       14.084 |            11.120 |                  27.9% |
+| Sampling, total                     |        8.935 |             8.730 |                  21.9% |
+| Sampling: `configureFrequencyNoise` |        4.023 |             3.951 |                   9.9% |
+| Sampling: `rearrangeNoise`          |        1.903 |             1.905 |                   4.8% |
+| Sampling: cuRAND `gen_sequenced`    |        0.911 |             0.876 |                   2.2% |
+| Sampling: cuFFT `regular_fft_c2r`   |        0.705 |             0.686 |                   1.7% |
+| Sampling: `setGaussianControls`     |        1.393 |             1.313 |                   3.3% |
+| `minMaxWeightKernel`                |        1.836 |             1.731 |                   4.3% |
+| `weightedReductionKernel`           |        0.644 |             0.597 |                   1.5% |
+| **All kernels**                     |   **82.910** |        **39.795** |               **100%** |
+| Profiled complete-call mean         |       90.016 |            46.927 |                      — |
 
 Sampling subrows are components, not additional time. Profiled means are separate from unprofiled
 medians. Cost accounts for **39.794 ms of the 43.116 ms kernel saving (92.3%)**. Cost duration falls
@@ -2069,15 +2069,15 @@ experiment, retain fixed optimizer work, and evaluate complete-call latency as w
 
 ### Priority and decision gates
 
-| Order | Workstream | Evidence and gate | Proposed first experiment |
-| --- | --- | --- | --- |
-| 0 | Reproducibility and missing profiles | Single runs; only hairpin has a timeline | Balanced latency repeats, dense-obstacle/update timelines, targeted kernel counters |
-| 1 | Analytical obstacle cost | Static-64 median 100.046 ms; repeated obstacle/circle arithmetic in source | Cache invariant soft-penalty transforms, then conservative zero-contribution rejection if counters support it |
-| 2 | Dynamics and sampling | Hairpin: 11.120 and 8.730 ms/call respectively | Tune the measured limiter in dynamics; remap sampling accesses and assess a reorder/control fusion |
-| 3 | Map updates | Geometry updates 63.840 ms; crossings 82.549 ms, attribution missing | Optimize only after rebuild counts and kernel durations identify the dominant map |
-| 4 | Remaining projection | Hairpin cost still 17.617 ms; overlap behavior unmeasured on target | Measure actual candidate work before changing group layout or adding a hierarchy |
-| 5 | Host finalization | 7.13 ms wall/kernel residual; three replay ranges total 2.36 ms | Identify redundant replay and dependency waits on the critical path |
-| 6 | Weighting, reduction, launch overhead | 1.731 ms weighting, 0.597 ms reduction; warm kernel gaps 0.07 ms | Defer unless simpler wins are exhausted or another workload changes the ranking |
+| Order | Workstream                            | Evidence and gate                                                          | Proposed first experiment                                                                                     |
+| ----- | ------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| 0     | Reproducibility and missing profiles  | Single runs; only hairpin has a timeline                                   | Balanced latency repeats, dense-obstacle/update timelines, targeted kernel counters                           |
+| 1     | Analytical obstacle cost              | Static-64 median 100.046 ms; repeated obstacle/circle arithmetic in source | Cache invariant soft-penalty transforms, then conservative zero-contribution rejection if counters support it |
+| 2     | Dynamics and sampling                 | Hairpin: 11.120 and 8.730 ms/call respectively                             | Tune the measured limiter in dynamics; remap sampling accesses and assess a reorder/control fusion            |
+| 3     | Map updates                           | Geometry updates 63.840 ms; crossings 82.549 ms, attribution missing       | Optimize only after rebuild counts and kernel durations identify the dominant map                             |
+| 4     | Remaining projection                  | Hairpin cost still 17.617 ms; overlap behavior unmeasured on target        | Measure actual candidate work before changing group layout or adding a hierarchy                              |
+| 5     | Host finalization                     | 7.13 ms wall/kernel residual; three replay ranges total 2.36 ms            | Identify redundant replay and dependency waits on the critical path                                           |
+| 6     | Weighting, reduction, launch overhead | 1.731 ms weighting, 0.597 ms reduction; warm kernel gaps 0.07 ms           | Defer unless simpler wins are exhausted or another workload changes the ranking                               |
 
 Orders 2–4 may change after profiling. The table describes hypotheses, not promised speedups.
 For scale, halving candidate hairpin sampling would save at most about 4.37 ms of its measured

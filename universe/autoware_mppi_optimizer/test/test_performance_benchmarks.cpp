@@ -322,8 +322,7 @@ protected:
   {
     Scene scene;
     scene.objects = makeMovingObstacles(
-      count,
-      profile_.vehicle.ego_width * 0.5 + profile_.cost.obstacle_safe_margin + 0.9 + 1.5);
+      count, profile_.vehicle.ego_width * 0.5 + profile_.cost.obstacle_safe_margin + 0.9 + 1.5);
     scene.change = SceneChange::object_motion;
     return scene;
   }

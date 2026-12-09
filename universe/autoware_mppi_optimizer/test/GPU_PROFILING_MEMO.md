@@ -119,12 +119,12 @@ behavior separately. Both cooperative-store settings force split rollouts.
 
 Start with these four baseline cases; each addresses a specific missing attribution:
 
-| First capture | Question | Follow-up control |
-| --- | --- | --- |
-| StaticObstacles64Cached | How much is analytical cost versus dynamics/sampling? | StaticObstacles16Cached |
-| StaticObstacleGeometryUpdates | Which rebuild dominates, and how often? | StaticObstacles16Cached with the same profiles |
-| GridBoundaryCrossings | Obstacle, border, nearest-segment rebuild, or host preparation? | TightCorridor256Cached; inspect actual dirty reasons |
-| Hairpin256Cached | Confirm cost/dynamics/sampling split and repeatability | FreeSpaceCached |
+| First capture                 | Question                                                        | Follow-up control                                    |
+| ----------------------------- | --------------------------------------------------------------- | ---------------------------------------------------- |
+| StaticObstacles64Cached       | How much is analytical cost versus dynamics/sampling?           | StaticObstacles16Cached                              |
+| StaticObstacleGeometryUpdates | Which rebuild dominates, and how often?                         | StaticObstacles16Cached with the same profiles       |
+| GridBoundaryCrossings         | Obstacle, border, nearest-segment rebuild, or host preparation? | TightCorridor256Cached; inspect actual dirty reasons |
+| Hairpin256Cached              | Confirm cost/dynamics/sampling split and repeatability          | FreeSpaceCached                                      |
 
 Then capture `OverlappingProjectionGroups`, `ShortProjectionPath` and `ReferenceGeometryUpdates`
 if projection counters justify further work. Include near-contact and `NoEligibleRollouts` cases
@@ -183,12 +183,12 @@ GPU clocks and competing work before attributing it to the scheduler.
 
 Collect only the launches needed to test a hypothesis:
 
-| Kernel / scene | Counters or evidence to inspect | Decision |
-| --- | --- | --- |
-| Cost / static-64 and hairpin | Instruction/SFU activity, branch behavior, source-level local traffic, registers, occupancy, L1/L2/DRAM traffic | Obstacle arithmetic, projection, latency or bandwidth limiter? |
-| Dynamics / hairpin | Barrier stalls, eligible warps, shared-memory conflicts, SFU activity, output traffic | Worker shape, reuse or memory layout? |
-| Frequency configuration and noise reorder / hairpin | Memory sectors per request, cache behavior, achieved bandwidth, instruction count | Contiguous mapping or fusion likely to help? |
-| Dominant map kernel / update case | Grid size, geometry scan instructions, memory traffic, occupancy | Static-slice reuse or search acceleration? |
+| Kernel / scene                                      | Counters or evidence to inspect                                                                                 | Decision                                                       |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Cost / static-64 and hairpin                        | Instruction/SFU activity, branch behavior, source-level local traffic, registers, occupancy, L1/L2/DRAM traffic | Obstacle arithmetic, projection, latency or bandwidth limiter? |
+| Dynamics / hairpin                                  | Barrier stalls, eligible warps, shared-memory conflicts, SFU activity, output traffic                           | Worker shape, reuse or memory layout?                          |
+| Frequency configuration and noise reorder / hairpin | Memory sectors per request, cache behavior, achieved bandwidth, instruction count                               | Contiguous mapping or fusion likely to help?                   |
+| Dominant map kernel / update case                   | Grid size, geometry scan instructions, memory traffic, occupancy                                                | Static-slice reuse or search acceleration?                     |
 
 Query the installed `ncu --version`, `--list-sections` and `--query-metrics`; metric names differ by
 version/GPU. Use overview/resource, scheduler/warp-state, memory and instruction sections as available.

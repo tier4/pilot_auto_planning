@@ -285,8 +285,8 @@ inline Profile loadProfile(const Settings & settings)
   runtime.skip_if_invalid = true;
   for (const char * key :
        {"enable_debug_trajectory_log", "enable_distance_map_texture_debug",
-        "enable_iteration_rollout_debug",
-        "force_cold_start_each_step", "use_last_control_as_nominal"}) {
+        "enable_iteration_rollout_debug", "force_cold_start_each_step",
+        "use_last_control_as_nominal"}) {
     runtime_json[key] = false;
   }
   runtime_json["skip_if_invalid"] = true;
