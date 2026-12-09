@@ -98,7 +98,8 @@ __host__ __device__ __forceinline__ bool satRectangleIntersectsSegment(
   const float D = fabsf(lx0 * ly1 - lx1 * ly0);
 
   // If it passes all 3 SAT tests, we have an intersection!
-  return D <= R;
+  // Preserve the original rejection semantics for unordered intermediates.
+  return !(D > R);
 }
 
 /// @brief rectangle to segment intersection check
@@ -138,12 +139,8 @@ struct SegmentGroupBounds
 inline constexpr int kSegmentGroupSize = 8;
 
 #ifdef __CUDACC__
-/**
- * checkRectSegmentIntersections with a conservative broad phase: a group of kSegmentGroupSize
- * consecutive segments is skipped when its AABB is farther from the rectangle's centre than the
- * rectangle's circumradius plus 1 mm plus 1e-5 relative (100x the rounding of the narrow-phase
- * test at these coordinates, incl. the __sincosf rotation). Such segments cannot pass the SAT
- * test, so the result and the first intersecting index are the same as the full loop.
+/** Compatibility entry point. Use exhaustive SAT until a floating-point bound covering
+ * the narrow phase (including intrinsic rotation and nonfinite geometry) is certified.
  */
 __device__ __forceinline__ bool checkRectSegmentIntersectionsGrouped(
   const float ego_x, const float ego_y, const float ego_yaw, const float front_ext,
@@ -152,31 +149,10 @@ __device__ __forceinline__ bool checkRectSegmentIntersectionsGrouped(
   const float * __restrict__ seg_x1, const float * __restrict__ seg_y1, const int num_segments,
   const SegmentGroupBounds * __restrict__ groups, int * intersecting_segment = nullptr)
 {
-  if (intersecting_segment != nullptr) *intersecting_segment = -1;
-  if (num_segments <= 0) return false;
-  const SatRectangle rect =
-    makeSatRectangle(ego_yaw, front_ext, back_ext, left_ext, right_ext, margin);
-  const float wcx = ego_x + rect.c * rect.center_x - rect.s * rect.center_y;
-  const float wcy = ego_y + rect.s * rect.center_x + rect.c * rect.center_y;
-  const float radius =
-    sqrtf(rect.hx * rect.hx + rect.hy * rect.hy) * 1.0001f + 1.0e-3f +
-    1.0e-5f * (fabsf(ego_x) + fabsf(ego_y) + fabsf(rect.center_x) + fabsf(rect.center_y));
-  const float radius_sq = radius * radius;
-  const int num_groups = (num_segments + kSegmentGroupSize - 1) / kSegmentGroupSize;
-  for (int g = 0; g < num_groups; ++g) {
-    const SegmentGroupBounds b = groups[g];
-    const float gx = fmaxf(0.0f, fmaxf(b.min_x - wcx, wcx - b.max_x));
-    const float gy = fmaxf(0.0f, fmaxf(b.min_y - wcy, wcy - b.max_y));
-    if (gx * gx + gy * gy > radius_sq) continue;
-    const int end = min(num_segments, (g + 1) * kSegmentGroupSize);
-    for (int i = g * kSegmentGroupSize; i < end; ++i) {
-      if (!satRectangleIntersectsSegment(rect, ego_x, ego_y, seg_x0, seg_y0, seg_x1, seg_y1, i)) {
-        continue;
-      }
-      if (intersecting_segment != nullptr) *intersecting_segment = i;
-      return true;
-    }
-  }
-  return false;
+  (void)groups;
+  return checkRectSegmentIntersections(
+    ego_x, ego_y, ego_yaw, front_ext, back_ext, left_ext, right_ext, margin,
+    seg_x0, seg_y0, seg_x1, seg_y1, num_segments, intersecting_segment);
 }
+
 #endif  // __CUDACC__

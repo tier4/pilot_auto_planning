@@ -339,21 +339,27 @@ public:
   __host__ __device__ float computePreferredLaneCenterCost(float x, float y) const;
   /** Exact-only mode for validation and backend benchmarks. */
   void setPreferredLaneCenterTextureEnabled(bool enabled);
-  /** Exact candidate ranges for path projection; disable for reference benchmarks. */
+  /** Candidate ranges are unavailable until their floating-point selection bound is certified.
+   * Keep the switch for callers, but always report and use the exhaustive fallback.
+   */
   void setProjectionRangeEnabled(bool on)
   {
-    projection_range_enabled_ = on;
-    if (!on && texture_state_.nearest_segment_range_points_ != 0) {
+    (void)on;
+    projection_range_enabled_ = false;
+    if (texture_state_.nearest_segment_range_points_ != 0) {
       texture_state_.nearest_segment_range_points_ = 0;
       if (this->GPUMemStatus_) distanceMapStateToDevice();
     }
   }
-  bool projection_range_enabled_ = true;
+  bool projection_range_enabled_ = false;
 
-  /** Exact broad phase of the road-border SAT over groups of 8 segments (bitwise identical); on
-   * by default. Takes effect at the next road-border update. */
-  void setRoadBorderBroadphaseEnabled(bool on) { road_border_broadphase_enabled_ = on; }
-  bool road_border_broadphase_enabled_ = true;
+  /** Grouped SAT currently falls back to exhaustive evaluation; see sat.cuh. */
+  void setRoadBorderBroadphaseEnabled(bool on)
+  {
+    (void)on;
+    road_border_broadphase_enabled_ = false;
+  }
+  bool road_border_broadphase_enabled_ = false;
   /** Split obstacle distance map: obstacles active at every step with a bitwise-identical pose
    * are evaluated once per texel instead of once per step slice (bitwise identical); on by
    * default. */
@@ -364,6 +370,7 @@ public:
   void setProjectionPruningEnabled(bool enabled)
   {
     runtimeData().projection_pruning_enabled_ = enabled;
+    if (!enabled) setProjectionRangeEnabled(false);
     dataToDevice();
   }
 
