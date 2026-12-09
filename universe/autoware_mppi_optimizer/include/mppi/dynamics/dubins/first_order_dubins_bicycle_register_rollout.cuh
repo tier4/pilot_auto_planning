@@ -178,6 +178,7 @@ struct CustomRolloutDynamics<
                               FirstOrderDubinsBicycle, kSteps, true>
                           : mppi_register_rollout::rolloutDynamicsRegisterStagedKernel<
                               FirstOrderDubinsBicycle, kSteps, false>;
+    if (!supportsKernelLaunch(kernel, kBlock, 0)) return false;
     kernel<<<(num_rollouts + kBlock - 1) / kBlock, kBlock, 0, stream>>>(
       dynamics->model_d_, controls, dt, num_timesteps, num_rollouts, init_x_d, y_d, t_begin, t_end,
       state_d);
@@ -191,6 +192,33 @@ struct CompactCostOutputs<
 {
   static constexpr int kWords = mppi_compact_outputs::kWords;
   __device__ static void expand(const float * w, float * y) { mppi_compact_outputs::expand(w, y); }
+};
+// These costs use private per-step scratch and terminal evaluation reads only the final output.
+template <>
+struct FlatCostCompatibility<
+  FirstOrderDubinsBicycleCost<autoware::mppi_optimizer::detail::kMppiHorizon>,
+  mppi::sampling_distributions::ColoredNoiseDistribution<FirstOrderDubinsBicycle::DYN_PARAMS_T>>
+{
+  static constexpr bool available = true;
+};
+
+template <>
+struct PipelineCompatibility<
+  FirstOrderDubinsBicycle,
+  FirstOrderDubinsBicycleCost<autoware::mppi_optimizer::detail::kMppiHorizon>,
+  mppi::sampling_distributions::ColoredNoiseDistribution<FirstOrderDubinsBicycle::DYN_PARAMS_T>>
+{
+  static constexpr bool available = true;
+  using SAMPLER =
+    mppi::sampling_distributions::ColoredNoiseDistribution<FirstOrderDubinsBicycle::DYN_PARAMS_T>;
+  static bool supports(FirstOrderDubinsBicycle *, SAMPLER * sampler, int horizon, int rollouts)
+  {
+    // The packer and expander above both use mppi_compact_outputs, for this exact model/cost pair.
+    return horizon > 0 && rollouts > 0 && sampler->getNumDistributions() == 1 &&
+           supportsKernelLaunch(
+             mppi_register_rollout::rolloutDynamicsRegisterStagedKernel<FirstOrderDubinsBicycle, 4, true>,
+             64, 0);
+  }
 };
 }  // namespace kernels
 }  // namespace mppi
