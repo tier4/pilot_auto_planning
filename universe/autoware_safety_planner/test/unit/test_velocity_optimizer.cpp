@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <limits>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace autoware::safety_planner
@@ -69,6 +70,46 @@ VelocityPlanningParams make_params()
   params.steer_rate = std::numeric_limits<double>::infinity();
   params.wheel_base_m = 2.8;
   return params;
+}
+
+//! A path through the given points every 1 m, headed along it, with the speed limit v_limit
+PathPointTrajectory make_path(
+  const std::vector<std::pair<double, double>> & xy, const double v_limit)
+{
+  std::vector<PathPointWithLaneId> points;
+  for (std::size_t i = 0; i < xy.size(); ++i) {
+    const auto & a = xy[i == 0 ? 0 : i - 1];
+    const auto & b = xy[i == 0 ? 1 : i];
+    const double yaw = std::atan2(b.second - a.second, b.first - a.first);
+    auto & p = points.emplace_back();
+    p.point.pose.position.x = xy[i].first;
+    p.point.pose.position.y = xy[i].second;
+    p.point.pose.orientation.z = std::sin(yaw / 2.0);
+    p.point.pose.orientation.w = std::cos(yaw / 2.0);
+  }
+  auto path = *PathPointTrajectory::Builder{}.build(points);
+  path.longitudinal_velocity_mps() = v_limit;
+  return path;
+}
+
+//! The slowest speed of the first 6 s of the plan from 10 m/s along the path, the steer rate the
+//! only binding limit (the path end, a stop, beyond the reach)
+double slowest_speed(
+  const PathPointTrajectory & path, const double steer_rate, const double steer_rate_window_m)
+{
+  constexpr std::size_t CHECKED_POINTS = 61;
+  auto params = make_params();
+  params.lat_accel = 1.0e3;
+  params.steer_rate = steer_rate;
+  params.steer_rate_window_m = steer_rate_window_m;
+  const auto points = plan_velocity(path, 0.0, {10.0, 0.0}, params, NUM_POINTS, TIME_STEP_S);
+  EXPECT_TRUE(points);
+  double slowest = std::numeric_limits<double>::infinity();
+  const auto plan = points.value_or(TrajectoryPoints{});
+  for (std::size_t k = 0; k < std::min(plan.size(), CHECKED_POINTS); ++k) {
+    slowest = std::min(slowest, static_cast<double>(plan[k].longitudinal_velocity_mps));
+  }
+  return slowest;
 }
 }  // namespace
 
@@ -237,6 +278,38 @@ TEST(PlanVelocity, StartsFromStandstillWithTheStopBeyondTheResolution)
     });
   EXPECT_GT(fastest->longitudinal_velocity_mps, 1.0);
   EXPECT_LE(points->back().pose.position.x, 30.0 + 1e-6);
+}
+
+TEST(PlanVelocity, KeepsTheSpeedOverAWiggleShorterThanTheSteerRateWindow)
+{
+  // A straight path with one point 1 cm aside: the spline rings its curvature, -0.044 at it and
+  // +0.028 1 m aside, dying out within 3 m of it, which read between neighboring grid points takes
+  // the speed down
+  std::vector<std::pair<double, double>> xy;
+  for (int i = 0; i <= 300; ++i) {
+    xy.emplace_back(i, i == 40 ? 0.01 : 0.0);
+  }
+  const auto path = make_path(xy, 10.0);
+  EXPECT_LT(slowest_speed(path, 0.25, 0.0), 8.0);
+  EXPECT_GT(slowest_speed(path, 0.25, 5.0), 9.5);
+}
+
+TEST(PlanVelocity, ReadsTheSameSteerRateOverAnyWindowOnAUniformRamp)
+{
+  // The curvature grows along the arc length at a constant rate from 40 m to 60 m, then stays: the
+  // steer rate it takes is the same over any window
+  constexpr double CURVATURE_RATE = 0.01;  // [1/m^2]
+  std::vector<std::pair<double, double>> xy{{0.0, 0.0}};
+  double yaw = 0.0;
+  for (int i = 1; i <= 300; ++i) {
+    const double s = std::min(i - 0.5, 60.0);
+    yaw += s > 40.0 ? CURVATURE_RATE * (s - 40.0) : 0.0;
+    xy.emplace_back(xy.back().first + std::cos(yaw), xy.back().second + std::sin(yaw));
+  }
+  const auto path = make_path(xy, 10.0);
+  const double over_one = slowest_speed(path, 0.1, 1.0);
+  EXPECT_LT(over_one, 9.0);
+  EXPECT_NEAR(slowest_speed(path, 0.1, 3.0), over_one, 0.1 * over_one);
 }
 
 }  // namespace autoware::safety_planner
