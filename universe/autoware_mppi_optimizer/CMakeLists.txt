@@ -195,7 +195,10 @@ if(CUDA_AVAIL)
   string(REPLACE "\"" "" _mppi_projection_math_flags "${_mppi_projection_math_flags}")
   string(REPLACE "'" "" _mppi_projection_math_flags "${_mppi_projection_math_flags}")
   set(_mppi_projection_precise_math 1)
-  if(_mppi_projection_math_flags MATCHES "use_fast_math|ftz[= ;]+(true|1)|prec-(sqrt|div)[= ;]+(false|0)|-Ofast|-ffast-math|-funsafe-math|-ffinite-math|-fassociative-math|-freciprocal-math|/fp:fast")
+  string(CONCAT _mppi_unsupported_math_pattern
+    "use_fast_math|ftz[= ;]+(true|1)|prec-(sqrt|div)[= ;]+(false|0)|"
+    "-Ofast|-ffast-math|-funsafe-math|-ffinite-math|-fassociative-math|-freciprocal-math|/fp:fast")
+  if(_mppi_projection_math_flags MATCHES "${_mppi_unsupported_math_pattern}")
     set(_mppi_projection_precise_math 0)
     message(STATUS "MPPI spatial pruning disabled: nonstandard floating-point flags")
   endif()
