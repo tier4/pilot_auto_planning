@@ -33,14 +33,14 @@ This can be downloaded by following [Download artifacts](https://github.com/auto
 
 With `model.backend: tensorrt`, the node builds the TensorRT engine from the ONNX model on its first start and saves it next to the ONNX as `<onnx stem>_batch<batch_size>_<precision>.engine` (e.g. `ml_planner_batch1_fp32.engine`). It loads that file on later starts instead of building again.
 
-To build the engine without building or running this node, use `scripts/build_trt_engine.sh`. It runs `trtexec` with the settings the node uses (1 GiB workspace, no auxiliary streams, batch dimension min=1 and opt=max=`batch_size`), and saves the engine under the name the node looks for.
+To build the engine without building or running this node, use `scripts/build_trt_engine.py`. It runs `trtexec` with the settings the node uses (1 GiB workspace, no auxiliary streams, batch dimension min=1 and opt=max=`batch_size`), and saves the engine under the name the node looks for.
 
 ```bash
 # fp32, batch_size 1 (the defaults in ml_planner.param.yaml)
-./scripts/build_trt_engine.sh --onnx ~/autoware_data/ml_models/ml_planner/ml_planner.onnx
+./scripts/build_trt_engine.py --onnx ~/autoware_data/ml_models/ml_planner/ml_planner.onnx
 
 # fp16, overwriting an existing engine
-./scripts/build_trt_engine.sh --onnx <path/to/onnx> --precision fp16 --force
+./scripts/build_trt_engine.py --onnx <path/to/onnx> --precision fp16 --force
 ```
 
 - Before building, it checks the model against `metadata.json` in the same way as the node (`onnx_sha256` and `major_version`). Pass `--skip-metadata-check` to skip this.
@@ -49,7 +49,7 @@ To build the engine without building or running this node, use `scripts/build_tr
 - `--precision` and `--batch-size` must match `model.precision` and `batch_size` in the parameter file, or the node does not find the engine and builds its own.
 - An engine only loads with the TensorRT version and GPU it was built with, so run the script on the machine that runs the node.
 
-Run `./scripts/build_trt_engine.sh --help` for all options. Alternatively, `ros2 launch autoware_ml_planner ml_planner.launch.xml build_only:=true` builds the engine with the node itself and exits.
+Run `./scripts/build_trt_engine.py --help` for all options. Alternatively, `ros2 launch autoware_ml_planner ml_planner.launch.xml build_only:=true` builds the engine with the node itself and exits.
 
 ### (2) Launch the planning simulator
 
