@@ -43,8 +43,7 @@ To build the engine without building or running this node, use `scripts/build_tr
 ./scripts/build_trt_engine.py --onnx <path/to/onnx> --precision fp16 --force
 ```
 
-- If a ROS workspace is sourced, it loads `libautoware_tensorrt_plugins.so` from `autoware_tensorrt_plugins`; pass `--plugins <path>` or `--no-plugins` to change this.
-- It reads the input shapes from the ONNX with the Python `onnx` module. Without the module, only `--batch-size 1` is supported.
+- It reads the input shapes from the ONNX with the Python `onnxruntime` module. Without the module, only `--batch-size 1` is supported.
 - `--precision` and `--batch-size` must match `model.precision` and `batch_size` in the parameter file, or the node does not find the engine and builds its own.
 - An engine only loads with the TensorRT version and GPU it was built with, so run the script on the machine that runs the node.
 

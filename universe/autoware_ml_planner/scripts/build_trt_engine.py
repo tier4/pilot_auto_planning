@@ -32,8 +32,6 @@ import subprocess
 import sys
 
 DEFAULT_TRTEXEC = Path("/usr/src/tensorrt/bin/trtexec")
-PLUGINS_PACKAGE = "autoware_tensorrt_plugins"
-PLUGINS_LIBRARY = "plugins/libautoware_tensorrt_plugins.so"
 
 
 class BuildError(Exception):
@@ -63,14 +61,6 @@ def parse_args() -> argparse.Namespace:
         "--precision", choices=["fp32", "fp16"], default="fp32", help="model.precision"
     )
     parser.add_argument("--batch-size", type=int, default=1, help="batch_size")
-    plugins = parser.add_mutually_exclusive_group()
-    plugins.add_argument(
-        "--plugins",
-        type=Path,
-        help=f"TensorRT plugin library (plugins_path). Default: {PLUGINS_PACKAGE} from the "
-        "sourced ROS workspace if found, otherwise none",
-    )
-    plugins.add_argument("--no-plugins", action="store_true", help="load no plugin library")
     parser.add_argument(
         "--output",
         type=Path,
@@ -113,32 +103,6 @@ def find_trtexec(trtexec: Path | None) -> Path:
     return trtexec
 
 
-def find_plugins(plugins: Path | None, no_plugins: bool) -> Path | None:
-    if no_plugins:
-        return None
-    if plugins is not None:
-        if not plugins.is_file():
-            raise BuildError(f"Plugin library not found: {plugins}")
-        return plugins
-    candidate = find_plugins_in_ros_workspace()
-    if candidate is None:
-        warn(f"{PLUGINS_PACKAGE} not found; building without plugins.")
-    return candidate
-
-
-def find_plugins_in_ros_workspace() -> Path | None:
-    try:
-        from ament_index_python.packages import PackageNotFoundError
-        from ament_index_python.packages import get_package_share_directory
-    except ImportError:
-        return None
-    try:
-        candidate = Path(get_package_share_directory(PLUGINS_PACKAGE)) / PLUGINS_LIBRARY
-    except PackageNotFoundError:
-        return None
-    return candidate if candidate.is_file() else None
-
-
 def shape_args(onnx: Path, batch_size: int) -> list[str]:
     """Return trtexec shape options matching the node's optimization profile.
 
@@ -146,32 +110,38 @@ def shape_args(onnx: Path, batch_size: int) -> list[str]:
     needs the full shape of every input for that, so the other dimensions are read from the ONNX.
     """
     try:
-        import onnx as onnx_lib
+        import onnxruntime
     except ImportError:
         if batch_size == 1:
             # trtexec sets every dynamic dimension to 1 when no shapes are given, which equals
             # the node's profile (min=opt=max=1) for batch_size 1.
-            warn("Python 'onnx' module not found; letting trtexec set the batch dimension to 1.")
+            warn(
+                "Python 'onnxruntime' module not found; "
+                "letting trtexec set the batch dimension to 1."
+            )
             return []
-        raise BuildError("Python 'onnx' module is required for --batch-size > 1 (pip install onnx)")
+        raise BuildError(
+            "Python 'onnxruntime' module is required for --batch-size > 1 "
+            "(pip install onnxruntime)"
+        )
 
-    graph = onnx_lib.load(str(onnx), load_external_data=False).graph
-    initializers = {initializer.name for initializer in graph.initializer}
+    # Only the input names and shapes are needed, so skip graph optimizations on loading.
+    options = onnxruntime.SessionOptions()
+    options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_DISABLE_ALL
+    session = onnxruntime.InferenceSession(str(onnx), options, providers=["CPUExecutionProvider"])
     min_shapes = []
     max_shapes = []
-    for graph_input in graph.input:
-        if graph_input.name in initializers:
-            continue
-        rest = []
-        for dim in graph_input.type.tensor_type.shape.dim[1:]:
-            if not dim.HasField("dim_value"):
-                raise BuildError(
-                    f"Input '{graph_input.name}' has a dynamic non-batch dimension; "
-                    "cannot build the optimization profile"
-                )
-            rest.append(str(dim.dim_value))
-        min_shapes.append(f"{graph_input.name}:" + "x".join(["1", *rest]))
-        max_shapes.append(f"{graph_input.name}:" + "x".join([str(batch_size), *rest]))
+    # get_inputs() lists only the graph inputs, not the initializers (weights).
+    for graph_input in session.get_inputs():
+        rest = graph_input.shape[1:]
+        # A dynamic dimension is a str (symbolic) or None; a fixed one is an int.
+        if not all(isinstance(dim, int) for dim in rest):
+            raise BuildError(
+                f"Input '{graph_input.name}' has a dynamic non-batch dimension; "
+                "cannot build the optimization profile"
+            )
+        min_shapes.append(f"{graph_input.name}:" + "x".join(map(str, [1, *rest])))
+        max_shapes.append(f"{graph_input.name}:" + "x".join(map(str, [batch_size, *rest])))
     return [
         "--minShapes=" + ",".join(min_shapes),
         "--optShapes=" + ",".join(max_shapes),
@@ -191,7 +161,6 @@ def build(args: argparse.Namespace) -> Path:
         raise BuildError(f"Engine already exists: {output} (use --force to overwrite)")
 
     trtexec = find_trtexec(args.trtexec)
-    plugins = find_plugins(args.plugins, args.no_plugins)
     shapes = shape_args(onnx, args.batch_size)
 
     # Write to a temporary file first so a failed build never leaves a broken engine for the node.
@@ -208,8 +177,6 @@ def build(args: argparse.Namespace) -> Path:
     ]
     if args.precision == "fp16":
         cmd.append("--fp16")
-    if plugins is not None:
-        cmd.append(f"--dynamicPlugins={plugins}")
 
     info("Running: " + " ".join(cmd))
     try:
