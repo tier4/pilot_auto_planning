@@ -31,13 +31,13 @@ This can be downloaded by following [Download artifacts](https://github.com/auto
 
 #### Building the TensorRT engine in advance (optional)
 
-With `model.backend: tensorrt`, the node builds the TensorRT engine from the ONNX model on its first start and saves it next to the ONNX as `<onnx stem>_batch<batch_size>_<precision>.engine` (e.g. `ml_planner_sampler_batch1_fp32.engine`). It loads that file on later starts instead of building again.
+With `model.backend: tensorrt`, the node builds the TensorRT engine from the ONNX model on its first start and saves it next to the ONNX as `<onnx stem>_batch<batch_size>_<precision>.engine` (e.g. `ml_planner_batch1_fp32.engine`). It loads that file on later starts instead of building again.
 
 To build the engine without building or running this node, use `scripts/build_trt_engine.sh`. It runs `trtexec` with the settings the node uses (1 GiB workspace, no auxiliary streams, batch dimension min=1 and opt=max=`batch_size`), and saves the engine under the name the node looks for.
 
 ```bash
 # fp32, batch_size 1 (the defaults in ml_planner.param.yaml)
-./scripts/build_trt_engine.sh --onnx ~/autoware_data/ml_models/ml_planner/ml_planner_sampler.onnx
+./scripts/build_trt_engine.sh --onnx ~/autoware_data/ml_models/ml_planner/ml_planner.onnx
 
 # fp16, overwriting an existing engine
 ./scripts/build_trt_engine.sh --onnx <path/to/onnx> --precision fp16 --force
