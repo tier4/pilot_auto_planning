@@ -408,7 +408,7 @@ std::optional<TrajectoryPoints> plan_velocity(
   std::vector<double> v_max(intervals + 1);
   // The steer rate is averaged over steer_rate_window_m, around the interval ending at the grid
   // point: read over one interval, a short wiggle of the curvature of the path, which the steering
-  // does not follow, drops the speed cap and brakes the plan hard
+  // does not follow, lowers the speed bound and brakes the plan hard
   std::vector<double> steers(intervals + 1);
   for (std::size_t i = 0; i <= intervals; ++i) {
     steers[i] = std::atan(path.curvature(s0 + static_cast<double>(i) * ds) * params.wheel_base_m);

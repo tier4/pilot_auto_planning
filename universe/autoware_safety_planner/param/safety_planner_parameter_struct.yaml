@@ -869,7 +869,7 @@ safety_planner:
         type: double
         default_value: 0.0
         read_only: true
-        description: "[m] window the steer rate of the speed limit is averaged over, filtering out short wiggles of the path; 0 means no averaging"
+        description: "[m] window the steer rate that bounds the speed is averaged over, filtering out short wiggles of the path; 0 means no averaging"
         validation:
           gt_eq<>: [0.0]
       weights:
