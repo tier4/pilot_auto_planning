@@ -200,6 +200,12 @@ if(CUDA_AVAIL)
     message(STATUS "MPPI spatial pruning disabled: nonstandard floating-point flags")
   endif()
   add_definitions(-DMPPI_PROJECTION_PRECISE_MATH=${_mppi_projection_precise_math})
+  set(_mppi_fused_noise_precise_math ${_mppi_projection_precise_math})
+  if(_mppi_projection_math_flags MATCHES "fmad[= ;]+(false|0)")
+    set(_mppi_fused_noise_precise_math 0)
+  endif()
+  add_definitions(-DMPPI_FUSED_NOISE_PRECISE_MATH=${_mppi_fused_noise_precise_math})
+
 
   # CUDA architectures to build device code for.
   #   Default : the portable gencode list shared with the perception/sensing CUDA
