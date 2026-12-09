@@ -31,6 +31,7 @@
 #include <cuda_runtime_api.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -158,6 +159,7 @@ struct Outputs
 struct FastPaths
 {
   unsigned vendor = mppi::kernels::kAllGpuOptimizations;
+  bool force_split = true;
   bool split_obstacle_map = true;
   bool road_border_broadphase = true;
   bool projection_range = true;
@@ -179,7 +181,9 @@ std::vector<Outputs> run(const Scene & scene, const FastPaths & paths, const int
 {
   const mppi::kernels::ScopedGpuOptimizations mask(paths.vendor);
   FirstOrderDubinsMppiInterface interface;
-  interface.forceSplitRolloutsForBenchmark();
+  if (paths.force_split) interface.forceSplitRolloutsForBenchmark();
+  interface.setPerformanceInstrumentationEnabled(
+    (paths.vendor & mppi::kernels::kTimePipeline) != 0);
   interface.setSplitObstacleMapEnabled(paths.split_obstacle_map);
   interface.setRoadBorderBroadphaseEnabled(paths.road_border_broadphase);
   interface.setProjectionRangeEnabled(paths.projection_range);
@@ -190,16 +194,40 @@ std::vector<Outputs> run(const Scene & scene, const FastPaths & paths, const int
   interface.setCostParams(costs);
   std::vector<Outputs> out;
   for (int cycle = 0; cycle < cycles; ++cycle) {
+    auto objects = scene.objects;
+    if (scene.name == "moving_obstacles" && cycle > 0) {
+      // Exercise varying-to-invariant poses, yaw invalidation, and count changes on one interface.
+      objects.objects.pop_back();
+      for (auto & object : objects.objects) {
+        object.kinematics.twist_with_covariance.twist.linear.x = cycle == 1 ? 0.0 : 2.0;
+        auto & orientation = object.kinematics.pose_with_covariance.pose.orientation;
+        orientation.z = std::sin(0.125 * cycle);
+        orientation.w = std::cos(0.125 * cycle);
+      }
+    }
     const auto result = interface.optimizeTrajectory(
-      scene.trajectory, makeOdometry(), std::nullopt, std::nullopt, scene.objects, scene.borders,
-      {}, {});
+      scene.trajectory, makeOdometry(), std::nullopt, std::nullopt, objects, scene.borders, {}, {});
     EXPECT_EQ(cudaDeviceSynchronize(), cudaSuccess);
     const auto dispatch = interface.performanceReport();
-    EXPECT_EQ(dispatch.kernel, "split");
+    if (paths.force_split) EXPECT_EQ(dispatch.kernel, "split");
     const unsigned rollout_bits = mppi::kernels::kRegisterDynamics | mppi::kernels::kFlatCost |
-      mppi::kernels::kDenseTerminalCost | mppi::kernels::kTimePipeline;
-    EXPECT_EQ(dispatch.effective_gpu_optimizations & rollout_bits, paths.vendor & rollout_bits)
-      << "Required rollout path did not execute: " << dispatch.rollout_fallback;
+                                  mppi::kernels::kDenseTerminalCost | mppi::kernels::kTimePipeline;
+    if (paths.force_split) {
+      EXPECT_EQ(dispatch.effective_gpu_optimizations & rollout_bits, paths.vendor & rollout_bits)
+        << "Required rollout path did not execute: " << dispatch.rollout_fallback;
+    }
+    if (dispatch.pipeline_chunks > 0) {
+      for (const char * name : {"MPPI/rollout_dynamics_chunk", "MPPI/rollout_cost_chunk"}) {
+        const auto phase = std::find_if(
+          dispatch.phases.begin(), dispatch.phases.end(),
+          [name](const auto & value) { return value.name == name; });
+        EXPECT_NE(phase, dispatch.phases.end());
+        if (phase != dispatch.phases.end()) {
+          EXPECT_EQ(
+            phase->gpu_calls, static_cast<std::size_t>(dispatch.pipeline_chunks * costs.max_iter));
+        }
+      }
+    }
     EXPECT_FALSE(dispatch.projection_range_enabled);
     EXPECT_FALSE(dispatch.road_border_broadphase_enabled);
 
@@ -271,8 +299,18 @@ TEST_F(GpuFastPaths, DefaultPathsAreBitwiseIdenticalToReferenceKernels)
   }
 }
 
+TEST_F(GpuFastPaths, AutomaticSelectionRetainsOutputParity)
+{
+  auto reference = referencePaths();
+  reference.force_split = false;
+  FastPaths fast;
+  fast.force_split = false;
+  const auto scene = scenes().front();
+  expectBitwiseEqual(run(scene, reference, 2), run(scene, fast, 2));
+}
+
 /** The reference kernels with one model-side fast path on. */
-FastPaths only(bool FastPaths::* path)
+FastPaths only(bool FastPaths::*path)
 {
   FastPaths paths = referencePaths();
   paths.*path = true;
@@ -302,8 +340,8 @@ TEST_F(GpuFastPaths, EachPathAloneIsBitwiseIdenticalToReferenceKernels)
     {"time pipeline", vendorOnly(opt::kRegisterDynamics | opt::kFlatCost | opt::kTimePipeline)},
     {"dense terminal cost", vendorOnly(opt::kFlatCost | opt::kDenseTerminalCost)},
     {"split obstacle map", only(&FastPaths::split_obstacle_map)},
-    {"road-border broad phase", only(&FastPaths::road_border_broadphase)},
-    {"projection ranges", only(&FastPaths::projection_range)},
+    {"road-border exhaustive fallback", only(&FastPaths::road_border_broadphase)},
+    {"projection range fallback", only(&FastPaths::projection_range)},
   };
   for (const auto & scene : scenes()) {
     SCOPED_TRACE(scene.name);

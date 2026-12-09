@@ -7,9 +7,9 @@ ROS graph, simulator, rosbag, map server, or display. It uses the real optimizer
 requires its normal runtime libraries and a compatible CUDA GPU. It does not provide a CPU MPPI
 backend or measure plugin activation, route queries, publication, or whole-system scheduling.
 
-Current review basis (2026-12-02): planning `226ba3407` and vendor `ffbc443`. This package requires
-that vendor's recorder/NVTX and cooperative-store APIs even with benchmarks disabled; historical
-vendor `main` at `32aaff5` is insufficient. The supplied target results compare planning `113c3992a`
+Use the vendor revision pinned by `build_depends_cuda.repos` for current source, even with benchmarks
+disabled. See [review fixes](../MPPI_REVIEW_FIXES.md) for current contracts and validation status.
+Historical review basis (2026-12-02): planning `226ba3407` and vendor `ffbc443`. The supplied target results compare planning `113c3992a`
 with `226ba3407`, using vendor `ffbc443` in both. Five successful scenarios and the hairpin traces
 are analyzed in the [target findings](../GPU_PERFORMANCE_REVIEW.md#target-hardware-findings-2026-12-02).
 
@@ -18,6 +18,30 @@ Use the [current optimization plan](../GPU_PERFORMANCE_REVIEW.md#prioritized-rec
 remain historical context. Dedicated constraint-barrier, partial-block and yaw-invalidation tests
 and sanitizer results are still required; successful performance cases do not replace them.
 No builds, tests, benchmarks or profilers were run during this documentation update.
+
+## Dispatch and timing after the review fixes
+
+JSON records include the requested and effective GPU masks, actual dynamics implementation,
+rollout fallback, output layout, pipeline chunk count, projection ranges, grouped road-border SAT
+and split obstacle-map enablement. Use those fields when pairing results.
+
+The cooperative/legacy output-store benchmark explicitly masks register and pipeline dynamics and
+forces split rollouts. It compares the old output stores; it is not an end-to-end measurement of
+the default pipeline. `forceSplitRolloutsForBenchmark()` instead preserves requested fast paths
+for parity testing. Disabling projection pruning also disables candidate ranges.
+
+Candidate ranges and grouped SAT now fall back to exhaustive evaluation because their floating-point
+bounds were not certified. This is reflected in effective enablement. Public trajectory storage
+remains full-sized even in the pipeline, with a separately timed compact-output expansion pass.
+
+Pipeline phases are `MPPI/rollout_pipeline` (inclusive main-stream elapsed time),
+`MPPI/rollout_dynamics_chunk` (side stream), `MPPI/rollout_cost_chunk` (main stream),
+`MPPI/rollout_output_expansion` and `MPPI/rollout_cost_reduction`. Chunk records aggregate across
+chunks. Do not sum overlapping streams or add nested phases to their inclusive parent. The legacy
+nonpipeline phases remain unchanged.
+
+Historical latency numbers do not establish the performance of these fixes. Rebuild both
+repositories, retain binary/library hashes and rerun matched workloads before drawing conclusions.
 
 ## Explicit build and execution
 

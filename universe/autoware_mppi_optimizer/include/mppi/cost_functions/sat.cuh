@@ -151,8 +151,8 @@ __device__ __forceinline__ bool checkRectSegmentIntersectionsGrouped(
 {
   (void)groups;
   return checkRectSegmentIntersections(
-    ego_x, ego_y, ego_yaw, front_ext, back_ext, left_ext, right_ext, margin,
-    seg_x0, seg_y0, seg_x1, seg_y1, num_segments, intersecting_segment);
+    ego_x, ego_y, ego_yaw, front_ext, back_ext, left_ext, right_ext, margin, seg_x0, seg_y0, seg_x1,
+    seg_y1, num_segments, intersecting_segment);
 }
 
 #endif  // __CUDACC__

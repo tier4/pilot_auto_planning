@@ -216,7 +216,8 @@ struct PipelineCompatibility<
     // The packer and expander above both use mppi_compact_outputs, for this exact model/cost pair.
     return horizon > 0 && rollouts > 0 && sampler->getNumDistributions() == 1 &&
            supportsKernelLaunch(
-             mppi_register_rollout::rolloutDynamicsRegisterStagedKernel<FirstOrderDubinsBicycle, 4, true>,
+             mppi_register_rollout::rolloutDynamicsRegisterStagedKernel<
+               FirstOrderDubinsBicycle, 4, true>,
              64, 0);
   }
 };

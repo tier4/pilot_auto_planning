@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace autoware::mppi_optimizer::output_test
@@ -476,6 +477,22 @@ TEST_F(GpuDynamicsOutput, ProductionRolloutMatchesLegacyStoresBits)
     }
   }
 }
+TEST(SatCompatibility, UnorderedRotationPreservesConservativeIntersection)
+{
+  const float x0[] = {10.0F};
+  const float y0[] = {-1.0F};
+  const float x1[] = {10.0F};
+  const float y1[] = {1.0F};
+  int index = -1;
+  EXPECT_FALSE(checkRectSegmentIntersections(
+    0.0F, 0.0F, 0.0F, 1.0F, 1.0F, 1.0F, 1.0F, 0.0F, x0, y0, x1, y1, 1, &index));
+  EXPECT_EQ(index, -1);
+  EXPECT_TRUE(checkRectSegmentIntersections(
+    0.0F, 0.0F, std::numeric_limits<float>::quiet_NaN(), 1.0F, 1.0F, 1.0F, 1.0F, 0.0F, x0, y0, x1,
+    y1, 1, &index));
+  EXPECT_EQ(index, 0);
+}
+
 TEST_F(GpuDynamicsOutput, RegisterAndCompactChunksMatchRawLegacyOutputs)
 {
   using Model = FirstOrderDubinsBicycle;
@@ -571,12 +588,12 @@ TEST_F(GpuDynamicsOutput, RegisterAndCompactChunksMatchRawLegacyOutputs)
             }
             using Cost = FirstOrderDubinsBicycleCost<detail::kMppiHorizon>;
             const auto count = static_cast<std::size_t>(rollouts) * steps;
-            mppi::kernels::expandCompactOutputs<Cost><<<(count + 127) / 128, 128>>>(
-              packed.data, actual.data + guard, count);
+            mppi::kernels::expandCompactOutputs<Cost>
+              <<<(count + 127) / 128, 128>>>(packed.data, actual.data + guard, count);
           } else {
             ASSERT_TRUE(Custom::launch(
-              &model, &sampler, kDt, steps, rollouts, 0, steps, input.data + guard,
-              nullptr, actual.data + guard, false, nullptr));
+              &model, &sampler, kDt, steps, rollouts, 0, steps, input.data + guard, nullptr,
+              actual.data + guard, false, nullptr));
           }
           HANDLE_ERROR(cudaGetLastError());
           HANDLE_ERROR(cudaDeviceSynchronize());

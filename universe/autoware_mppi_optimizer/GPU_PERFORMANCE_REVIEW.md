@@ -103,9 +103,10 @@ planning `226ba3407`, with MPPI-Generic vendor
 The findings below come from source inspection and read-only analysis of supplied JSON and SQLite
 artifacts. This update changes Markdown documentation only.
 
-This package requires the vendor performance recorder, stream-aware NVTX ranges, and cooperative
-output-store APIs, including when `MPPI_BUILD_PERFORMANCE_BENCHMARKS` is disabled. Use the compatible
-vendor revision above; the historical vendor `main` revision `32aaff5` lacks these APIs.
+Current source requires the vendor revision pinned in `build_depends_cuda.repos`, including when
+`MPPI_BUILD_PERFORMANCE_BENCHMARKS` is disabled. The revision above belongs to the historical
+measurement pair and is not compatible with current source. See [review fixes](MPPI_REVIEW_FIXES.md)
+for the resource, dispatch, arithmetic and output-layout contracts of the repaired implementation.
 
 The architecture retains persistent CUDA resources and cuFFT plans, batched scene updates,
 cached distance textures, device-side weighting/control updates, and final result download.
