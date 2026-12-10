@@ -264,7 +264,7 @@ void DiffusionPlanner::load_model()
   core_->resolve_model_paths();
   core_->load_model();
   if (auto * perf_counters = core_->perf_counters()) {
-    perf_counters->set_sink([this](const autoware::cuda_utils::PerfReport & report) {
+    perf_counters->set_report_callback([this](const autoware::cuda_utils::PerfReport & report) {
       autoware::cuda_utils::publish_perf_report<autoware_internal_debug_msgs::msg::Float64Stamped>(
         *debug_publisher_, report);
     });
