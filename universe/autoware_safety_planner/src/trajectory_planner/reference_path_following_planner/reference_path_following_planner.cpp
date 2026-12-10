@@ -622,10 +622,18 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
     shifted = autoware::experimental::trajectory::pretty_build(
       shift_path_points(path, arc_lengths, all_offsets));
   }
+  // A shift leaves the path about as long as it was. Off the route (manual driving) the heading
+  // error to the reference_path nears 90 deg, where tan() in ego_slope and the linearized QP mean
+  // nothing: offsets of up to 1e15 m came out as solved, and sampling a path that long took the
+  // node down with a bad_alloc. That is a failure of the shift like any other
+  constexpr double MAX_LENGTH_RATIO = 3.0;
+  if (shifted && !(shifted->length() <= MAX_LENGTH_RATIO * path.length())) {
+    shifted.reset();
+    adopt(LateralAttempt::FAILED);
+  }
   if (!shifted) {
     return std::nullopt;
   }
-
   auto marker = autoware_utils_visualization::create_default_marker(
     "map", stamp, "reference_path_following_shifted_path", 0, Marker::LINE_STRIP,
     autoware_utils_visualization::create_marker_scale(0.15, 0.0, 0.0),

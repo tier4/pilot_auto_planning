@@ -56,6 +56,19 @@ struct ClosedLoopConfig
   size_t lane_change_start_step{0};
   size_t lane_change_duration_steps{0};
   double lane_change_offset_m{0.0};
+  //! Stands in for manual driving off the route: from manual_drive_start_step on the planner's
+  //! output is ignored and the ego pose is overwritten every cycle, driving at
+  //! manual_drive_speed_mps along the arcs of manual_drive_segments in turn. The planner keeps
+  //! being called (it must survive, whatever it outputs), and the run ends with the last segment.
+  //! Empty = none
+  struct ManualDriveSegment
+  {
+    size_t steps{0};
+    double curvature{0.0};  //!< [1/m], positive = left
+  };
+  size_t manual_drive_start_step{0};
+  double manual_drive_speed_mps{0.0};
+  std::vector<ManualDriveSegment> manual_drive_segments;
 };
 
 //! Ego state at the start of a cycle and the trajectory planned in that cycle
@@ -82,6 +95,7 @@ struct ClosedLoopResult
   //! Cycles in which the planner gave up (a trajectory of the ego point alone); the ego then
   //! keeps following the last complete trajectory
   size_t planner_failures{0};
+  double max_plan_time_s{0.0};  //!< longest SafetyPlanner::plan call
 };
 
 //! Validity check of one output trajectory. Returns the list of violations (empty if valid)
@@ -113,6 +127,9 @@ private:
   void advance_ego(const Trajectory & trajectory, double t_target);
   bool lane_change_active() const;
   void inject_lane_change();
+  //! The segment the manual drive is in at step_; nullptr before it starts and after it ends
+  const ClosedLoopConfig::ManualDriveSegment * manual_drive_segment() const;
+  void advance_manual_drive(const ClosedLoopConfig::ManualDriveSegment & segment);
   bool update_route_manager();
 
   Params params_;

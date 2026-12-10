@@ -21,9 +21,11 @@
 #include <rclcpp/time.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -285,6 +287,34 @@ void ClosedLoopSimulator::inject_lane_change()
   pose.position.y += std::cos(yaw) * shift;
 }
 
+const ClosedLoopConfig::ManualDriveSegment * ClosedLoopSimulator::manual_drive_segment() const
+{
+  size_t begin = config_.manual_drive_start_step;
+  for (const auto & segment : config_.manual_drive_segments) {
+    if (step_ >= begin && step_ < begin + segment.steps) {
+      return &segment;
+    }
+    begin += segment.steps;
+  }
+  return nullptr;
+}
+
+void ClosedLoopSimulator::advance_manual_drive(const ClosedLoopConfig::ManualDriveSegment & segment)
+{
+  const double v = config_.manual_drive_speed_mps;
+  auto & pose = input_.odometry.pose.pose;
+  const double yaw = autoware_utils_geometry::get_rpy(pose).z;
+  const double yaw_next = yaw + v * segment.curvature * config_.dt_s;
+  const double yaw_mid = 0.5 * (yaw + yaw_next);
+  pose.position.x += v * std::cos(yaw_mid) * config_.dt_s;
+  pose.position.y += v * std::sin(yaw_mid) * config_.dt_s;
+  pose.orientation = autoware_utils_geometry::create_quaternion_from_yaw(yaw_next);
+  input_.odometry.twist.twist.linear.x = v;
+  input_.acceleration.accel.accel.linear.x = 0.0;
+  input_.steering.steering_tire_angle =
+    static_cast<float>(std::atan(input_.vehicle_info.wheel_base_m * segment.curvature));
+}
+
 ClosedLoopResult ClosedLoopSimulator::run()
 {
   ClosedLoopResult result;
@@ -309,18 +339,25 @@ ClosedLoopResult ClosedLoopSimulator::run()
     predicted_objects_.header.stamp = stamp;
     input_.predicted_objects = std::make_shared<const PredictedObjects>(predicted_objects_);
 
+    const auto * manual = manual_drive_segment();
+    if (
+      !manual && !config_.manual_drive_segments.empty() &&
+      step_ >= config_.manual_drive_start_step) {
+      return finish("manual drive finished at step " + std::to_string(step_));
+    }
+
     const double goal_distance =
       autoware_utils_geometry::calc_distance2d(input_.odometry.pose.pose, input_.goal_pose);
     if (
-      goal_distance < config_.goal_distance_threshold_m &&
+      !manual && goal_distance < config_.goal_distance_threshold_m &&
       std::abs(input_.odometry.twist.twist.linear.x) < config_.goal_velocity_threshold_mps) {
       return finish("goal reached at step " + std::to_string(step_), true);
     }
     // Progress is the distance driven, not the goal distance: a route may head away from the goal
     // for hundreds of meters before turning back
     if (
-      autoware_utils_geometry::calc_distance2d(input_.odometry.pose.pose, last_progress_pose) >=
-      config_.stall_progress_m) {
+      manual || autoware_utils_geometry::calc_distance2d(
+                  input_.odometry.pose.pose, last_progress_pose) >= config_.stall_progress_m) {
       last_progress_pose = input_.odometry.pose.pose;
       last_progress_step = step_;
     } else if (step_ - last_progress_step >= config_.stall_window_steps) {
@@ -330,10 +367,36 @@ ClosedLoopResult ClosedLoopSimulator::run()
     }
 
     if (!update_route_manager()) {
+      if (manual) {
+        advance_manual_drive(*manual);  // off the route; the node skips such a cycle too
+        continue;
+      }
       return finish("failed to create RouteManager at step " + std::to_string(step_));
     }
 
-    const auto planned = planner_.plan(input_);
+    // An exception out of plan() takes the node down, so it ends the run as a violation
+    const auto plan_start = std::chrono::steady_clock::now();
+    std::string thrown;
+    const auto planned_or_thrown = [&]() -> std::optional<decltype(planner_.plan(input_))> {
+      try {
+        return planner_.plan(input_);
+      } catch (const std::exception & e) {
+        thrown = e.what();
+        return std::nullopt;
+      }
+    }();
+    result.max_plan_time_s = std::max(
+      result.max_plan_time_s,
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - plan_start).count());
+    if (!planned_or_thrown) {
+      result.violations.push_back("step " + std::to_string(step_) + ": plan threw: " + thrown);
+      return finish("plan threw at step " + std::to_string(step_));
+    }
+    const auto & planned = *planned_or_thrown;
+    if (manual && (!planned || !planned->normal_trajectory)) {
+      advance_manual_drive(*manual);  // the node skips such a cycle too
+      continue;
+    }
     if (!planned) {
       result.violations.push_back(
         "step " + std::to_string(step_) + ": plan failed: " + planned.error());
@@ -354,6 +417,10 @@ ClosedLoopResult ClosedLoopSimulator::run()
       StepRecord{
         input_.odometry, input_.acceleration, input_.steering, trajectory,
         std::move(reference_path_xy)});
+    if (manual) {
+      advance_manual_drive(*manual);  // whatever the planner put out, the driver does not follow
+      continue;
+    }
 
     // The planner has no fallback: on failure it returns the ego point alone,
     // which is counted here and bridged with the last complete trajectory rather than treated as
