@@ -2294,7 +2294,6 @@ struct FirstOrderDubinsMppiInterface::Impl
   FirstOrderDubinsMppiControl runStep(
     const FirstOrderDubinsMppiControlSequencePostprocessor & control_postprocessor)
   {
-    using autoware::cuda_utils::PerfStage;
     perf_counters_.begin_frame(rclcpp::Time(diffusion_reference.header.stamp).nanoseconds());
 
     // History taps used by this cycle's Savitzky–Golay (before slideControlSequence).
@@ -2404,17 +2403,17 @@ struct FirstOrderDubinsMppiInterface::Impl
         obstacle_count > 0 ? obs_half_width.data() : nullptr, obstacle_count, kRefHorizon);
       cost.setVegetationPoints(vegetation_points);
       uploadBoundarySegments();
-      auto perf_scope = perf_counters_.scope(PerfStage::OTHER, controller->stream_);
+      perf_counters_.start(controller->stream_, "distance_map");
       cost.commitDataUpdate();
+      perf_counters_.stop();
     }
     cost.renderDistanceMapTextureDebug();
 
     controller->updateImportanceSampler(u_nom);
     // u[0] is newly issuable. Already committed inputs are represented by the plant delay
     // queues, so no prefix of the new control sequence is excluded from sampling.
-    auto perf_scope = perf_counters_.scope(PerfStage::OTHER, controller->stream_);
+    perf_counters_.start(controller->stream_, "compute_control");
     controller->computeControl(x, 0);
-    perf_scope.close();
     perf_counters_.end_frame();
     checkCuda("computeControl");
 
