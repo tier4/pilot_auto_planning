@@ -13,4 +13,4 @@ autoware_agnocast_wrapper_register_node(${PROJECT_NAME}
   AGNOCAST_EXECUTOR AgnocastOnlySingleThreadedExecutor
 )
 
-ament_auto_package()
+ament_auto_package(INSTALL_TO_SHARE launch)

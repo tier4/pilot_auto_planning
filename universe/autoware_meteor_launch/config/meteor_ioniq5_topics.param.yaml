@@ -1,0 +1,18 @@
+# METEOR input order is front, front left, front right, rear left, rear right.
+/**:
+  ros__parameters:
+    input:
+      image_topics:
+        - /sensing/camera/camera1/image_rect_meteor
+        - /sensing/camera/camera5/image_rect_meteor
+        - /sensing/camera/camera6/image_rect_meteor
+        - /sensing/camera/camera7/image_rect_meteor
+        - /sensing/camera/camera8/image_rect_meteor
+      camera_info_topics:
+        - /sensing/camera/camera1/camera_info
+        - /sensing/camera/camera5/camera_info
+        - /sensing/camera/camera6/camera_info
+        - /sensing/camera/camera7/camera_info
+        - /sensing/camera/camera8/camera_info
+      pointcloud_topic: /sensing/lidar/concatenated/pointcloud
+      velocity_topic: /localization/kinematic_state

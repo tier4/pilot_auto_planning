@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<launch>
+  <arg name="input_trajectory" default="/meteor/output/ego_trajectory"/>
+  <arg name="output_candidates"/>
+
+  <node pkg="autoware_meteor_trajectory_adapter" exec="autoware_meteor_trajectory_adapter_node" name="meteor_trajectory_adapter" output="screen">
+    <remap from="~/input/trajectory" to="$(var input_trajectory)"/>
+    <remap from="~/output/candidates" to="$(var output_candidates)"/>
+  </node>
+</launch>
