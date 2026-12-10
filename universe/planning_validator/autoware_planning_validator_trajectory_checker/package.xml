@@ -5,9 +5,8 @@
   <version>0.50.0</version>
   <description>The autoware_planning_validator_trajectory_checker package</description>
 
-  <maintainer email="satoshi.ota@tier4.jp">Satoshi Ota</maintainer>
-  <maintainer email="alqudah.mohammad@tier4.jp">Alqudah Mohammad</maintainer>
-  <maintainer email="kyoichi.sugahara@tier4.jp">kyoichi sugahara</maintainer>
+  <maintainer email="mohammad.alqudah.dev@gmail.com">Alqudah Mohammad</maintainer>
+  <maintainer email="zulfaqar.azmi@tier4.jp">Zulfaqar Azmi</maintainer>
 
   <license>Apache License 2.0</license>
 

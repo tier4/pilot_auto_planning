@@ -76,6 +76,18 @@ struct SlowDownPlanningParam
   double time_margin_on_target_velocity{0.0};
   double moving_object_speed_threshold{0.0};
   double moving_object_hysteresis_range{0.0};
+  //! [s] the opposite motion class must hold this long before an object switches to moving
+  double time_to_confirm_moving{0.0};
+  //! [s] the opposite motion class must hold this long before an object switches to stationary
+  double time_to_confirm_stationary{0.0};
+  //! [m/s^2] deceleration of the ego stopping distance that bounds where a new slow down starts
+  double reaction_range_deceleration{0.0};
+  //! [m/s^3] jerk of the ego stopping distance
+  double reaction_range_jerk{0.0};
+  //! [s] delay before the ego starts braking in the stopping distance
+  double reaction_range_delay_time{0.0};
+  //! [m] added to the ego stopping distance
+  double reaction_range_margin{0.0};
   // Key is ObjectClassification::label
   std::map<std::uint8_t, ObjectTypeSpecificParams> object_type_specific_params{};
 };

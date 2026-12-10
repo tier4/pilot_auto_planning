@@ -5,6 +5,7 @@
   <description>Calculates and publishes remaining distance and time of the mission.</description>
 
   <maintainer email="ahmed.ebrahim@leodrive.ai">Ahmed Ebrahim</maintainer>
+  <maintainer email="takumi.odashima@tier4.jp">Takumi Odashima</maintainer>
 
   <license>Apache License 2.0</license>
 

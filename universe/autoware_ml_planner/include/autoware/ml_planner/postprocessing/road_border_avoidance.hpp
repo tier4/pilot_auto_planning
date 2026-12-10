@@ -21,9 +21,12 @@
 #include <autoware_planning_msgs/msg/trajectory.hpp>
 #include <geometry_msgs/msg/pose.hpp>
 
+#include <boost/geometry/index/rtree.hpp>
+
 #include <lanelet2_core/LaneletMap.h>
 
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 namespace autoware::ml_planner::postprocess
@@ -111,11 +114,19 @@ public:
     const Trajectory & raw_trajectory, const geometry_msgs::msg::Pose & ego_pose) const;
 
 private:
+  // Bounding box of a segment in road_borders_ and the segment's index.
+  using IndexedBox = std::pair<autoware_utils_geometry::Box2d, size_t>;
+
   RoadBorderAvoidanceParams params_;
   // Inflated ego footprint in base_link frame.
   autoware_utils_geometry::LinearRing2d base_footprint_;
+  // Largest distance of a base_footprint_ corner from base_link.
+  double footprint_radius_m_{0.0};
   // Road border segments (two points each) in map frame.
   std::vector<RoadBorder> road_borders_;
+  // Bounding box of each segment in road_borders_ (same index).
+  std::vector<autoware_utils_geometry::Box2d> road_border_boxes_;
+  boost::geometry::index::rtree<IndexedBox, boost::geometry::index::rstar<16>> road_border_index_;
 };
 
 }  // namespace autoware::ml_planner::postprocess
