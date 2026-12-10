@@ -30,7 +30,7 @@ colcon build --base-paths src --packages-up-to autoware_ml_planner --cmake-args 
 source install/setup.bash
 ```
 
-The CUDA manifest pins T4Scene and DiffusionPlanner2. Colcon discovers DiffusionPlanner2’s native adapter as a workspace dependency. Its Python binding is off by default.
+The CUDA manifest pins the released T4Scene v1.0.0 SDK and the upstream DiffusionPlanner2 revision containing the shared adapter. Colcon discovers DiffusionPlanner2’s native adapter as a workspace dependency. Its Python binding is off by default.
 
 Install the major-version-7 model and matching `metadata.json` in the directory
 selected by `model.base_model_directory`. The default ONNX filename is
@@ -129,7 +129,7 @@ Parameters can be set via YAML (see `config/ml_planner.param.yaml`).
 
 ### Online sampling
 
-The node polls its ROS subscriptions at each planning tick and anchors the T4Scene window to the latest accepted odometry. The adapter's `config/online.yaml` profile resamples the polled history and current sample at 100 ms intervals. Periodic inputs keep the first accepted payload at each measurement stamp, except traffic-light reports, which are selected by group with a 200 ms maximum age. The `traffic_light_group_msg_timeout_seconds` parameter can impose a shorter age limit. The most recently polled route stays active, even when its header stamp is older than the previous route. Planning skips a tick if no eligible tracking, steering or turn indicator observation supports the current row. The original acceleration sample still goes directly to the trajectory optimizer.
+The node polls its ROS subscriptions at each planning tick and anchors the T4Scene window to the latest accepted odometry. The adapter's `config/online.yaml` profile resamples the polled history and current sample at 100 ms intervals. Periodic inputs keep the first accepted payload at each measurement stamp, except traffic-light reports, which are selected by group with a 200 ms maximum age. The `traffic_light_group_msg_timeout_seconds` parameter can impose a shorter age limit on the node's Scene view; the model tensors and debug signal use that same view. It does not extend the profile's 200 ms limit. The most recently polled route stays active, even when its header stamp is older than the previous route. Planning skips a tick if no eligible tracking, steering or turn indicator observation supports the current row. The original acceleration sample still goes directly to the trajectory optimizer.
 
 Use a fresh planner instance when seeking backward or restarting bag playback with simulated time.
 

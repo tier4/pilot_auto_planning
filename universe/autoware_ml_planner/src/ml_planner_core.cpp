@@ -70,7 +70,8 @@ void apply_traffic_light_timeout(t4scene::T4Scene & scene, const double timeout_
          ++group) {
       for (auto i = values.element_offsets->at(group); i < values.element_offsets->at(group + 1);
            ++i) {
-        auto stamp = values.element_timestamps_ns ? values.element_timestamps_ns->get(i) : std::nullopt;
+        auto stamp =
+          values.element_timestamps_ns ? values.element_timestamps_ns->get(i) : std::nullopt;
         if (!stamp) {
           stamp = batch_stamp;
         }
@@ -258,7 +259,7 @@ void MLPlannerCore::set_map(const std::shared_ptr<const lanelet::LaneletMap> & l
   }
 }
 
-::diffusion_planner::adapter::TensorMapResult MLPlannerCore::create_input_data(
+tl::expected<TensorMap, std::string> MLPlannerCore::create_input_data(
   const t4scene::T4Scene & scene, Odometry::ConstSharedPtr odometry,
   const TrackedObjects & tracked_objects, LaneletRoute::ConstSharedPtr route)
 {

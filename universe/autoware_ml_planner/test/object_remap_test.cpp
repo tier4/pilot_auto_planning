@@ -96,12 +96,18 @@ protected:
     auto & segment = route.segments.emplace_back();
     segment.preferred_primitive.id = lane.id();
     segment.primitives.push_back(segment.preferred_primitive);
+    autoware_vehicle_msgs::msg::SteeringReport steering;
+    steering.stamp = odometry.header.stamp;
+    autoware_vehicle_msgs::msg::TurnIndicatorsReport indicator;
+    indicator.stamp = odometry.header.stamp;
+    indicator.report = autoware_vehicle_msgs::msg::TurnIndicatorsReport::DISABLE;
     TrackedObjects objects;
     objects.header = odometry.header;
     objects.objects.push_back(object);
     if (
       !builder.ingest(odometry, anchor_ns) || !builder.ingest(route, anchor_ns) ||
-      !builder.ingest(objects, anchor_ns)) {
+      !builder.ingest(objects, anchor_ns) || !builder.ingest(steering, anchor_ns) ||
+      !builder.ingest(indicator, anchor_ns)) {
       return tl::unexpected(std::string("T4Scene rejected a test observation"));
     }
 
@@ -112,6 +118,7 @@ protected:
     scene.map.emplace();
     scene.map->global_origin_3d = identity;
     scene.map->lanelet_map = map;
+    scene.map->has_elevation = true;
     scene.ego->shape.emplace();
     scene.ego->shape->base_link_to_front = 3.5;
     scene.ego->shape->length = 4.5;

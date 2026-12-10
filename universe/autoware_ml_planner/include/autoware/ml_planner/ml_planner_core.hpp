@@ -114,7 +114,8 @@ struct MLPlannerParams
   bool build_only;
   double planning_frequency_hz;
   double traffic_light_group_msg_timeout_seconds;
-  ::diffusion_planner::adapter::RouteType route_type{::diffusion_planner::adapter::RouteType::EgoStart};
+  ::diffusion_planner::adapter::RouteType route_type{
+    ::diffusion_planner::adapter::RouteType::EgoStart};
   int batch_size;
   std::vector<double> noise_scale_list;
   optimization::TrajectoryOptimizationParams trajectory_optimization;
@@ -176,7 +177,7 @@ public:
   /**
    * @brief Build inference inputs and retain the original messages used by postprocessing.
    */
-  ::diffusion_planner::adapter::TensorMapResult create_input_data(
+  tl::expected<TensorMap, std::string> create_input_data(
     const t4scene::T4Scene & scene, Odometry::ConstSharedPtr odometry,
     const TrackedObjects & tracked_objects, LaneletRoute::ConstSharedPtr route);
 

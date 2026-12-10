@@ -397,6 +397,13 @@ TEST(LaneletRouteTrafficLightIntegration, UsesTheOnlinePerGroupSelection)
   ASSERT_TRUE(builder.ingest(future, anchor));
   ASSERT_TRUE(builder.ingest(*route, anchor));
   ASSERT_TRUE(builder.ingest(*odometry, anchor));
+  autoware_vehicle_msgs::msg::SteeringReport steering;
+  steering.stamp = odometry->header.stamp;
+  ASSERT_TRUE(builder.ingest(steering, anchor));
+  autoware_vehicle_msgs::msg::TurnIndicatorsReport indicator;
+  indicator.stamp = odometry->header.stamp;
+  indicator.report = autoware_vehicle_msgs::msg::TurnIndicatorsReport::DISABLE;
+  ASSERT_TRUE(builder.ingest(indicator, anchor));
   const auto signals =
     builder.build_window(anchor, {"online"}, anchor).current_frame().traffic_lights;
   ASSERT_TRUE(signals && signals->group_ids && signals->element_timestamps_ns);
@@ -418,6 +425,7 @@ TEST(LaneletRouteTrafficLightIntegration, UsesTheOnlinePerGroupSelection)
     scene.map.emplace();
     scene.map->global_origin_3d = identity;
     scene.map->lanelet_map = map;
+    scene.map->has_elevation = true;
     return core.create_input_data(scene, current, TrackedObjects{}, route);
   };
   const auto first = compute(odometry);
