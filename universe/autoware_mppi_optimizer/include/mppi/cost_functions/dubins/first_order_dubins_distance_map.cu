@@ -317,43 +317,6 @@ __global__ void generateObstacleDistanceMapKernel(
 }  // namespace
 
 template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
-__host__ void FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::
-  setDistanceMapTextureDebugEnabled(const bool enable)
-{
-  // Store the preference without creating a CUDA/GL context during CPU configuration.
-  distance_map_texture_debug_enabled_ = enable;
-  const bool visualizer_was_enabled = this->texture_state_.distance_map_visualizer_ != nullptr;
-  configureDistanceMapTextureVisualizer(
-    this->texture_state_.distance_map_visualizer_, enable && this->GPUMemStatus_,
-    this->texture_state_.kStaticDistanceMapWidth, this->texture_state_.kStaticDistanceMapHeight,
-    this->texture_state_.kObstacleDistanceMapWidth, this->texture_state_.kObstacleDistanceMapHeight,
-    NUM_TIMESTEPS);
-  if (
-    enable && !visualizer_was_enabled && this->texture_state_.distance_map_visualizer_ != nullptr) {
-    this->texture_state_.static_distance_visualization_dirty_ = true;
-  }
-}
-
-template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
-__host__ void FirstOrderDubinsBicycleCostImpl<
-  CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::renderDistanceMapTextureDebug()
-{
-  const bool rendered = renderDistanceMapTextureVisualizer(
-    this->texture_state_.distance_map_visualizer_, this->texture_state_.static_distance_texture_,
-    this->texture_state_.obstacle_distance_texture_,
-    this->texture_state_.road_border_texture_valid_,
-    this->texture_state_.drivable_area_texture_valid_, this->texture_state_.obstacle_texture_valid_,
-    this->texture_state_.obstacle_texture_has_obstacles_, this->params_.road_border_safe_margin,
-    this->params_.drivable_area_safe_margin, this->params_.obstacle_safe_margin,
-    this->texture_state_.static_distance_map_grid_.resolution,
-    this->texture_state_.obstacle_distance_map_grid_.resolution, this->stream_,
-    this->texture_state_.static_distance_visualization_dirty_);
-  if (rendered) {
-    this->texture_state_.static_distance_visualization_dirty_ = false;
-  }
-}
-
-template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
 __host__ bool FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::
   updateDistanceMapGrid(
     DistanceMapTextureGrid & grid, const int width, const int height, const float resolution)
@@ -746,6 +709,7 @@ __host__ void FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, 
     }
   }
   this->texture_state_.static_distance_visualization_dirty_ = true;
+  ++static_texture_build_count_;
   this->texture_state_.road_border_texture_valid_ =
     this->texture_state_.road_border_texture_valid_ || update_road_border;
   this->texture_state_.drivable_area_texture_valid_ =
@@ -779,6 +743,275 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
     this->texture_state_.obstacle_distance_map_grid_);
   HANDLE_ERROR(cudaGetLastError());
   this->texture_state_.obstacle_texture_valid_ = true;
+  ++obstacle_texture_build_count_;
+}
+
+template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
+__host__ void FirstOrderDubinsBicycleCostImpl<
+  CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::ensureObstacleCostmapResources()
+{
+  const std::size_t cell_count =
+    static_cast<std::size_t>(this->texture_state_.kObstacleDistanceMapWidth) *
+    static_cast<std::size_t>(this->texture_state_.kObstacleDistanceMapHeight);
+  if (obstacle_costmap_host_.size() != cell_count) {
+    obstacle_costmap_host_.resize(cell_count);
+    obstacle_costmap_cached_ = false;
+  }
+  if (obstacle_costmap_done_ == nullptr) {
+    HANDLE_ERROR(cudaEventCreateWithFlags(&obstacle_costmap_done_, cudaEventDisableTiming));
+  }
+}
+
+template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
+__host__ bool FirstOrderDubinsBicycleCostImpl<
+  CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::enqueueObstacleCostmap(const int time_step)
+{
+  obstacle_costmap_pending_ = false;
+  if (!this->GPUMemStatus_ || !this->texture_state_.obstacle_texture_valid_) {
+    return false;
+  }
+  const auto & texture_grid = this->texture_state_.obstacle_distance_map_grid_;
+  const bool has_obstacles = this->texture_state_.obstacle_texture_has_obstacles_;
+  if (
+    has_obstacles &&
+    (this->texture_state_.obstacle_distance_array_ == nullptr || texture_grid.width <= 0 ||
+     texture_grid.height <= 0 || texture_grid.time_steps <= 0)) {
+    return false;
+  }
+  const int step = std::clamp(time_step, 0, std::max(texture_grid.time_steps, 1) - 1);
+  obstacle_costmap_empty_ = !has_obstacles;
+  obstacle_costmap_time_step_ = step;
+  obstacle_costmap_grid_ = texture_grid;
+  obstacle_costmap_pending_ = true;
+  if (!has_obstacles) {
+    // The texture is not rebuilt without obstacles and holds stale data; nothing to copy.
+    return true;
+  }
+
+  ensureObstacleCostmapResources();
+  // The texture is the optimizer's own distance field and is only rebuilt when the obstacles or
+  // its grid change. Re-copy it only then; otherwise the previous pinned copy is still exact.
+  if (
+    obstacle_costmap_cached_ && obstacle_costmap_cached_build_ == obstacle_texture_build_count_ &&
+    obstacle_costmap_cached_step_ == step) {
+    return true;
+  }
+  mppi::instrumentation::ScopedNvtxRange range(
+    "MPPI/obstacle_costmap_copy", mppi::instrumentation::NvtxColor::DATA_TRANSFER);
+  cudaMemcpy3DParms copy{};
+  copy.srcArray = this->texture_state_.obstacle_distance_array_;
+  copy.srcPos = make_cudaPos(0, 0, static_cast<std::size_t>(step));
+  copy.dstPtr = make_cudaPitchedPtr(
+    obstacle_costmap_host_.data(), static_cast<std::size_t>(texture_grid.width) * sizeof(float),
+    static_cast<std::size_t>(texture_grid.width), static_cast<std::size_t>(texture_grid.height));
+  copy.extent = make_cudaExtent(
+    static_cast<std::size_t>(texture_grid.width), static_cast<std::size_t>(texture_grid.height), 1);
+  copy.kind = cudaMemcpyDeviceToHost;
+  // Pinned destination on the rollout stream: ordered after the texture build, asynchronous, and
+  // completed by the synchronization the controller performs anyway.
+  HANDLE_ERROR(cudaMemcpy3DAsync(&copy, this->stream_));
+  HANDLE_ERROR(cudaEventRecord(obstacle_costmap_done_, this->stream_));
+  obstacle_costmap_cached_ = true;
+  obstacle_costmap_cached_build_ = obstacle_texture_build_count_;
+  obstacle_costmap_cached_step_ = step;
+  ++obstacle_costmap_copy_count_;
+  return true;
+}
+
+template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
+__host__ bool FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::
+  collectObstacleCostmap(autoware::mppi_optimizer::FirstOrderDubinsMppiCostmapSnapshot & out)
+{
+  if (!obstacle_costmap_pending_) {
+    out.valid = false;
+    return false;
+  }
+  obstacle_costmap_pending_ = false;
+  const auto & grid = obstacle_costmap_grid_;
+  out.width = grid.width;
+  out.height = grid.height;
+  out.resolution_m = grid.resolution;
+  out.origin_x = grid.origin_x;
+  out.origin_y = grid.origin_y;
+  out.time_step_index = obstacle_costmap_time_step_;
+  out.empty = obstacle_costmap_empty_;
+
+  // Costmap cells show anisotropic soft violation for an ego footprint circle centered on the
+  // cell: heat = 100 at the collision boundary, 0 at each axis's safe margin. Store (1 - v) as
+  // "clearance" with unit safety margin so costmapHeat maps it linearly. Circle radius is already
+  // folded into the collision margins below — leave footprint_circle_radius_m at 0 so barrierCost
+  // does not subtract it again (that made every cell full heat).
+  float circle_x[kEgoSpineCircleCount];
+  float circle_y[kEgoSpineCircleCount];
+  float circle_radius = 0.0F;
+  computeEgoSpineCircles(
+    0.0F, 0.0F, 1.0F, 0.0F, this->params_.ego_length * 0.5F, this->params_.ego_width * 0.5F,
+    circle_x, circle_y, circle_radius);
+  out.footprint_circle_radius_m = 0.0F;
+  out.safety_margin_m = 1.0F;
+  out.full_scale_violation_m = 1.0F;
+  out.barrier_weight = 1.0F;
+
+  const std::size_t cell_count = static_cast<std::size_t>(std::max(grid.width, 0)) *
+                                 static_cast<std::size_t>(std::max(grid.height, 0));
+  out.clearance_m.assign(cell_count, 1.0F);
+  if (!out.empty && grid.width > 0 && grid.height > 0) {
+    const auto & data = runtimeData();
+    const int t = std::clamp(obstacle_costmap_time_step_, 0, std::max(NUM_TIMESTEPS, 1) - 1);
+    const auto static_margins = this->params_.obstacleMarginProfile(true);
+    const auto dynamic_margins = this->params_.obstacleMarginProfile(false);
+    for (int row = 0; row < grid.height; ++row) {
+      for (int col = 0; col < grid.width; ++col) {
+        const float wx =
+          static_cast<float>(grid.origin_x) + (static_cast<float>(col) + 0.5F) * grid.resolution;
+        const float wy =
+          static_cast<float>(grid.origin_y) + (static_cast<float>(row) + 0.5F) * grid.resolution;
+        float violation = 0.0F;
+        for (int i = 0; i < data.num_obstacles_; ++i) {
+          if (!data.obstacleActiveAtStep(i, t)) continue;
+          const auto & margins = data.obs_is_static_[i] ? static_margins : dynamic_margins;
+          const float collision_lon = margins.collision_lon + circle_radius;
+          const float collision_lat = margins.collision_lat + circle_radius;
+          const float obs_yaw = data.obs_yaw_[i][t];
+          const float obs_cos = std::cos(obs_yaw);
+          const float obs_sin = std::sin(obs_yaw);
+          violation = std::max(
+            violation, mppi::cost::detail::anisotropicSoftViolation(
+                         wx, wy, data.obs_x_[i][t], data.obs_y_[i][t], obs_cos, obs_sin,
+                         data.obs_half_length_[i], data.obs_half_width_[i], collision_lon,
+                         collision_lat, margins.safe_lon, margins.safe_lat));
+        }
+        out.clearance_m
+          [static_cast<std::size_t>(row) * static_cast<std::size_t>(grid.width) +
+           static_cast<std::size_t>(col)] = 1.0F - violation;
+      }
+    }
+  }
+  out.valid = true;
+  return true;
+}
+
+template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
+__host__ void FirstOrderDubinsBicycleCostImpl<
+  CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::ensureStaticCostmapResources()
+{
+  // static_distance_array_ is float4 (road border .x, drivable area .y, ...).
+  const std::size_t value_count =
+    4U * static_cast<std::size_t>(this->texture_state_.kStaticDistanceMapWidth) *
+    static_cast<std::size_t>(this->texture_state_.kStaticDistanceMapHeight);
+  if (static_costmap_host_.size() != value_count) {
+    static_costmap_host_.resize(value_count);
+    static_costmap_cached_ = false;
+  }
+  if (static_costmap_done_ == nullptr) {
+    HANDLE_ERROR(cudaEventCreateWithFlags(&static_costmap_done_, cudaEventDisableTiming));
+  }
+}
+
+template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
+__host__ bool FirstOrderDubinsBicycleCostImpl<
+  CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::enqueueStaticCostmaps()
+{
+  static_costmap_pending_ = false;
+  const auto & texture_grid = this->texture_state_.static_distance_map_grid_;
+  if (
+    !this->GPUMemStatus_ || this->texture_state_.static_distance_array_ == nullptr ||
+    texture_grid.width <= 0 || texture_grid.height <= 0 ||
+    (!this->texture_state_.road_border_texture_valid_ &&
+     !this->texture_state_.drivable_area_texture_valid_)) {
+    return false;
+  }
+  static_costmap_grid_ = texture_grid;
+  static_costmap_road_border_valid_ = this->texture_state_.road_border_texture_valid_;
+  static_costmap_drivable_area_valid_ = this->texture_state_.drivable_area_texture_valid_;
+  static_costmap_pending_ = true;
+
+  ensureStaticCostmapResources();
+  // The static texture is the optimizer's own distance field and is only rebuilt when the map
+  // geometry or its grid change. Re-copy it only then; otherwise the pinned copy is still exact.
+  if (static_costmap_cached_ && static_costmap_cached_build_ == static_texture_build_count_) {
+    return true;
+  }
+  mppi::instrumentation::ScopedNvtxRange range(
+    "MPPI/static_costmap_copy", mppi::instrumentation::NvtxColor::DATA_TRANSFER);
+  cudaMemcpy3DParms copy{};
+  copy.srcArray = this->texture_state_.static_distance_array_;
+  copy.dstPtr = make_cudaPitchedPtr(
+    static_costmap_host_.data(), static_cast<std::size_t>(texture_grid.width) * sizeof(float4),
+    static_cast<std::size_t>(texture_grid.width), static_cast<std::size_t>(texture_grid.height));
+  copy.extent = make_cudaExtent(
+    static_cast<std::size_t>(texture_grid.width), static_cast<std::size_t>(texture_grid.height), 1);
+  copy.kind = cudaMemcpyDeviceToHost;
+  HANDLE_ERROR(cudaMemcpy3DAsync(&copy, this->stream_));
+  HANDLE_ERROR(cudaEventRecord(static_costmap_done_, this->stream_));
+  static_costmap_cached_ = true;
+  static_costmap_cached_build_ = static_texture_build_count_;
+  ++static_costmap_copy_count_;
+  return true;
+}
+
+template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
+__host__ bool FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::
+  collectStaticCostmaps(
+    autoware::mppi_optimizer::FirstOrderDubinsMppiCostmapSnapshot & road_border,
+    autoware::mppi_optimizer::FirstOrderDubinsMppiCostmapSnapshot & drivable_area)
+{
+  if (!static_costmap_pending_) {
+    road_border.valid = false;
+    drivable_area.valid = false;
+    return false;
+  }
+  static_costmap_pending_ = false;
+  const auto & grid = static_costmap_grid_;
+  const std::size_t cell_count = static_cast<std::size_t>(std::max(grid.width, 0)) *
+                                 static_cast<std::size_t>(std::max(grid.height, 0));
+
+  // Same footprint model as distanceToRoadBorder()/distanceToDrivableArea(): the circle union's
+  // radius is removed from the field, then the barrier is applied to the remaining clearance.
+  float circle_x[kEgoSpineCircleCount];
+  float circle_y[kEgoSpineCircleCount];
+  float circle_radius = 0.0F;
+  computeEgoSpineCircles(
+    0.0F, 0.0F, 1.0F, 0.0F, this->params_.ego_length * 0.5F, this->params_.ego_width * 0.5F,
+    circle_x, circle_y, circle_radius);
+
+  const auto fill_metadata = [&](
+                               autoware::mppi_optimizer::FirstOrderDubinsMppiCostmapSnapshot & out,
+                               const float margin, const float weight, const bool channel_valid) {
+    out.width = grid.width;
+    out.height = grid.height;
+    out.resolution_m = grid.resolution;
+    out.origin_x = grid.origin_x;
+    out.origin_y = grid.origin_y;
+    out.time_step_index = 0;
+    out.empty = !channel_valid;
+    out.footprint_circle_radius_m = circle_radius;
+    out.safety_margin_m = margin;
+    out.barrier_weight = weight;
+    // Full scale (heat 100) = footprint center on the line, since the margin itself can be zero.
+    out.full_scale_violation_m = margin + circle_radius;
+    out.clearance_m.assign(cell_count, kDistanceMapEmptyDistance);
+  };
+  fill_metadata(
+    road_border, this->params_.road_border_collision_margin + this->params_.road_border_safe_margin,
+    this->params_.road_border_barrier_weight, static_costmap_road_border_valid_);
+  fill_metadata(
+    drivable_area, this->params_.drivable_area_safe_margin,
+    this->params_.drivable_area_barrier_weight, static_costmap_drivable_area_valid_);
+
+  if (!road_border.empty || !drivable_area.empty) {
+    // Wait for the copy (normally already complete). A cached copy has nothing new to wait for.
+    HANDLE_ERROR(cudaEventSynchronize(static_costmap_done_));
+    const float * interleaved = static_costmap_host_.data();
+    for (std::size_t cell = 0; cell < cell_count; ++cell) {
+      const std::size_t base = 4U * cell;
+      if (!road_border.empty) road_border.clearance_m[cell] = interleaved[base];
+      if (!drivable_area.empty) drivable_area.clearance_m[cell] = interleaved[base + 1U];
+    }
+  }
+  road_border.valid = true;
+  drivable_area.valid = true;
+  return true;
 }
 
 template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
@@ -921,11 +1154,27 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
     vegetation_collision_upload_done_ == nullptr &&
     this->texture_state_.obstacle_distance_array_ == nullptr &&
     this->texture_state_.preferred_lane_center_array_ == nullptr &&
-    this->texture_state_.nearest_segment_array_ == nullptr) {
+    this->texture_state_.nearest_segment_array_ == nullptr && obstacle_costmap_done_ == nullptr &&
+    obstacle_costmap_host_.size() == 0U && static_costmap_done_ == nullptr &&
+    static_costmap_host_.size() == 0U) {
     return;
   }
 
   gpuAssert(cudaStreamSynchronize(this->stream_), __FILE__, __LINE__, false);
+  if (obstacle_costmap_done_ != nullptr) {
+    gpuAssert(cudaEventDestroy(obstacle_costmap_done_), __FILE__, __LINE__, false);
+    obstacle_costmap_done_ = nullptr;
+  }
+  obstacle_costmap_host_.resetNoThrow();
+  obstacle_costmap_pending_ = false;
+  obstacle_costmap_cached_ = false;
+  if (static_costmap_done_ != nullptr) {
+    gpuAssert(cudaEventDestroy(static_costmap_done_), __FILE__, __LINE__, false);
+    static_costmap_done_ = nullptr;
+  }
+  static_costmap_host_.resetNoThrow();
+  static_costmap_pending_ = false;
+  static_costmap_cached_ = false;
   if (this->texture_state_.static_distance_surface_ != 0) {
     gpuAssert(
       cudaDestroySurfaceObject(this->texture_state_.static_distance_surface_), __FILE__, __LINE__,

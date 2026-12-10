@@ -369,7 +369,8 @@ TEST_F(CostEvaluation, LateralBarrierThresholdsAreSymmetric)
         expected(
           b, &Breakdown::lateral_boundary, "lateral_boundary",
           w * std::pow(std::max(0.0F, offset - 1.5F), 2));
-        report.expect("lateral_crash", report.rows.back().crash != 0, offset >= 2, 0);
+        // Exact lateral safety is only evaluated when the soft lateral barrier is enabled.
+        report.expect("lateral_crash", report.rows.back().crash != 0, w > 0.0F && offset >= 2, 0);
       }
   }
 }
@@ -400,7 +401,8 @@ TEST_F(CostEvaluation, GeometryClearanceSweeps)
                           : kind == 2 ? "drivable_area"
                                       : "corner_buffer";
       params.*weight = w;
-      params.obstacle_safe_margin = 1;
+      params.obstacle_safe_margin_lateral_static = 1;
+      params.obstacle_safe_margin_lateral_dynamic = 1;
       params.road_border_safe_margin = 1;
       params.drivable_area_safe_margin = 1;
       params.corner_safe_margin = 1;
@@ -415,14 +417,25 @@ TEST_F(CostEvaluation, GeometryClearanceSweeps)
           cost->setDrivableAreaSegments({Segment{-20, wall_y, 20, wall_y}});
         const auto b =
           record(y, u, 0, std::string(name) + " clearance=" + std::to_string(clearance));
-        // Road clearance clamps at contact; corner clearance is unsigned point-to-segment distance.
-        const float effective = kind == 1   ? std::max(0.0F, clearance)
-                                : kind == 3 ? std::abs(clearance)
-                                            : clearance;
-        const float want = w * std::pow(std::max(0.0F, 1 - effective), 2) * (kind == 3 ? 2 : 1);
+        float want = 0.0F;
+        if (kind == 0) {
+          // Obstacle soft cost is anisotropic violation in [0, 1]: 1 at/inside the collision box
+          // (collision margin 0 here), 0 outside the safe margin, linear between.
+          const float soft =
+            clearance <= 0.0F ? 1.0F : (clearance >= 1.0F ? 0.0F : 1.0F - clearance);
+          want = w * soft * soft;
+        } else {
+          // Road clearance clamps at contact; corner clearance is unsigned point-to-segment distance.
+          const float effective = kind == 1   ? std::max(0.0F, clearance)
+                                  : kind == 3 ? std::abs(clearance)
+                                              : clearance;
+          want = w * std::pow(std::max(0.0F, 1 - effective), 2) * (kind == 3 ? 2 : 1);
+        }
         expected(b, value, name, want);
+        // Exact contact flags are only evaluated when the corresponding soft barrier is enabled.
         if (kind < 2)
-          report.expect("exact_contact_flag", report.rows.back().crash != 0, wall_y <= 1.0F, 0);
+          report.expect(
+            "exact_contact_flag", report.rows.back().crash != 0, w > 0.0F && wall_y <= 1.0F, 0);
       }
     }
   cost->setRoadBorderSegments({});
@@ -439,12 +452,14 @@ TEST_F(CostEvaluation, CollisionMarginRotationAndMovingObstacleTiming)
   auto y = Cost::output_array::Zero().eval();
   auto u = Cost::control_array::Zero().eval();
   params.obstacle_barrier_weight = 1;
-  params.obstacle_safe_margin = 1;
+  params.obstacle_safe_margin_lateral_static = 1;
+  params.obstacle_safe_margin_lateral_dynamic = 1;
   apply();
   const float radius = std::sqrt(1.25F), clearance = 0.5F;
   obstacle(0, radius + clearance + 0.5F, 0, 10, 0.5F);
   expected(record(y, u, 0, "zero collision margin"), &Breakdown::obstacle, "obstacle", 0.25);
-  params.obstacle_collision_margin = 0.2F;
+  params.obstacle_collision_margin_lateral_static = 0.2F;
+  params.obstacle_collision_margin_lateral_dynamic = 0.2F;
   apply();
   expected(record(y, u, 0, "inflated collision margin"), &Breakdown::obstacle, "obstacle", 0.49);
   // Rotate both ego and scene 90 degrees: clearance and cost must be invariant.
@@ -940,7 +955,8 @@ TEST_F(GpuCostEvaluation, ZeroSoftWeightsStillReportExactSafetyViolations)
   params.boundary_threshold = 0.5F;
   params.ego_length = params.ego_width = 1.0F;
   params.ego_axle_to_box_center = 0.0F;
-  params.obstacle_collision_margin = params.road_border_collision_margin = 0.0F;
+  params.obstacle_collision_margin_lateral_static = params.road_border_collision_margin = 0.0F;
+  params.obstacle_collision_margin_lateral_dynamic = params.road_border_collision_margin = 0.0F;
   apply();
   obstacle(0.0F, 1.0F);
   cost->setRoadBorderSegments({{-1.0, 1.0, 1.0, 1.0}});
@@ -1170,8 +1186,10 @@ TEST_F(GpuCostEvaluation, TextureGeometryCostsMatchWithinResolutionBound)
 {
   params.obstacle_barrier_weight = params.road_border_barrier_weight =
     params.drivable_area_barrier_weight = params.corner_buffer_coeff = 1;
-  params.obstacle_safe_margin = params.road_border_safe_margin = params.drivable_area_safe_margin =
-    params.corner_safe_margin = 2;
+  params.obstacle_safe_margin_lateral_static = params.road_border_safe_margin =
+    params.drivable_area_safe_margin = params.corner_safe_margin = 2;
+  params.obstacle_safe_margin_lateral_dynamic = params.road_border_safe_margin =
+    params.drivable_area_safe_margin = params.corner_safe_margin = 2;
   apply();
   cost->setRoadBorderSegments({Segment{-20, 2, 40, 2}});
   cost->setDrivableAreaSegments({Segment{-20, -2, 40, -2}});
@@ -1195,7 +1213,8 @@ TEST_F(GpuCostEvaluation, TextureGeometryCostsMatchWithinResolutionBound)
 TEST_F(GpuCostEvaluation, MovingObstacleTextureUsesRequestedTimestep)
 {
   params.obstacle_barrier_weight = 1;
-  params.obstacle_safe_margin = 1;
+  params.obstacle_safe_margin_lateral_static = 1;
+  params.obstacle_safe_margin_lateral_dynamic = 1;
   apply();
   std::array<float, H> x{}, oy{}, yaw{};
   for (int t = 0; t < H; ++t)

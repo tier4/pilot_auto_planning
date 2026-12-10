@@ -189,7 +189,8 @@ TEST(FirstOrderDubinsMppiInterface, RejectsUnsafeCostParametersBeforeCudaSetup)
   EXPECT_THROW(validateFirstOrderDubinsMppiCostParams(params), std::invalid_argument);
 
   params = {};
-  params.obstacle_safe_margin = params.obstacle_collision_margin - 0.1F;
+  params.obstacle_safe_margin_lateral_static = params.obstacle_collision_margin_lateral_static - 0.1F;
+  params.obstacle_safe_margin_lateral_dynamic = params.obstacle_collision_margin_lateral_static - 0.1F;
   EXPECT_THROW(validateFirstOrderDubinsMppiCostParams(params), std::invalid_argument);
 
   params = {};
@@ -444,7 +445,7 @@ TEST(FirstOrderDubinsMppiInterface, CpuConfigurationAndMoveDoNotRequireCuda)
   first.setVehicleParams(FirstOrderDubinsMppiVehicleParams{});
   first.setCostParams(FirstOrderDubinsMppiCostParams{});
   FirstOrderDubinsMppiRuntimeOptions options;
-  options.enable_distance_map_texture_debug = true;
+  options.enable_static_costmap_debug = true;
   first.setRuntimeOptions(options);
   FirstOrderDubinsMppiInterface second;
   second = std::move(first);
@@ -1602,7 +1603,8 @@ TEST_F(FirstOrderDubinsMppiInterfaceGpuTest, RejectsObjectInsideConfiguredMargin
 {
   FirstOrderDubinsMppiCostParams cost_params;
   cost_params.boundary_threshold = 100.0F;
-  cost_params.obstacle_collision_margin = 0.2F;
+  cost_params.obstacle_collision_margin_lateral_static = 0.2F;
+  cost_params.obstacle_collision_margin_lateral_dynamic = 0.2F;
   interface_->setCostParams(cost_params);
   FirstOrderDubinsMppiRuntimeOptions options;
   options.skip_if_invalid = true;
