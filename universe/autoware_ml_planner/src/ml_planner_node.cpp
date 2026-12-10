@@ -198,6 +198,15 @@ void MLPlanner::set_up_params()
   if (!is_valid_traffic_light_timeout(params_.traffic_light_group_msg_timeout_seconds)) {
     throw std::invalid_argument(traffic_light_timeout_error);
   }
+  {
+    const auto route_type_value = this->declare_parameter<std::string>("route_type", "ego_start");
+    const auto route_type = ::diffusion_planner::adapter::parse_route_type(route_type_value);
+    if (!route_type) {
+      throw std::invalid_argument(
+        "route_type must be 'ego_start' or 'segment_start', got '" + route_type_value + "'");
+    }
+    params_.route_type = *route_type;
+  }
   params_.batch_size = this->declare_parameter<int>("batch_size", 1);
   params_.noise_scale_list = this->declare_parameter<std::vector<double>>("noise_scale", {1.0});
 
@@ -376,6 +385,13 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   update_param<double>(
     parameters, "traffic_light_group_msg_timeout_seconds",
     new_params.traffic_light_group_msg_timeout_seconds);
+  std::optional<std::string> requested_route_type;
+  {
+    std::string route_type_value;
+    if (update_param<std::string>(parameters, "route_type", route_type_value)) {
+      requested_route_type = route_type_value;
+    }
+  }
   update_param<int>(parameters, "batch_size", new_params.batch_size);
   update_param<std::vector<double>>(parameters, "noise_scale", new_params.noise_scale_list);
 
@@ -532,6 +548,13 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   }
   if (!is_valid_traffic_light_timeout(new_params.traffic_light_group_msg_timeout_seconds)) {
     return failure(traffic_light_timeout_error);
+  }
+  if (requested_route_type) {
+    const auto route_type = ::diffusion_planner::adapter::parse_route_type(*requested_route_type);
+    if (!route_type) {
+      return failure("route_type must be 'ego_start' or 'segment_start'");
+    }
+    new_params.route_type = *route_type;
   }
 #ifndef AUTOWARE_ML_PLANNER_USE_ACADOS
   if (opt.enable) {
@@ -1017,6 +1040,10 @@ void MLPlanner::on_timer()
 
 void MLPlanner::publish_planning_factor(const Trajectory & trajectory)
 {
+  if (!planning_factor_params_.enable_stop && !planning_factor_params_.enable_slowdown) {
+    return;
+  }
+
   const auto & points = trajectory.points;
   const auto detection_result =
     detect_planning_factors(points, planning_factor_params_.detection_config);

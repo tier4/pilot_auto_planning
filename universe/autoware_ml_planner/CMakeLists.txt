@@ -156,7 +156,6 @@ if(BUILD_TESTING)
   )
   target_link_libraries(test_ml_planner autoware_ml_planner_component)
   ament_target_dependencies(test_ml_planner
-    autoware_lanelet2_extension
     autoware_map_msgs
     autoware_perception_msgs
     autoware_test_utils

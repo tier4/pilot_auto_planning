@@ -5,7 +5,7 @@
   <description>The autoware_trajectory_modifier package for combined trajectory modification and optimization</description>
 
   <maintainer email="maxime.clement@tier4.jp">Maxime CLEMENT</maintainer>
-  <maintainer email="alqudah.mohammad@tier4.jp">Alqudah Mohammad</maintainer>
+  <maintainer email="mohammad.alqudah.dev@gmail.com">Alqudah Mohammad</maintainer>
   <maintainer email="daniel.sanchez@tier4.jp">Daniel Sanchez</maintainer>
   <maintainer email="yukihiro.saito@tier4.jp">Yukihiro Saito</maintainer>
   <maintainer email="go.sakayori@tier4.jp">Go Sakayori</maintainer>

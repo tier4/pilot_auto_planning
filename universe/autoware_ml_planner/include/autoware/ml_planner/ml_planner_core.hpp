@@ -114,6 +114,7 @@ struct MLPlannerParams
   bool build_only;
   double planning_frequency_hz;
   double traffic_light_group_msg_timeout_seconds;
+  ::diffusion_planner::adapter::RouteType route_type{::diffusion_planner::adapter::RouteType::EgoStart};
   int batch_size;
   std::vector<double> noise_scale_list;
   optimization::TrajectoryOptimizationParams trajectory_optimization;

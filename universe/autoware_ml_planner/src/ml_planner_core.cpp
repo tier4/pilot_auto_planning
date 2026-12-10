@@ -48,6 +48,42 @@ namespace autoware::ml_planner
 {
 namespace
 {
+// The node's runtime timeout may tighten the SDK profile. Mask only this
+// consumer's view; Array handles retain the original data and source masks.
+void apply_traffic_light_timeout(t4scene::T4Scene & scene, const double timeout_s)
+{
+  if (!scene.traffic_lights || !scene.traffic_lights->values.element_colors) {
+    return;
+  }
+  auto & signals = *scene.traffic_lights;
+  auto & values = signals.values;
+  if (!values.element_offsets) {
+    return;
+  }
+  std::vector<uint8_t> missing(values.element_colors->size());
+  for (size_t i = 0; i < missing.size(); ++i) {
+    missing[i] = values.element_colors->masked(i);
+  }
+  for (size_t row = 0; row < scene.timestamps_ns.size(); ++row) {
+    const auto batch_stamp = signals.timestamps_ns ? signals.timestamps_ns->get(row) : std::nullopt;
+    for (auto group = signals.group_offsets.at(row); group < signals.group_offsets.at(row + 1);
+         ++group) {
+      for (auto i = values.element_offsets->at(group); i < values.element_offsets->at(group + 1);
+           ++i) {
+        auto stamp = values.element_timestamps_ns ? values.element_timestamps_ns->get(i) : std::nullopt;
+        if (!stamp) {
+          stamp = batch_stamp;
+        }
+        const auto time = scene.timestamps_ns.at(row);
+        if (!stamp || *stamp > time || static_cast<double>(time - *stamp) > timeout_s * 1e9) {
+          missing.at(i) = 1;
+        }
+      }
+    }
+  }
+  values.element_colors->set_mask(std::move(missing));
+}
+
 #ifdef AUTOWARE_ML_PLANNER_USE_ACADOS
 bool optimization_params_changed(
   const optimization::TrajectoryOptimizationParams & lhs,
@@ -230,9 +266,12 @@ void MLPlannerCore::set_map(const std::shared_ptr<const lanelet::LaneletMap> & l
     return tl::unexpected(std::string{"Map context is unavailable"});
   }
 
+  auto model_scene = scene;
+  apply_traffic_light_timeout(model_scene, params_.traffic_light_group_msg_timeout_seconds);
+  ::diffusion_planner::adapter::BuilderParam builder_param;
+  builder_param.route_type = params_.route_type;
   auto input = ::diffusion_planner::adapter::build_scene_input(
-    scene, *lane_segment_context_, ::diffusion_planner::adapter::TrafficLightFuture::Infer,
-    params_.traffic_light_group_msg_timeout_seconds);
+    model_scene, *lane_segment_context_, builder_param);
   if (!input) {
     return tl::unexpected(input.error());
   }
@@ -256,7 +295,7 @@ void MLPlannerCore::set_map(const std::shared_ptr<const lanelet::LaneletMap> & l
 
   odometry_ = std::move(odometry);
   route_ptr_ = std::move(route);
-  first_traffic_light_on_route_ = select_first_traffic_light_on_route(scene);
+  first_traffic_light_on_route_ = select_first_traffic_light_on_route(model_scene);
   selected_agents_ = std::move(selected);
   ego_to_map_ = input->ego_to_map;
   const auto & single_input_data_map = input->tensors;
@@ -475,22 +514,12 @@ autoware_perception_msgs::msg::TrafficLightGroup MLPlannerCore::select_first_tra
         if (values.group_ids->at(group) != light_id) {
           continue;
         }
-        const auto anchor = scene.timestamps_ns.at(row);
-        const auto batch_stamp =
-          signals->timestamps_ns ? signals->timestamps_ns->get(row) : std::nullopt;
         for (auto i = values.element_offsets->at(group); i < values.element_offsets->at(group + 1);
              ++i) {
           const auto get = [i](const auto & column) {
             return column ? column->get(i) : decltype(column->get(i)){};
           };
-          auto stamp = get(values.element_timestamps_ns);
-          if (!stamp) {
-            stamp = batch_stamp;
-          }
-          if (
-            !stamp || *stamp > anchor ||
-            static_cast<double>(anchor - *stamp) >
-              params_.traffic_light_group_msg_timeout_seconds * 1'000'000'000.0) {
+          if (!get(values.element_colors)) {
             continue;
           }
           auto & element = result.elements.emplace_back();

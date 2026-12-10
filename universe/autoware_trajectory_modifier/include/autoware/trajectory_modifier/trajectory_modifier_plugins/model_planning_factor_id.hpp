@@ -45,6 +45,8 @@ public:
    */
   ProcessingResult process(TrajectoryPoints & traj_points, TrajectoryModifierData & input) override;
 
+  void publish_planning_factor() override;
+
   void update_params(const TrajectoryModifierParams & params) override;
 
 protected:
