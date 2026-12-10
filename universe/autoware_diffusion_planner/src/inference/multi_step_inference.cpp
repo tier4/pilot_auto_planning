@@ -342,6 +342,8 @@ void MultiStepInference::apply_prefix_constraint(
 std::vector<float> MultiStepInference::evaluate_decoder(const std::vector<float> & x, float t)
 {
   const auto diffusion_time = create_diffusion_time(t);
+  auto perf_scope =
+    perf_counters_.scope(autoware::cuda_utils::PerfStage::INFERENCE, stream_, "decoder");
   CHECK_CUDA_ERROR(cudaMemcpyAsync(
     sampled_trajectories_d_.get(), x.data(), x.size() * sizeof(float), cudaMemcpyHostToDevice,
     stream_));
@@ -359,6 +361,7 @@ std::vector<float> MultiStepInference::evaluate_decoder(const std::vector<float>
     model_output_pinned_.get(), model_output_d_.get(), model_output_num_elements_ * sizeof(float),
     cudaMemcpyDeviceToHost, stream_));
   CHECK_CUDA_ERROR(cudaStreamSynchronize(stream_));
+  perf_scope.close();
 
   return std::vector<float>(
     model_output_pinned_.get(), model_output_pinned_.get() + model_output_num_elements_);
@@ -385,10 +388,14 @@ MultiStepInference::InferenceResult MultiStepInference::infer(
 {
   auto start = std::chrono::steady_clock::now();
 
+  using autoware::cuda_utils::PerfStage;
+  auto perf_scope = perf_counters_.scope(PerfStage::PREPROCESS, stream_);
   transfer_inputs_to_device(input_data_map);
 
+  perf_scope = perf_counters_.scope(PerfStage::INFERENCE, stream_, "encoder");
   bool status = enqueue_trt(*encoder_trt_ptr_, encoder_cuda_graph_, stream_, use_cuda_graph_);
   CHECK_CUDA_ERROR(cudaStreamSynchronize(stream_));
+  perf_scope.close();
   if (!status) {
     return tl::unexpected(std::string{"Failed to enqueue encoder inference."});
   }
@@ -400,22 +407,27 @@ MultiStepInference::InferenceResult MultiStepInference::infer(
     return tl::unexpected(std::string{e.what()});
   }
 
+  perf_scope = perf_counters_.scope(PerfStage::PREPROCESS, stream_);
   CHECK_CUDA_ERROR(cudaMemcpyAsync(
     model_output_d_.get(), solver_result.final_x.data(),
     solver_result.final_x.size() * sizeof(float), cudaMemcpyHostToDevice, stream_));
   CHECK_CUDA_ERROR(cudaStreamSynchronize(stream_));
 
+  perf_scope = perf_counters_.scope(PerfStage::INFERENCE, stream_, "turn_indicator");
   status =
     enqueue_trt(*turn_indicator_trt_ptr_, turn_indicator_cuda_graph_, stream_, use_cuda_graph_);
   CHECK_CUDA_ERROR(cudaStreamSynchronize(stream_));
+  perf_scope.close();
   if (!status) {
     return tl::unexpected(std::string{"Failed to enqueue turn indicator inference."});
   }
 
+  perf_scope = perf_counters_.scope(PerfStage::POSTPROCESS, stream_);
   CHECK_CUDA_ERROR(cudaMemcpyAsync(
     logit_pinned_.get(), turn_indicator_logit_d_.get(), logit_num_elements_ * sizeof(float),
     cudaMemcpyDeviceToHost, stream_));
   CHECK_CUDA_ERROR(cudaStreamSynchronize(stream_));
+  perf_scope.close();
 
   std::vector<float> denoising_predictions;
   for (const auto & step : solver_result.denoising_steps) {

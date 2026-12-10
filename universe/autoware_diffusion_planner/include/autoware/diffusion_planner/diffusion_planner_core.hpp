@@ -310,6 +310,11 @@ public:
    */
   InferenceResult run_inference(const InputDataMap & input_data_map);
 
+  autoware::cuda_utils::PerfCounters * perf_counters()
+  {
+    return diffusion_planner_inference_ ? diffusion_planner_inference_->perf_counters() : nullptr;
+  }
+
   /**
    * @brief Create all planner output messages from raw inference outputs.
    *

@@ -26,6 +26,7 @@
 #include <autoware_utils/ros/polling_subscriber.hpp>
 #include <autoware_utils/ros/update_param.hpp>
 #include <autoware_utils/system/time_keeper.hpp>
+#include <autoware_utils_debug/debug_publisher.hpp>
 #include <autoware_utils_diagnostics/diagnostics_interface.hpp>
 #include <autoware_utils_system/stop_watch.hpp>
 #include <autoware_vehicle_info_utils/vehicle_info_utils.hpp>
@@ -242,6 +243,8 @@ private:
   AUTOWARE_SERVICE_PTR(SetBool) set_stop_guidance_enabled_service_ { nullptr };
   AUTOWARE_SERVICE_PTR(SetBool) set_centerline_guidance_enabled_service_ { nullptr };
   mutable std::shared_ptr<autoware_utils::TimeKeeper> time_keeper_{nullptr};
+  std::unique_ptr<autoware_utils_debug::BasicDebugPublisher<autoware::agnocast_wrapper::Node>>
+    debug_publisher_;
   autoware::agnocast_wrapper::polling::PollingSubscriber<Odometry>::SharedPtr
     sub_current_odometry_ =
       autoware::agnocast_wrapper::polling::create_polling_subscriber<Odometry>(

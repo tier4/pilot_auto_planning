@@ -235,15 +235,20 @@ SingleStepInference::InferenceResult SingleStepInference::infer(
 {
   auto start = std::chrono::steady_clock::now();
 
+  using autoware::cuda_utils::PerfStage;
+  auto perf_scope = perf_counters_.scope(PerfStage::PREPROCESS, stream_);
   transferInputsToDevice(input_data_map);
 
+  perf_scope = perf_counters_.scope(PerfStage::INFERENCE, stream_, "planner");
   const bool status = enqueue_trt(*network_trt_ptr_, network_cuda_graph_, stream_, use_cuda_graph_);
   CHECK_CUDA_ERROR(cudaStreamSynchronize(stream_));
+  perf_scope.close();
 
   if (!status) {
     return tl::unexpected(std::string{"Failed to enqueue and do inference."});
   }
 
+  perf_scope = perf_counters_.scope(PerfStage::POSTPROCESS, stream_);
   // Async D2H via pre-allocated pinned host buffers
   CHECK_CUDA_ERROR(cudaMemcpyAsync(
     output_pinned_.get(), output_d_.get(), output_num_elements_ * sizeof(float),
@@ -252,6 +257,7 @@ SingleStepInference::InferenceResult SingleStepInference::infer(
     logit_pinned_.get(), turn_indicator_logit_d_.get(), logit_num_elements_ * sizeof(float),
     cudaMemcpyDeviceToHost, stream_));
   CHECK_CUDA_ERROR(cudaStreamSynchronize(stream_));
+  perf_scope.close();
 
   std::vector<float> output_host(output_pinned_.get(), output_pinned_.get() + output_num_elements_);
   std::vector<float> logit_host(logit_pinned_.get(), logit_pinned_.get() + logit_num_elements_);
