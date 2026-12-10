@@ -77,6 +77,7 @@ MLPlanner::MLPlanner(const rclcpp::NodeOptions & options)
     this->create_publisher<autoware_internal_debug_msgs::msg::Float64Stamped>(
       "~/debug/processing_time_ms", 1);
   time_keeper_ = std::make_shared<autoware_utils::TimeKeeper>(debug_processing_time_detail_pub_);
+  debug_publisher_ = std::make_unique<autoware_utils_debug::DebugPublisher>(this, this->get_name());
   pub_inference_time_ =
     this->create_publisher<std_msgs::msg::Float64>("~/debug/inference_time_ms", 1);
   pub_raw_trajectory_ =
@@ -329,6 +330,12 @@ void MLPlanner::load_model()
   utils::verify_model_major_version(metadata, ML_PLANNER_WEIGHT_MAJOR_VERSION);
 
   core_->load_model();
+  if (auto * perf_counters = core_->perf_counters()) {
+    perf_counters->set_sink([this](const autoware::cuda_utils::PerfReport & report) {
+      autoware::cuda_utils::publish_perf_report<autoware_internal_debug_msgs::msg::Float64Stamped>(
+        *debug_publisher_, report);
+    });
+  }
   diagnostics_inference_->update_level_and_message(DiagnosticStatus::OK, "Model loaded");
   diagnostics_inference_->publish(get_clock()->now());
 
@@ -827,6 +834,10 @@ void MLPlanner::on_timer()
   }
 
   // Run inference using core
+  auto * perf_counters = core_->perf_counters();
+  if (perf_counters) {
+    perf_counters->begin_frame(frame_time.nanoseconds());
+  }
   auto inference_result = core_->run_inference(input_data_map);
 
   if (!inference_result) {
@@ -837,6 +848,9 @@ void MLPlanner::on_timer()
       DiagnosticStatus::ERROR, inference_result.error());
     diagnostics_inference_->publish(frame_time);
     return;
+  }
+  if (perf_counters) {
+    perf_counters->end_frame();
   }
 
   std_msgs::msg::Float64 inference_time_msg;

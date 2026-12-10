@@ -17,6 +17,7 @@
 
 #include "autoware/ml_planner/preprocessing/preprocessing_utils.hpp"
 
+#include <autoware/cuda_utils/perf_counters.hpp>
 #include <tl/expected.hpp>
 
 #include <string>
@@ -41,6 +42,8 @@ public:
   virtual ~Inference() = default;
 
   virtual InferenceResult infer(const preprocess::TensorMap & input_data_map) = 0;
+
+  virtual autoware::cuda_utils::PerfCounters * perf_counters() { return nullptr; }
 };
 
 }  // namespace autoware::ml_planner
