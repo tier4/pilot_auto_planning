@@ -252,6 +252,7 @@ if(CUDA_AVAIL)
   target_include_directories(first_order_dubins_mppi PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
+    ${autoware_cuda_utils_INCLUDE_DIRS}
     SYSTEM ${CUDA_INCLUDE_DIRS}
   )
   target_link_libraries(first_order_dubins_mppi

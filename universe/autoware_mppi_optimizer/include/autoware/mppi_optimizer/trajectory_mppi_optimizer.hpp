@@ -269,6 +269,7 @@ private:
   PublisherHandle<MarkerArray> rollouts_pub_;
   PublisherHandle<std_msgs::msg::Bool> enabled_pub_;
   std::unique_ptr<DebugPublisherAdapter> debug_publisher_;
+  std::unique_ptr<DebugPublisherAdapter> perf_debug_publisher_;
   std::unique_ptr<DiagnosticsAdapter> cost_diagnostics_;
 
   std::optional<FirstOrderDubinsMppiDebug> pending_debug_;

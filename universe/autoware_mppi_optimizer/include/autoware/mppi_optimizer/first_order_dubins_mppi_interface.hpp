@@ -35,6 +35,11 @@
 #include <utility>
 #include <vector>
 
+namespace autoware::cuda_utils
+{
+class PerfCounters;
+}  // namespace autoware::cuda_utils
+
 namespace autoware::mppi_optimizer
 {
 
@@ -562,6 +567,8 @@ public:
 
   /** Whether initialize() completed successfully. */
   bool isInitialized() const;
+
+  autoware::cuda_utils::PerfCounters & perf_counters();
 
   /** Configure vehicle geometry and limits from Autoware vehicle_info. */
   void setVehicleParams(const FirstOrderDubinsMppiVehicleParams & params);

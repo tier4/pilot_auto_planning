@@ -22,6 +22,7 @@
 #include "autoware/mppi_optimizer/mppi_debug_markers.hpp"
 #include "autoware/mppi_optimizer/tracked_objects_obstacles.hpp"
 
+#include <autoware/cuda_utils/perf_counters.hpp>
 #include <autoware/point_types/types.hpp>
 #include <autoware/trajectory_modifier/trajectory_modifier_plugin_base.hpp>
 #include <autoware_utils_debug/debug_publisher.hpp>
@@ -483,6 +484,7 @@ void TrajectoryMppiOptimizer::on_initialize(
       std::make_unique<trajectory_mppi_optimizer::ParamListener>(node, "mppi_optimizer");
     declare_first_order_dubins_mppi_vehicle_dynamics_params(*node);
     debug_publisher_ = std::make_unique<DebugPublisherAdapter>(node, "~/debug");
+    perf_debug_publisher_ = std::make_unique<DebugPublisherAdapter>(node, "~");
     cost_diagnostics_ = std::make_unique<DiagnosticsAdapter>(node, "mppi_cost_breakdown");
   });
   params_ = param_listener_->get_params();
@@ -1002,6 +1004,18 @@ void TrajectoryMppiOptimizer::ensure_optimizer()
   optimizer->setVehicleParams(vehicle_params);
   optimizer->setRuntimeOptions(make_runtime_options(params_));
   optimizer_ = std::move(optimizer);
+  optimizer_->perf_counters().set_sink([this](const autoware::cuda_utils::PerfReport & report) {
+    using autoware_internal_debug_msgs::msg::Float64Stamped;
+    struct Publisher
+    {
+      DebugPublisherAdapter & adapter;
+      void publish(const std::string & name, const Float64Stamped & msg)
+      {
+        adapter.publish<Float64Stamped>(name, msg);
+      }
+    } publisher{*perf_debug_publisher_};
+    autoware::cuda_utils::publish_perf_report<Float64Stamped>(publisher, report);
+  });
   preferred_lane_max_acceleration_ = std::max(0.0F, vehicle_params.max_accel());
   optimizer_->initialize();
 }
