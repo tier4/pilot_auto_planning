@@ -16,13 +16,13 @@
 
 #include "autoware/ml_planner/constants.hpp"
 #include "autoware/ml_planner/dimensions.hpp"
-#include "autoware/ml_planner/preprocessing/preprocessing_utils.hpp"
 #include "autoware/ml_planner/utils/marker_utils.hpp"
 #include "autoware/ml_planner/utils/model_metadata.hpp"
 #include "autoware/ml_planner/utils/object_remap.hpp"
 #include "autoware/ml_planner/utils/utils.hpp"
 
 #include <autoware_utils_uuid/uuid_helper.hpp>
+#include <diffusion_planner_adapter/tensor.hpp>
 #include <rclcpp/duration.hpp>
 #include <rclcpp/logging.hpp>
 #include <xtensor/xview.hpp>
@@ -31,6 +31,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -54,6 +55,17 @@ namespace
 {
 // Ego velocity [m/s] written into the model input while the start service is enabled.
 constexpr float start_service_ego_velocity_mps = 1.0F;
+constexpr t4scene::Transform3D map_frame_identity{1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+                                                  0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0};
+
+constexpr char traffic_light_timeout_error[] =
+  "traffic_light_group_msg_timeout_seconds must be finite and non-negative";
+
+bool is_valid_traffic_light_timeout(double seconds)
+{
+  return std::isfinite(seconds) && seconds >= 0.0;
+}
+
 }  // namespace
 
 MLPlanner::MLPlanner(const rclcpp::NodeOptions & options)
@@ -127,6 +139,15 @@ MLPlanner::MLPlanner(const rclcpp::NodeOptions & options)
     }
   }
 
+  ego_shape_.length = vehicle_info_.vehicle_length_m;
+  ego_shape_.width = vehicle_info_.vehicle_width_m;
+  ego_shape_.wheel_base = vehicle_info_.wheel_base_m;
+  ego_shape_.base_link_to_front = vehicle_info_.max_longitudinal_offset_m;
+  ego_shape_.base_link_to_rear_axle = 0.0;
+  scene_builder_ =
+    std::make_unique<t4scene::ros2::generation::SceneBuilder>(utils::scene_config_path());
+  scene_retention_ns_ = scene_builder_->window_retention_ns();
+
   timer_ = rclcpp::create_timer(
     this, get_clock(), rclcpp::Rate(params_.planning_frequency_hz).period(),
     std::bind(&MLPlanner::on_timer, this));
@@ -174,9 +195,12 @@ void MLPlanner::set_up_params()
     this->declare_parameter<bool>("remap_unsupported_objects_to_pedestrian", false);
   params_.traffic_light_group_msg_timeout_seconds =
     this->declare_parameter<double>("traffic_light_group_msg_timeout_seconds", 0.2);
+  if (!is_valid_traffic_light_timeout(params_.traffic_light_group_msg_timeout_seconds)) {
+    throw std::invalid_argument(traffic_light_timeout_error);
+  }
   {
     const auto route_type_value = this->declare_parameter<std::string>("route_type", "ego_start");
-    const auto route_type = preprocess::parse_route_type(route_type_value);
+    const auto route_type = ::diffusion_planner::adapter::parse_route_type(route_type_value);
     if (!route_type) {
       throw std::invalid_argument(
         "route_type must be 'ego_start' or 'segment_start', got '" + route_type_value + "'");
@@ -522,11 +546,11 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   if (new_params.planning_frequency_hz <= 0.0) {
     return failure("planning_frequency_hz must be greater than zero");
   }
-  if (new_params.traffic_light_group_msg_timeout_seconds < 0.0) {
-    return failure("traffic_light_group_msg_timeout_seconds must be non-negative");
+  if (!is_valid_traffic_light_timeout(new_params.traffic_light_group_msg_timeout_seconds)) {
+    return failure(traffic_light_timeout_error);
   }
   if (requested_route_type) {
-    const auto route_type = preprocess::parse_route_type(*requested_route_type);
+    const auto route_type = ::diffusion_planner::adapter::parse_route_type(*requested_route_type);
     if (!route_type) {
       return failure("route_type must be 'ego_start' or 'segment_start'");
     }
@@ -698,6 +722,111 @@ void MLPlanner::publish_debug_markers(
   }
 }
 
+void MLPlanner::poll_scene_inputs(const int64_t decision_ns)
+{
+  for (const auto & msg : sub_current_odometry_.take_data()) {
+    if (msg->header.stamp.sec >= 0 && scene_builder_->ingest(*msg, decision_ns)) {
+      odometry_ = msg;
+    }
+  }
+  if (const auto route = route_subscriber_.take_data()) {
+    scene_builder_->ingest(*route, decision_ns);
+  }
+  if (!odometry_) {
+    return;
+  }
+
+  const auto anchor_ns = rclcpp::Time(odometry_->header.stamp).nanoseconds();
+  const auto oldest_ns = anchor_ns - scene_retention_ns_;
+  scene_builder_->discard_before(oldest_ns);
+  tracked_batches_.erase(tracked_batches_.begin(), tracked_batches_.lower_bound(oldest_ns));
+
+  // Bounding both sides of the history keeps periodic inputs from growing indefinitely
+  // if odometry stops while other publishers continue. Allow lead for normal topic skew.
+  const auto in_window = [newest_ns = anchor_ns + scene_retention_ns_](
+                           const builtin_interfaces::msg::Time & stamp, int64_t earliest_ns) {
+    const auto ns = static_cast<int64_t>(stamp.sec) * 1'000'000'000 + stamp.nanosec;
+    return stamp.sec >= 0 && ns >= earliest_ns && ns <= newest_ns;
+  };
+
+  auto objects = sub_tracked_objects_.take_data();
+  if (remap_unsupported_objects_to_pedestrian_) {
+    objects = utils::remap_unsupported_objects_to_pedestrian(objects);
+  }
+  for (const auto & msg : objects) {
+    if (in_window(msg->header.stamp, oldest_ns) && scene_builder_->ingest(*msg, decision_ns)) {
+      tracked_batches_.emplace(rclcpp::Time(msg->header.stamp).nanoseconds(), msg);
+    }
+  }
+
+  const auto traffic_signals = sub_traffic_signals_.take_data();
+  if (traffic_signals.empty()) {
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), constants::LOG_THROTTLE_INTERVAL_MS,
+      "no traffic signal received. traffic light info will not be updated");
+  }
+  for (const auto & msg : traffic_signals) {
+    if (in_window(msg->stamp, oldest_ns)) {
+      scene_builder_->ingest(*msg, decision_ns);
+    }
+  }
+  for (const auto & msg : sub_turn_indicators_.take_data()) {
+    if (in_window(msg->stamp, oldest_ns)) {
+      scene_builder_->ingest(*msg, decision_ns);
+    }
+  }
+  for (const auto & msg : sub_steering_.take_data()) {
+    if (in_window(msg->stamp, oldest_ns) && scene_builder_->ingest(*msg, decision_ns)) {
+      current_steering_angle_rad_ = msg->steering_tire_angle;
+    }
+  }
+}
+
+tl::expected<TensorMap, std::string> MLPlanner::build_scene_input(const int64_t decision_ns)
+{
+  if (!odometry_) {
+    return tl::unexpected(std::string{"Missing required input: ego kinematic state"});
+  }
+  try {
+    const auto anchor_ns = rclcpp::Time(odometry_->header.stamp).nanoseconds();
+    auto window = scene_builder_->build_window_with_route(
+      anchor_ns, {"decision-" + std::to_string(anchor_ns)}, decision_ns);
+    auto & scene = window.scene;
+    if (
+      !scene.ego->tire_steering_angles ||
+      !scene.ego->tire_steering_angles->get(scene.current_index)) {
+      return tl::unexpected(std::string{"Missing required input: steering status"});
+    }
+    if (!scene.ego->turn_indicators || !scene.ego->turn_indicators->get(scene.current_index)) {
+      return tl::unexpected(std::string{"Missing required input: turn indicators"});
+    }
+
+    scene.ego->shape = ego_shape_;
+    scene.global_origin_3d = map_frame_identity;
+    scene.map.emplace();
+    scene.map->global_origin_3d = map_frame_identity;
+    scene.map->lanelet_map = lanelet_map_ptr_;
+    scene.map->scope = t4scene::MapScope::Full;
+    scene.map->has_elevation = true;
+
+    const auto tracking_stamp = scene.annotations && scene.annotations->timestamps_ns
+                                  ? scene.annotations->timestamps_ns->get(scene.current_index)
+                                  : std::nullopt;
+    const auto tracked =
+      tracking_stamp ? tracked_batches_.find(*tracking_stamp) : tracked_batches_.end();
+    if (tracked == tracked_batches_.end()) {
+      return tl::unexpected(std::string{"Missing required input: tracked objects"});
+    }
+
+    if (!window.active_route) {
+      return tl::unexpected(std::string{"Missing required input: route"});
+    }
+    return core_->create_input_data(scene, odometry_, *tracked->second, window.active_route);
+  } catch (const std::exception & error) {
+    return tl::unexpected(std::string{error.what()});
+  }
+}
+
 void MLPlanner::on_timer()
 {
   // Timer callback function
@@ -726,39 +855,9 @@ void MLPlanner::on_timer()
     return;
   }
 
-  // Take data from subscribers
-  auto objects = sub_tracked_objects_.take_data();
-  if (remap_unsupported_objects_to_pedestrian_) {
-    // Rewrite here, before the messages reach the core buffers, so that the preprocessing
-    // pipeline sees ordinary PEDESTRIAN objects and needs no knowledge of this feature.
-    objects = utils::remap_unsupported_objects_to_pedestrian(objects);
-  }
-  auto ego_kinematic_state = sub_current_odometry_.take_data();
-  auto traffic_signals = sub_traffic_signals_.take_data();
-  auto temp_route_ptr = route_subscriber_.take_data();
-  auto turn_indicators_ptr = sub_turn_indicators_.take_data();
-  auto steering_reports = sub_steering_.take_data();
-  auto acceleration_ptr = sub_acceleration_.take_data();
-
-  if (traffic_signals.empty()) {
-    RCLCPP_WARN_THROTTLE(
-      this->get_logger(), *this->get_clock(), constants::LOG_THROTTLE_INTERVAL_MS,
-      "no traffic signal received. traffic light info will not be updated");
-  }
-
-  auto buffer_result = core_->update_buffer(
-    ego_kinematic_state, objects, traffic_signals, turn_indicators_ptr, steering_reports,
-    temp_route_ptr);
-  if (!buffer_result) {
-    RCLCPP_WARN_THROTTLE(
-      get_logger(), *this->get_clock(), constants::LOG_THROTTLE_INTERVAL_MS,
-      "Failed to update input buffers: %s", buffer_result.error().c_str());
-    diagnostics_inference_->update_level_and_message(DiagnosticStatus::WARN, buffer_result.error());
-    diagnostics_inference_->publish(current_time);
-    return;
-  }
-
-  auto input_data_result = core_->create_input_data(buffer_result.value());
+  poll_scene_inputs(current_time.nanoseconds());
+  const auto acceleration_ptr = sub_acceleration_.take_data();
+  auto input_data_result = build_scene_input(current_time.nanoseconds());
   if (!input_data_result) {
     RCLCPP_WARN_THROTTLE(
       get_logger(), *this->get_clock(), constants::LOG_THROTTLE_INTERVAL_MS,
@@ -768,7 +867,7 @@ void MLPlanner::on_timer()
     diagnostics_inference_->publish(current_time);
     return;
   }
-  TensorMap input_data_map = std::move(input_data_result.value());
+  auto input_data_map = std::move(input_data_result.value());
   const rclcpp::Time frame_time = core_->frame_time();
 
   if (start_velocity_override_enabled_) {
@@ -794,8 +893,7 @@ void MLPlanner::on_timer()
     }
   }
 
-  const Eigen::Matrix4d ego_to_map_transform = utils::pose_to_matrix4d(core_->ego_pose());
-  publish_debug_markers(input_data_map, ego_to_map_transform, frame_time);
+  publish_debug_markers(input_data_map, core_->ego_to_map(), frame_time);
 
   publish_first_traffic_light_on_route();
 
@@ -815,7 +913,7 @@ void MLPlanner::on_timer()
     "valid_neighbor_count", core_->count_valid_elements(input_data_map, "neighbor_agents_past"));
 
   // normalization of data
-  preprocess::normalize_input_data(input_data_map);
+  ::diffusion_planner::adapter::normalize_input_data(input_data_map);
   if (!utils::check_input_map(input_data_map)) {
     RCLCPP_WARN_THROTTLE(
       get_logger(), *this->get_clock(), constants::LOG_THROTTLE_INTERVAL_MS,
@@ -843,14 +941,13 @@ void MLPlanner::on_timer()
   inference_time_msg.data = inference_result->inference_time_ms;
   pub_inference_time_->publish(inference_time_msg);
 
-  const double current_steering_angle_rad = core_->current_steering_angle();
   const double current_acceleration_mps2 =
     acceleration_ptr ? acceleration_ptr->accel.accel.linear.x : 0.0;
 
   PlannerOutput planner_output;
   try {
     planner_output = core_->create_planner_output(
-      *inference_result, frame_time, generator_uuid_, current_steering_angle_rad,
+      *inference_result, frame_time, generator_uuid_, current_steering_angle_rad_,
       current_acceleration_mps2);
   } catch (const std::exception & e) {
     RCLCPP_ERROR_STREAM(get_logger(), "Postprocessing failed: " << e.what());

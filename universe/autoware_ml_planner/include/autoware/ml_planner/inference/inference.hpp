@@ -15,8 +15,7 @@
 #ifndef AUTOWARE__ML_PLANNER__INFERENCE__INFERENCE_HPP_
 #define AUTOWARE__ML_PLANNER__INFERENCE__INFERENCE_HPP_
 
-#include "autoware/ml_planner/preprocessing/preprocessing_utils.hpp"
-
+#include <diffusion_planner_adapter/tensor.hpp>
 #include <tl/expected.hpp>
 
 #include <string>
@@ -40,7 +39,7 @@ class Inference
 public:
   virtual ~Inference() = default;
 
-  virtual InferenceResult infer(const preprocess::TensorMap & input_data_map) = 0;
+  virtual InferenceResult infer(const ::diffusion_planner::adapter::TensorMap & input_data_map) = 0;
 };
 
 }  // namespace autoware::ml_planner

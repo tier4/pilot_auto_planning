@@ -38,7 +38,7 @@ public:
     const std::string & precision = "fp32", bool use_cuda_graph = false);
   ~SingleStepInference() override;
 
-  InferenceResult infer(const preprocess::TensorMap & input_data_map) override;
+  InferenceResult infer(const ::diffusion_planner::adapter::TensorMap & input_data_map) override;
   void load_engine(const std::string & model_path);
 
 private:
@@ -75,7 +75,7 @@ private:
   cudaStream_t stream_{nullptr};
 
   void bind_buffers();
-  void transfer_inputs_to_device(const preprocess::TensorMap & input_data_map);
+  void transfer_inputs_to_device(const ::diffusion_planner::adapter::TensorMap & input_data_map);
 };
 
 }  // namespace autoware::ml_planner

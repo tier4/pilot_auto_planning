@@ -14,7 +14,6 @@
 
 #include "autoware/ml_planner/ml_planner_core.hpp"
 
-#include "autoware/ml_planner/constants.hpp"
 #include "autoware/ml_planner/dimensions.hpp"
 #include "autoware/ml_planner/inference/initial_noise.hpp"
 #include "autoware/ml_planner/inference/single_step_inference.hpp"
@@ -27,11 +26,14 @@
 #include "autoware/ml_planner/inference/onnxruntime_inference.hpp"
 #endif
 
+#include <autoware_utils_uuid/uuid_helper.hpp>
+
 #include <autoware_internal_planning_msgs/msg/candidate_trajectory.hpp>
 #include <autoware_internal_planning_msgs/msg/generator_info.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -46,6 +48,43 @@ namespace autoware::ml_planner
 {
 namespace
 {
+// The node's runtime timeout may tighten the SDK profile. Mask only this
+// consumer's view; Array handles retain the original data and source masks.
+void apply_traffic_light_timeout(t4scene::T4Scene & scene, const double timeout_s)
+{
+  if (!scene.traffic_lights || !scene.traffic_lights->values.element_colors) {
+    return;
+  }
+  auto & signals = *scene.traffic_lights;
+  auto & values = signals.values;
+  if (!values.element_offsets) {
+    return;
+  }
+  std::vector<uint8_t> missing(values.element_colors->size());
+  for (size_t i = 0; i < missing.size(); ++i) {
+    missing[i] = values.element_colors->masked(i);
+  }
+  for (size_t row = 0; row < scene.timestamps_ns.size(); ++row) {
+    const auto batch_stamp = signals.timestamps_ns ? signals.timestamps_ns->get(row) : std::nullopt;
+    for (auto group = signals.group_offsets.at(row); group < signals.group_offsets.at(row + 1);
+         ++group) {
+      for (auto i = values.element_offsets->at(group); i < values.element_offsets->at(group + 1);
+           ++i) {
+        auto stamp =
+          values.element_timestamps_ns ? values.element_timestamps_ns->get(i) : std::nullopt;
+        if (!stamp) {
+          stamp = batch_stamp;
+        }
+        const auto time = scene.timestamps_ns.at(row);
+        if (!stamp || *stamp > time || static_cast<double>(time - *stamp) > timeout_s * 1e9) {
+          missing.at(i) = 1;
+        }
+      }
+    }
+  }
+  values.element_colors->set_mask(std::move(missing));
+}
+
 #ifdef AUTOWARE_ML_PLANNER_USE_ACADOS
 bool optimization_params_changed(
   const optimization::TrajectoryOptimizationParams & lhs,
@@ -124,7 +163,7 @@ std::string onnxruntime_execution_provider_from_backend(const std::string & back
 #endif
 
 MLPlannerCore::MLPlannerCore(const MLPlannerParams & params, const VehicleInfo & vehicle_info)
-: params_(params), vehicle_info_(vehicle_info), vehicle_spec_(vehicle_info)
+: params_(params), vehicle_info_(vehicle_info)
 {
   if (
     params_.batch_size < 1 || params_.batch_size > 2 ||
@@ -220,101 +259,47 @@ void MLPlannerCore::set_map(const std::shared_ptr<const lanelet::LaneletMap> & l
   }
 }
 
-MLPlannerCore::BufferUpdateResult MLPlannerCore::update_buffer(
-  const std::vector<std::shared_ptr<const Odometry>> & ego_kinematic_states,
-  const std::vector<std::shared_ptr<const TrackedObjects>> & objects,
-  const std::vector<std::shared_ptr<const autoware_perception_msgs::msg::TrafficLightGroupArray>> &
-    traffic_signals,
-  const std::vector<std::shared_ptr<const TurnIndicatorsReport>> & turn_indicators,
-  const std::vector<std::shared_ptr<const SteeringReport>> & steering_reports,
-  const LaneletRoute::ConstSharedPtr & route_ptr)
+tl::expected<TensorMap, std::string> MLPlannerCore::create_input_data(
+  const t4scene::T4Scene & scene, Odometry::ConstSharedPtr odometry,
+  const TrackedObjects & tracked_objects, LaneletRoute::ConstSharedPtr route)
 {
-  if (route_ptr) {
-    route_ptr_ = route_ptr;
-  }
-  for (const auto & msg : ego_kinematic_states) {
-    if (msg) {
-      ego_history_.push_back(*msg);
-    }
-  }
-  for (const auto & msg : steering_reports) {
-    if (msg) {
-      steering_history_.push_back(*msg);
-    }
-  }
-  for (const auto & msg : turn_indicators) {
-    if (msg) {
-      turn_indicators_history_.push_back(*msg);
-    }
-  }
-  for (const auto & msg : objects) {
-    if (msg) {
-      objects_history_.push_back(*msg);
-    }
-  }
-  for (const auto & msg : traffic_signals) {
-    if (msg) {
-      traffic_signals_history_.push_back(*msg);
-    }
-  }
-
-  std::vector<std::string> missing_inputs;
-  if (ego_history_.empty()) {
-    missing_inputs.emplace_back("ego kinematic state");
-  }
-  if (objects_history_.empty()) {
-    missing_inputs.emplace_back("tracked objects");
-  }
-  if (!route_ptr_) {
-    missing_inputs.emplace_back("route");
-  }
-  if (turn_indicators_history_.empty()) {
-    missing_inputs.emplace_back("turn indicators");
-  }
-  if (steering_history_.empty()) {
-    missing_inputs.emplace_back("steering status");
-  }
-  if (!missing_inputs.empty()) {
-    std::string error{"Missing required input: "};
-    for (size_t index = 0; index < missing_inputs.size(); ++index) {
-      if (index > 0) {
-        error += ", ";
-      }
-      error += missing_inputs[index];
-    }
-    return tl::unexpected(std::move(error));
-  }
-
-  return preprocess::FrameInputs{
-    frame_time(),
-    preprocess::MessageView<nav_msgs::msg::Odometry>{ego_history_.msgs()},
-    preprocess::MessageView<SteeringReport>{steering_history_.msgs()},
-    preprocess::MessageView<autoware_vehicle_msgs::msg::TurnIndicatorsReport>{
-      turn_indicators_history_.msgs()},
-    preprocess::MessageView<autoware_perception_msgs::msg::TrackedObjects>{objects_history_.msgs()},
-    preprocess::MessageView<autoware_perception_msgs::msg::TrafficLightGroupArray>{
-      traffic_signals_history_.msgs()},
-    *route_ptr_};
-}
-
-preprocess::TensorMapResult MLPlannerCore::create_input_data(
-  const preprocess::FrameInputs & frame_inputs)
-{
-  selected_agents_.clear();
   if (!lane_segment_context_) {
     return tl::unexpected(std::string{"Map context is unavailable"});
   }
 
-  const preprocess::InputBuilderParams builder_params{
-    params_.traffic_light_group_msg_timeout_seconds, params_.route_type};
-  auto single_input_result = preprocess::create_input_data_map(
-    frame_inputs, *lane_segment_context_, vehicle_spec_, builder_params);
-  if (!single_input_result) {
-    return tl::unexpected(single_input_result.error());
+  auto model_scene = scene;
+  apply_traffic_light_timeout(model_scene, params_.traffic_light_group_msg_timeout_seconds);
+  ::diffusion_planner::adapter::BuilderParam builder_param;
+  builder_param.route_type = params_.route_type;
+  auto input = ::diffusion_planner::adapter::build_scene_input(
+    model_scene, *lane_segment_context_, builder_param);
+  if (!input) {
+    return tl::unexpected(input.error());
   }
-  auto builder_output = std::move(single_input_result.value());
-  selected_agents_ = std::move(builder_output.selected_agents);
-  TensorMap single_input_data_map = std::move(builder_output.tensors);
+
+  // The SDK keeps the track ID but does not retain ROS covariances or existence
+  // probabilities. Use the original batch only to populate PredictedObjects.
+  std::unordered_map<std::string, const autoware_perception_msgs::msg::TrackedObject *> by_id;
+  for (const auto & object : tracked_objects.objects) {
+    by_id.emplace(autoware_utils_uuid::to_hex_string(object.object_id), &object);
+  }
+  std::vector<TrackedObject> selected;
+  selected.reserve(input->selected_track_ids.size());
+  for (auto track_id : input->selected_track_ids) {
+    track_id.erase(std::remove(track_id.begin(), track_id.end(), '-'), track_id.end());
+    const auto found = by_id.find(track_id);
+    if (found == by_id.end()) {
+      return tl::unexpected(std::string{"No source object for selected track " + track_id});
+    }
+    selected.push_back(*found->second);
+  }
+
+  odometry_ = std::move(odometry);
+  route_ptr_ = std::move(route);
+  first_traffic_light_on_route_ = select_first_traffic_light_on_route(model_scene);
+  selected_agents_ = std::move(selected);
+  ego_to_map_ = input->ego_to_map;
+  const auto & single_input_data_map = input->tensors;
 
   // Replicate for batch
   TensorMap input_data_map;
@@ -330,7 +315,7 @@ preprocess::TensorMapResult MLPlannerCore::create_input_data(
 
 rclcpp::Time MLPlannerCore::frame_time() const
 {
-  return rclcpp::Time(ego_history_.back().header.stamp);
+  return rclcpp::Time(odometry_->header.stamp);
 }
 
 InferenceResult MLPlannerCore::run_inference(const TensorMap & input_data_map)
@@ -346,9 +331,7 @@ PlannerOutput MLPlannerCore::create_planner_output(
   const UUID & generator_uuid, const double current_steering_angle_rad,
   const double current_acceleration_mps2)
 {
-  // Derive the frame state from the raw message buffers
-  const Odometry & kinematic_state = ego_history_.back();
-  const Eigen::Matrix4d ego_to_map_transform = utils::pose_to_matrix4d(kinematic_state.pose.pose);
+  const Odometry & kinematic_state = *odometry_;
 
   const auto & raw_predictions = inference_output.trajectory;
   const auto & turn_indicator_logits = inference_output.turn_indicator_logits;
@@ -363,8 +346,7 @@ PlannerOutput MLPlannerCore::create_planner_output(
     inference_output.is_denormalized ? raw_predictions
                                      : postprocess::denormalize_prediction(raw_predictions);
 
-  const auto agent_poses =
-    postprocess::parse_predictions(denormalized_predictions, ego_to_map_transform);
+  const auto agent_poses = postprocess::parse_predictions(denormalized_predictions, ego_to_map_);
 
   PlannerOutput output;
   // Trajectory and CandidateTrajectories
@@ -491,18 +473,22 @@ PlannerOutput MLPlannerCore::create_planner_output(
 autoware_perception_msgs::msg::TrafficLightGroup MLPlannerCore::get_first_traffic_light_on_route()
   const
 {
-  if (!lane_segment_context_ || !route_ptr_ || ego_history_.empty()) {
-    return autoware_perception_msgs::msg::TrafficLightGroup{};
+  return first_traffic_light_on_route_;
+}
+
+autoware_perception_msgs::msg::TrafficLightGroup MLPlannerCore::select_first_traffic_light_on_route(
+  const t4scene::T4Scene & scene) const
+{
+  using autoware_perception_msgs::msg::TrafficLightGroup;
+  if (!lane_segment_context_ || !route_ptr_ || !odometry_) {
+    return TrafficLightGroup{};
   }
 
-  const geometry_msgs::msg::Pose & pose_center = ego_history_.back().pose.pose;
+  const geometry_msgs::msg::Pose & pose_center = odometry_->pose.pose;
 
   const double center_x = pose_center.position.x;
   const double center_y = pose_center.position.y;
   const double center_yaw = utils::yaw_from_quaternion(pose_center.orientation);
-
-  const auto traffic_light_id_map = preprocess::create_traffic_signal_map(
-    traffic_signals_history_.msgs(), frame_time(), params_.traffic_light_group_msg_timeout_seconds);
 
   const Eigen::Matrix4d map_to_ego_transform = utils::inverse(utils::pose_to_matrix4d(pose_center));
 
@@ -510,26 +496,45 @@ autoware_perception_msgs::msg::TrafficLightGroup MLPlannerCore::get_first_traffi
     utils::preferred_lane_ids(*route_ptr_), map_to_ego_transform, center_x, center_y, center_yaw,
     NUM_SEGMENTS_IN_ROUTE);
 
-  using autoware_perception_msgs::msg::TrafficLightElement;
-  using autoware_perception_msgs::msg::TrafficLightGroup;
   for (const auto & entry : lane_segment_context_->get_traffic_light_ids(segment_indices)) {
     const auto light_id = entry.first;
     if (light_id == ::diffusion_planner::adapter::LaneSegment::TRAFFIC_LIGHT_ID_NONE) {
       continue;
     }
-    const auto signal = traffic_light_id_map.find(light_id);
-    if (signal != traffic_light_id_map.end()) {
-      return signal->second.signal;
-    }
-
     TrafficLightGroup result;
     result.traffic_light_group_id = light_id;
-    TrafficLightElement unknown_element;
-    unknown_element.color = TrafficLightElement::UNKNOWN;
-    unknown_element.shape = TrafficLightElement::UNKNOWN;
-    unknown_element.status = TrafficLightElement::UNKNOWN;
-    unknown_element.confidence = 0.0f;
-    result.elements = {unknown_element};
+    const auto row = scene.current_index;
+    const auto & signals = scene.traffic_lights;
+    if (
+      signals && signals->available.at(row) && signals->values.group_ids &&
+      signals->values.element_offsets) {
+      const auto & values = signals->values;
+      const auto first_group = signals->group_offsets.at(row);
+      const auto last_group = signals->group_offsets.at(row + 1);
+      for (auto group = first_group; group < last_group; ++group) {
+        if (values.group_ids->at(group) != light_id) {
+          continue;
+        }
+        for (auto i = values.element_offsets->at(group); i < values.element_offsets->at(group + 1);
+             ++i) {
+          const auto get = [i](const auto & column) {
+            return column ? column->get(i) : decltype(column->get(i)){};
+          };
+          if (!get(values.element_colors)) {
+            continue;
+          }
+          auto & element = result.elements.emplace_back();
+          element.color = static_cast<uint8_t>(get(values.element_colors).value_or(0));
+          element.shape = static_cast<uint8_t>(get(values.element_shapes).value_or(0));
+          element.status = static_cast<uint8_t>(get(values.element_statuses).value_or(0));
+          element.confidence = static_cast<float>(get(values.element_confidences).value_or(0.0));
+        }
+        break;
+      }
+    }
+    if (result.elements.empty()) {
+      result.elements.emplace_back();
+    }
     return result;
   }
 

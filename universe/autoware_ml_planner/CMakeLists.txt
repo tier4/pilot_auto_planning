@@ -41,6 +41,7 @@ set(ML_PLANNER_WEIGHT_MAJOR_VERSION 7)
 
 find_package(Boost REQUIRED)
 find_package(OpenSSL REQUIRED)
+find_package(t4scene_generation CONFIG REQUIRED)
 
 set(ML_PLANNER_SOURCES
   src/ml_planner_core.cpp
@@ -50,14 +51,6 @@ set(ML_PLANNER_SOURCES
   src/inference/utils.cpp
   src/postprocessing/postprocessing_utils.cpp
   src/postprocessing/road_border_avoidance.cpp
-  src/preprocessing/input_builder.cpp
-  src/preprocessing/items/agent.cpp
-  src/preprocessing/items/ego_history.cpp
-  src/preprocessing/items/ego_shape.cpp
-  src/preprocessing/items/goal_pose.cpp
-  src/preprocessing/items/traffic_signals.cpp
-  src/preprocessing/items/turn_indicators.cpp
-  src/preprocessing/preprocessing_utils.cpp
   src/utils/marker_utils.cpp
   src/utils/model_metadata.cpp
   src/utils/object_remap.cpp
@@ -94,6 +87,8 @@ target_link_libraries(autoware_ml_planner_component
   MLPlanner::nvinfer
   MLPlanner::nvonnxparser
   OpenSSL::Crypto
+  t4scene::data
+  t4scene::ros2::generation
   xtensor
 )
 
@@ -142,6 +137,7 @@ if(BUILD_TESTING)
     test/marker_utils_test.cpp
     test/model_metadata_test.cpp
     test/object_remap_test.cpp
+    test/online_observation_test.cpp
     test/planning_factor_utils_test.cpp
     test/postprocessing_utils_test.cpp
     test/postprocessing_utils_edge_case_test.cpp

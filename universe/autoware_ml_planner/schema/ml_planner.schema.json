@@ -65,7 +65,7 @@
           "type": "number",
           "default": 0.2,
           "exclusiveMinimum": 0,
-          "description": "Timeout for traffic light group messages (seconds)"
+          "description": "Maximum age for traffic light observations (seconds), limited to 0.2 s by the online sampling profile"
         },
         "route_type": {
           "type": "string",
