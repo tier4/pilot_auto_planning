@@ -21,6 +21,8 @@
 #include "autoware/ml_planner/postprocessing/postprocessing_utils.hpp"
 #include "autoware/ml_planner/utils/utils.hpp"
 
+#include <diffusion_planner_adapter/scene_input_builder.hpp>
+
 #ifdef AUTOWARE_ML_PLANNER_USE_ONNXRUNTIME
 #include "autoware/ml_planner/inference/onnxruntime_inference.hpp"
 #endif
@@ -212,7 +214,7 @@ void MLPlannerCore::update_params(const MLPlannerParams & params)
 void MLPlannerCore::set_map(const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map_ptr)
 {
   lanelet_map_ptr_ = lanelet_map_ptr;
-  lane_segment_context_ = std::make_unique<preprocess::LaneSegmentContext>(lanelet_map_ptr);
+  lane_segment_context_ = ::diffusion_planner::adapter::build_map_context(lanelet_map_ptr);
   if (road_border_avoidance_ && lanelet_map_ptr) {
     road_border_avoidance_->set_map(*lanelet_map_ptr);
   }
@@ -497,7 +499,6 @@ autoware_perception_msgs::msg::TrafficLightGroup MLPlannerCore::get_first_traffi
 
   const double center_x = pose_center.position.x;
   const double center_y = pose_center.position.y;
-  const double center_z = pose_center.position.z;
   const double center_yaw = utils::yaw_from_quaternion(pose_center.orientation);
 
   const auto traffic_light_id_map = preprocess::create_traffic_signal_map(
@@ -505,9 +506,34 @@ autoware_perception_msgs::msg::TrafficLightGroup MLPlannerCore::get_first_traffi
 
   const Eigen::Matrix4d map_to_ego_transform = utils::inverse(utils::pose_to_matrix4d(pose_center));
 
-  return lane_segment_context_->get_first_traffic_light_on_route(
-    *route_ptr_, map_to_ego_transform, center_x, center_y, center_z, center_yaw,
-    traffic_light_id_map);
+  const auto segment_indices = lane_segment_context_->select_route_segment_indices(
+    utils::preferred_lane_ids(*route_ptr_), map_to_ego_transform, center_x, center_y, center_yaw,
+    NUM_SEGMENTS_IN_ROUTE);
+
+  using autoware_perception_msgs::msg::TrafficLightElement;
+  using autoware_perception_msgs::msg::TrafficLightGroup;
+  for (const auto & entry : lane_segment_context_->get_traffic_light_ids(segment_indices)) {
+    const auto light_id = entry.first;
+    if (light_id == ::diffusion_planner::adapter::LaneSegment::TRAFFIC_LIGHT_ID_NONE) {
+      continue;
+    }
+    const auto signal = traffic_light_id_map.find(light_id);
+    if (signal != traffic_light_id_map.end()) {
+      return signal->second.signal;
+    }
+
+    TrafficLightGroup result;
+    result.traffic_light_group_id = light_id;
+    TrafficLightElement unknown_element;
+    unknown_element.color = TrafficLightElement::UNKNOWN;
+    unknown_element.shape = TrafficLightElement::UNKNOWN;
+    unknown_element.status = TrafficLightElement::UNKNOWN;
+    unknown_element.confidence = 0.0f;
+    result.elements = {unknown_element};
+    return result;
+  }
+
+  return TrafficLightGroup{};
 }
 
 int64_t MLPlannerCore::count_valid_elements(

@@ -15,10 +15,11 @@
 #include "autoware/ml_planner/preprocessing/items/traffic_signals.hpp"
 
 #include "autoware/ml_planner/dimensions.hpp"
-#include "autoware/ml_planner/preprocessing/items/map.hpp"
 
+#include <diffusion_planner_adapter/map.hpp>
 #include <xtensor/xbuilder.hpp>
 
+#include <algorithm>
 #include <deque>
 #include <map>
 #include <unordered_map>
@@ -26,6 +27,99 @@
 
 namespace autoware::ml_planner::preprocess
 {
+namespace
+{
+using autoware_perception_msgs::msg::TrafficLightElement;
+using ::diffusion_planner::adapter::LaneSegment;
+
+struct TrafficLightStatus
+{
+  uint8_t color{TrafficLightElement::UNKNOWN};
+  bool is_arrow{false};
+};
+
+TrafficLightStatus identify_current_light_status(
+  const int64_t turn_direction, const std::vector<TrafficLightElement> & traffic_light_elements)
+{
+  auto is_arrow_shape = [](const uint8_t shape) {
+    return shape == TrafficLightElement::LEFT_ARROW || shape == TrafficLightElement::RIGHT_ARROW ||
+           shape == TrafficLightElement::UP_ARROW || shape == TrafficLightElement::DOWN_ARROW ||
+           shape == TrafficLightElement::DOWN_LEFT_ARROW ||
+           shape == TrafficLightElement::DOWN_RIGHT_ARROW;
+  };
+  auto to_status = [&](const TrafficLightElement & element) {
+    return TrafficLightStatus{element.color, is_arrow_shape(element.shape)};
+  };
+
+  // Filter out ineffective elements (color == 0 which is UNKNOWN)
+  std::vector<TrafficLightElement> effective_elements;
+  for (const auto & element : traffic_light_elements) {
+    if (element.color != TrafficLightElement::UNKNOWN) {
+      effective_elements.push_back(element);
+    }
+  }
+
+  // If no effective elements, return UNKNOWN (0)
+  if (effective_elements.empty()) {
+    return TrafficLightStatus{};
+  }
+
+  // If only one effective element, return its state
+  if (effective_elements.size() == 1) {
+    return to_status(effective_elements[0]);
+  }
+
+  // For multiple elements, find the one that matches the turn direction
+  // Map turn direction to corresponding arrow shape
+  const std::map<int64_t, uint8_t> direction_to_shape_map = {
+    {LaneSegment::TURN_DIRECTION_NONE, TrafficLightElement::UNKNOWN},       // none
+    {LaneSegment::TURN_DIRECTION_STRAIGHT, TrafficLightElement::UP_ARROW},  // straight
+    {LaneSegment::TURN_DIRECTION_LEFT, TrafficLightElement::LEFT_ARROW},    // left
+    {LaneSegment::TURN_DIRECTION_RIGHT, TrafficLightElement::RIGHT_ARROW}   // right
+  };
+
+  const auto target_shape_iter = direction_to_shape_map.find(turn_direction);
+  const uint8_t target_shape = (target_shape_iter != direction_to_shape_map.end())
+                                 ? target_shape_iter->second
+                                 : TrafficLightElement::UNKNOWN;
+
+  // If multiple matching elements, take the one with highest confidence
+  auto get_max_confidence_status = [&](const std::vector<TrafficLightElement> & elements) {
+    return to_status(*std::max_element(
+      elements.begin(), elements.end(),
+      [](const TrafficLightElement & a, const TrafficLightElement & b) {
+        return a.confidence < b.confidence;
+      }));
+  };
+
+  // First priority: Find elements with exactly matching direction
+  std::vector<TrafficLightElement> matching_elements;
+  for (const TrafficLightElement & element : effective_elements) {
+    if (element.shape == target_shape) {
+      matching_elements.push_back(element);
+    }
+  }
+  if (!matching_elements.empty()) {
+    return get_max_confidence_status(matching_elements);
+  }
+
+  // Second priority: Find circle elements
+  std::vector<TrafficLightElement> circle_elements;
+  for (const TrafficLightElement & element : effective_elements) {
+    if (element.shape == TrafficLightElement::CIRCLE) {
+      circle_elements.push_back(element);
+    }
+  }
+  if (!circle_elements.empty()) {
+    return get_max_confidence_status(circle_elements);
+  }
+
+  // If no matching direction or circle, return the element with highest confidence
+  return get_max_confidence_status(effective_elements);
+}
+
+}  // namespace
+
 std::map<lanelet::Id, TrafficSignalStamped> create_traffic_signal_map(
   const std::deque<autoware_perception_msgs::msg::TrafficLightGroupArray> & msgs,
   const rclcpp::Time & current_time, const double time_threshold_seconds)

@@ -7,3 +7,11 @@ repositories:
     type: git
     url: https://github.com/tier4/mppi_generic_vendor.git
     version: 32aaff5948091dcc428a9ac5ea877f49f7f6d5d6
+  vendor/T4Scene:
+    type: git
+    url: https://github.com/tier4/T4Scene.git
+    version: v1.0.0
+  vendor/DiffusionPlanner2:
+    type: git
+    url: https://github.com/tier4/DiffusionPlanner2.git
+    version: 2100220ffb82fb150b15c562046cfb020cc22543

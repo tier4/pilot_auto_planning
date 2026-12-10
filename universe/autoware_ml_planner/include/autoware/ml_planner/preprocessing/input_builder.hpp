@@ -16,11 +16,11 @@
 #define AUTOWARE__ML_PLANNER__PREPROCESSING__INPUT_BUILDER_HPP_
 
 #include "autoware/ml_planner/preprocessing/items/agent.hpp"
-#include "autoware/ml_planner/preprocessing/items/map.hpp"
 #include "autoware/ml_planner/preprocessing/message_view.hpp"
 #include "autoware/ml_planner/preprocessing/preprocessing_utils.hpp"
 
 #include <autoware/vehicle_info_utils/vehicle_info.hpp>
+#include <diffusion_planner_adapter/map.hpp>
 #include <rclcpp/time.hpp>
 #include <tl/expected.hpp>
 
@@ -72,6 +72,8 @@ struct VehicleSpec
 
 namespace preprocess
 {
+using ::diffusion_planner::adapter::parse_route_type;
+using ::diffusion_planner::adapter::RouteType;
 
 /**
  * @brief All per-frame inputs required to build the model input tensors.
@@ -107,15 +109,6 @@ struct InputBuilderOutput
 using InputBuilderResult = tl::expected<InputBuilderOutput, std::string>;
 
 /**
- * @brief Build the map context from a lanelet map (stage 1, once per map).
- *
- * The returned context is immutable and deterministically derived from the
- * map; share it across all frames that use the same map.
- */
-std::unique_ptr<LaneSegmentContext> build_map_context(
-  const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map_ptr);
-
-/**
  * @brief Build the model input tensors for one frame (stage 2, pure function).
  *
  * Produces a single-batch TensorMap with every model input except
@@ -124,7 +117,8 @@ std::unique_ptr<LaneSegmentContext> build_map_context(
  * All features are expressed in the ego frame at frame_inputs.frame_time.
  */
 InputBuilderResult create_input_data_map(
-  const FrameInputs & frame_inputs, const LaneSegmentContext & map_context,
+  const FrameInputs & frame_inputs,
+  const ::diffusion_planner::adapter::LaneSegmentContext & map_context,
   const VehicleSpec & vehicle_spec, const InputBuilderParams & params);
 
 }  // namespace preprocess

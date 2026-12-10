@@ -20,6 +20,7 @@
 #include "autoware/ml_planner/preprocessing/items/ego_history.hpp"
 #include "autoware/ml_planner/preprocessing/items/ego_shape.hpp"
 #include "autoware/ml_planner/preprocessing/items/goal_pose.hpp"
+#include "autoware/ml_planner/preprocessing/items/traffic_signals.hpp"
 #include "autoware/ml_planner/preprocessing/items/turn_indicators.hpp"
 #include "autoware/ml_planner/utils/utils.hpp"
 
@@ -33,14 +34,9 @@
 
 namespace autoware::ml_planner::preprocess
 {
-std::unique_ptr<LaneSegmentContext> build_map_context(
-  const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map_ptr)
-{
-  return std::make_unique<LaneSegmentContext>(lanelet_map_ptr);
-}
-
 InputBuilderResult create_input_data_map(
-  const FrameInputs & frame_inputs, const LaneSegmentContext & map_context,
+  const FrameInputs & frame_inputs,
+  const ::diffusion_planner::adapter::LaneSegmentContext & map_context,
   const VehicleSpec & vehicle_spec, const InputBuilderParams & params)
 {
   if (frame_inputs.ego_history.empty()) {
@@ -58,7 +54,6 @@ InputBuilderResult create_input_data_map(
   const Eigen::Matrix4d map_to_ego_transform = utils::inverse(ego_to_map_transform);
   const auto center_x = static_cast<float>(pose_center.position.x);
   const auto center_y = static_cast<float>(pose_center.position.y);
-  const auto center_z = static_cast<float>(pose_center.position.z);
   const double center_yaw = utils::yaw_from_quaternion(pose_center.orientation);
 
   // Ego history
@@ -101,8 +96,8 @@ InputBuilderResult create_input_data_map(
   // Route waypoints on ego reference frame, along the centerlines of the route segments
   {
     const std::vector<int64_t> segment_indices = map_context.select_route_segment_indices(
-      frame_inputs.route, map_to_ego_transform, center_x, center_y, center_z, center_yaw,
-      NUM_SEGMENTS_IN_ROUTE);
+      utils::preferred_lane_ids(frame_inputs.route), map_to_ego_transform, center_x, center_y,
+      center_yaw, NUM_SEGMENTS_IN_ROUTE);
     input_data_map["route_waypoints"] = map_context.create_route_waypoint_tensor(
       map_to_ego_transform, segment_indices, NUM_ROUTE_WAYPOINTS, ROUTE_WAYPOINT_SPACING_M,
       params.route_type);
