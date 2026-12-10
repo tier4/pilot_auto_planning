@@ -72,12 +72,14 @@ struct InputCollisionResult
  * - `predicted_objects` are moving targets checked against time-aligned predicted poses
  *   (or constant-velocity fallback when a path is missing). `dynamic_obstacle_horizon_s`
  *   caps the prediction time; zero uses the full modifiable prefix (same as the cost horizon).
+ * - Static and dynamic obstacles use separate activation margins.
  */
 [[nodiscard]] InputCollisionResult checkInputTrajectoryCollisions(
   const autoware_planning_msgs::msg::Trajectory & trajectory,
   const autoware_perception_msgs::msg::TrackedObjects & static_objects,
   const std::vector<Segment> & road_borders, const FirstOrderDubinsMppiVehicleParams & vehicle,
-  ObstacleMargin obstacle_margin, float road_border_margin, InputCollisionConditions conditions,
+  ObstacleMargin static_obstacle_margin, ObstacleMargin dynamic_obstacle_margin,
+  float road_border_margin, InputCollisionConditions conditions,
   const std::vector<VegetationPoint> & vegetation_points = {}, float vegetation_margin = 0.0F,
   const autoware_perception_msgs::msg::PredictedObjects * predicted_objects = nullptr,
   float dynamic_obstacle_horizon_s = 0.0F);

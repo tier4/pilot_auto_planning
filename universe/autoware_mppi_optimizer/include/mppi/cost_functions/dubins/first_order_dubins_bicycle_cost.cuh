@@ -89,17 +89,22 @@ struct FirstOrderDubinsBicycleCostParams : public CostParams<2>
   float ego_axle_to_box_center = 0.2F;
   /**
    * Obstacle collision margin (~standoff to obstacle surfaces) on the obstacle's sides, i.e. its
-   * lateral direction. The longitudinal counterpart (front/back of the obstacle) is below.
+   * lateral direction. Separate copies for static and dynamic obstacles. The longitudinal
+   * counterpart (front/back of the obstacle) is below.
    */
-  float obstacle_collision_margin_lateral = 0.2F;
+  float obstacle_collision_margin_lateral_static = 0.2F;
+  float obstacle_collision_margin_lateral_dynamic = 0.2F;
   /** Longitudinal obstacle collision margin; negative means "same as the lateral margin". */
-  float obstacle_collision_margin_longitudinal = -1.0F;
+  float obstacle_collision_margin_longitudinal_static = -1.0F;
+  float obstacle_collision_margin_longitudinal_dynamic = -1.0F;
   /** Added to the ego footprint when testing collision with road-border segments. */
   float road_border_collision_margin = 0.2F;
   /** Soft-barrier width beyond the collision margin on the obstacle's sides (lateral). */
-  float obstacle_safe_margin_lateral = 0.5F;
+  float obstacle_safe_margin_lateral_static = 0.5F;
+  float obstacle_safe_margin_lateral_dynamic = 0.5F;
   /** Longitudinal soft-barrier width; negative means "same as the lateral margin". */
-  float obstacle_safe_margin_longitudinal = -1.0F;
+  float obstacle_safe_margin_longitudinal_static = -1.0F;
+  float obstacle_safe_margin_longitudinal_dynamic = -1.0F;
   float obstacle_barrier_weight = 0.0F;
   float vegetation_collision_margin = 0.2F;
   float vegetation_safe_margin = 0.4F;
@@ -110,12 +115,31 @@ struct FirstOrderDubinsBicycleCostParams : public CostParams<2>
   float drivable_area_barrier_weight = 2000.0F;
   float crash_contact_penalty = 100000.0F;
 
-  /** Lateral/longitudinal obstacle zones derived from the margins above. */
-  __host__ __device__ mppi::cost::detail::ObstacleMarginProfile obstacleMarginProfile() const
+  /**
+   * Resolved static/dynamic margin shells. Rebuilt by refreshObstacleMarginProfiles() when the
+   * raw margin fields change; hot paths only read these. Defaults match the raw fields above.
+   */
+  mppi::cost::detail::ObstacleMarginProfile obstacle_margin_profile_static =
+    mppi::cost::detail::makeObstacleMarginProfile(0.2F, -1.0F, 0.5F, -1.0F);
+  mppi::cost::detail::ObstacleMarginProfile obstacle_margin_profile_dynamic =
+    mppi::cost::detail::makeObstacleMarginProfile(0.2F, -1.0F, 0.5F, -1.0F);
+
+  /** Rebuild the cached static/dynamic profiles from the raw margin fields. */
+  __host__ void refreshObstacleMarginProfiles()
   {
-    return mppi::cost::detail::makeObstacleMarginProfile(
-      obstacle_collision_margin_lateral, obstacle_collision_margin_longitudinal,
-      obstacle_safe_margin_lateral, obstacle_safe_margin_longitudinal);
+    obstacle_margin_profile_static = mppi::cost::detail::makeObstacleMarginProfile(
+      obstacle_collision_margin_lateral_static, obstacle_collision_margin_longitudinal_static,
+      obstacle_safe_margin_lateral_static, obstacle_safe_margin_longitudinal_static);
+    obstacle_margin_profile_dynamic = mppi::cost::detail::makeObstacleMarginProfile(
+      obstacle_collision_margin_lateral_dynamic, obstacle_collision_margin_longitudinal_dynamic,
+      obstacle_safe_margin_lateral_dynamic, obstacle_safe_margin_longitudinal_dynamic);
+  }
+
+  /** Cached lateral/longitudinal obstacle zones for a static or dynamic obstacle. */
+  __host__ __device__ const mppi::cost::detail::ObstacleMarginProfile & obstacleMarginProfile(
+    const bool is_static) const
+  {
+    return is_static ? obstacle_margin_profile_static : obstacle_margin_profile_dynamic;
   }
 };
 
@@ -274,6 +298,14 @@ public:
   using PARENT_CLASS = Cost<CLASS_T, PARAMS_T, DYN_PARAMS_T>;
   using output_array = typename PARENT_CLASS::output_array;
   using control_array = typename PARENT_CLASS::control_array;
+
+  /** Refresh cached margin profiles, then upload params (including the cache) to the device. */
+  void setParams(const PARAMS_T & params)
+  {
+    PARAMS_T refreshed = params;
+    refreshed.refreshObstacleMarginProfiles();
+    PARENT_CLASS::setParams(refreshed);
+  }
 
   __host__ FirstOrderDubinsBicycleCostImpl(cudaStream_t stream = 0);
 

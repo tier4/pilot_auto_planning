@@ -391,11 +391,11 @@ stores at most 64 obstacles.
 
 #### Lateral and longitudinal margins
 
-The obstacle margins can differ along the obstacle's own box axes. `obstacle_collision_margin_lateral` and
-`obstacle_safe_margin_lateral` apply to the obstacle's sides (lateral); `obstacle_collision_margin_longitudinal`
-and `obstacle_safe_margin_longitudinal` apply to its front and back, along its heading. A negative
-longitudinal value means "same as lateral". The ego margin itself is not directional; only the obstacle's
-frame is.
+The obstacle margins can differ along the obstacle's own box axes, and static vs dynamic obstacles each
+have their own copy: `obstacle_{collision,safe}_margin_{lateral,longitudinal}_{static,dynamic}`.
+`_lateral` applies to the obstacle's sides; `_longitudinal` to its front and back, along its heading. A
+negative longitudinal value means "same as lateral". The ego margin itself is not directional; only the
+obstacle's frame is.
 
 Soft cost is an anisotropic shell around the collision-inflated box. With ego footprint circle radius
 `r` folded into the collision margins (Minkowski sum with a disk, rectangularly expanded):
@@ -508,7 +508,7 @@ After optimization and post-processing, `validateOptimizedTrajectory()` rejects 
 trajectory at the first state that has any of these conditions:
 
 - `|e_lat| >= boundary_threshold`;
-- ego OBB (inflated by `obstacle_collision_margin_lateral`) overlaps an obstacle OBB;
+- ego OBB (inflated by the per-class `obstacle_collision_margin_*_{static,dynamic}`) overlaps an obstacle OBB;
 - ego OBB (inflated by `road_border_collision_margin`) intersects a road-border segment;
 - velocity is negative.
 

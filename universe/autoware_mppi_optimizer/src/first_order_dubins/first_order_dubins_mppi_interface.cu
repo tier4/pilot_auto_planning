@@ -461,12 +461,22 @@ void applyUserCostParams(
   cost_params.lateral_acceleration_coeff = user.lateral_acceleration_coeff;
   cost_params.lateral_jerk_coeff = user.lateral_jerk_coeff;
   cost_params.longitudinal_jerk_coeff = user.longitudinal_jerk_coeff;
-  cost_params.obstacle_collision_margin_lateral = user.obstacle_collision_margin_lateral;
-  cost_params.obstacle_collision_margin_longitudinal = user.obstacle_collision_margin_longitudinal;
+  cost_params.obstacle_collision_margin_lateral_static =
+    user.obstacle_collision_margin_lateral_static;
+  cost_params.obstacle_collision_margin_longitudinal_static =
+    user.obstacle_collision_margin_longitudinal_static;
+  cost_params.obstacle_collision_margin_lateral_dynamic =
+    user.obstacle_collision_margin_lateral_dynamic;
+  cost_params.obstacle_collision_margin_longitudinal_dynamic =
+    user.obstacle_collision_margin_longitudinal_dynamic;
   cost_params.vegetation_collision_margin = user.vegetation_collision_margin;
   cost_params.road_border_collision_margin = user.road_border_collision_margin;
-  cost_params.obstacle_safe_margin_lateral = user.obstacle_safe_margin_lateral;
-  cost_params.obstacle_safe_margin_longitudinal = user.obstacle_safe_margin_longitudinal;
+  cost_params.obstacle_safe_margin_lateral_static = user.obstacle_safe_margin_lateral_static;
+  cost_params.obstacle_safe_margin_longitudinal_static =
+    user.obstacle_safe_margin_longitudinal_static;
+  cost_params.obstacle_safe_margin_lateral_dynamic = user.obstacle_safe_margin_lateral_dynamic;
+  cost_params.obstacle_safe_margin_longitudinal_dynamic =
+    user.obstacle_safe_margin_longitudinal_dynamic;
   // Soft violation is normalized to [0, 1] (1 at the collision boundary), so the weight is the
   // crash penalty itself: cost = penalty * violation^2.
   cost_params.obstacle_barrier_weight = user.crash_contact_penalty;
@@ -479,6 +489,7 @@ void applyUserCostParams(
   cost_params.drivable_area_safe_margin = user.drivable_area_safe_margin;
   cost_params.drivable_area_barrier_weight = user.drivable_area_barrier_weight;
   cost_params.crash_contact_penalty = user.crash_contact_penalty;
+  cost_params.refreshObstacleMarginProfiles();
 }
 
 std::vector<Segment> toLocalSegments(
@@ -1242,9 +1253,10 @@ struct FirstOrderDubinsMppiInterface::Impl
       "restart_cmd_rate_lim=%.2f, restart_cmd_accel_lim=%.2f, "
       "restart_velocity_threshold=%.2f, vel_rate_lim=%.2f, ego=%.2fx%.2f, "
       "axle_to_center=%.2f, "
-      "boundary_threshold=%.2f, obs_margin=%.2f/%.2f (lat/lon), road_border_margin=%.2f, "
-      "lateral_barrier=%.2f@%.2f, obs_barrier=%.2f@%.2f, road_barrier=%.2f@%.2f, "
-      "drive_barrier=%.2f@%.2f, crash_contact_penalty=%.2f)",
+      "boundary_threshold=%.2f, obs_margin_static=%.2f/%.2f obs_margin_dynamic=%.2f/%.2f "
+      "(lat/lon), road_border_margin=%.2f, "
+      "lateral_barrier=%.2f@%.2f, obs_barrier=%.2f@%.2f/%.2f (static/dynamic safe lat), "
+      "road_barrier=%.2f@%.2f, drive_barrier=%.2f@%.2f, crash_contact_penalty=%.2f)",
       kMppiHorizon, kNumRollouts, user_cost_params_.max_iter, kDt, user_cost_params_.lambda,
       vehicle_params.wheel_base, vehicle_params.max_steer_angle,
       user_cost_params_.accel_cmd_std_dev, user_cost_params_.steer_cmd_std_dev,
@@ -1256,13 +1268,18 @@ struct FirstOrderDubinsMppiInterface::Impl
       vehicle_params.restart_steer_command_acceleration_lim,
       vehicle_params.restart_velocity_threshold_mps, vehicle_params.vel_rate_lim,
       vehicle_params.ego_length, vehicle_params.ego_width, vehicle_params.ego_axle_to_box_center,
-      cost_params.boundary_threshold, cost_params.obstacle_collision_margin_lateral,
+      cost_params.boundary_threshold, cost_params.obstacle_collision_margin_lateral_static,
       mppi::cost::detail::resolveLongitudinalMargin(
-        cost_params.obstacle_collision_margin_lateral,
-        cost_params.obstacle_collision_margin_longitudinal),
+        cost_params.obstacle_collision_margin_lateral_static,
+        cost_params.obstacle_collision_margin_longitudinal_static),
+      cost_params.obstacle_collision_margin_lateral_dynamic,
+      mppi::cost::detail::resolveLongitudinalMargin(
+        cost_params.obstacle_collision_margin_lateral_dynamic,
+        cost_params.obstacle_collision_margin_longitudinal_dynamic),
       cost_params.road_border_collision_margin, cost_params.lateral_boundary_barrier_weight,
       cost_params.lateral_boundary_soft_margin, cost_params.obstacle_barrier_weight,
-      cost_params.obstacle_safe_margin_lateral, cost_params.road_border_barrier_weight,
+      cost_params.obstacle_safe_margin_lateral_static,
+      cost_params.obstacle_safe_margin_lateral_dynamic, cost_params.road_border_barrier_weight,
       cost_params.road_border_safe_margin, cost_params.drivable_area_barrier_weight,
       cost_params.drivable_area_safe_margin, cost_params.crash_contact_penalty);
   }
@@ -2652,14 +2669,24 @@ void validateCostMarginsAndNoise(const FirstOrderDubinsMppiCostParams & p)
     {{"corner_safe_margin", p.corner_safe_margin},
      {"boundary_threshold", p.boundary_threshold},
      {"lateral_boundary_soft_margin", p.lateral_boundary_soft_margin},
-     {"obstacle_collision_margin_lateral", p.obstacle_collision_margin_lateral},
-     {"obstacle_safe_margin_lateral", p.obstacle_safe_margin_lateral},
-     {"obstacle_collision_margin_longitudinal",
+     {"obstacle_collision_margin_lateral_static", p.obstacle_collision_margin_lateral_static},
+     {"obstacle_safe_margin_lateral_static", p.obstacle_safe_margin_lateral_static},
+     {"obstacle_collision_margin_longitudinal_static",
       mppi::cost::detail::resolveLongitudinalMargin(
-        p.obstacle_collision_margin_lateral, p.obstacle_collision_margin_longitudinal)},
-     {"obstacle_safe_margin_longitudinal",
+        p.obstacle_collision_margin_lateral_static,
+        p.obstacle_collision_margin_longitudinal_static)},
+     {"obstacle_safe_margin_longitudinal_static",
       mppi::cost::detail::resolveLongitudinalMargin(
-        p.obstacle_safe_margin_lateral, p.obstacle_safe_margin_longitudinal)},
+        p.obstacle_safe_margin_lateral_static, p.obstacle_safe_margin_longitudinal_static)},
+     {"obstacle_collision_margin_lateral_dynamic", p.obstacle_collision_margin_lateral_dynamic},
+     {"obstacle_safe_margin_lateral_dynamic", p.obstacle_safe_margin_lateral_dynamic},
+     {"obstacle_collision_margin_longitudinal_dynamic",
+      mppi::cost::detail::resolveLongitudinalMargin(
+        p.obstacle_collision_margin_lateral_dynamic,
+        p.obstacle_collision_margin_longitudinal_dynamic)},
+     {"obstacle_safe_margin_longitudinal_dynamic",
+      mppi::cost::detail::resolveLongitudinalMargin(
+        p.obstacle_safe_margin_lateral_dynamic, p.obstacle_safe_margin_longitudinal_dynamic)},
      {"vegetation_collision_margin", p.vegetation_collision_margin},
      {"vegetation_safe_margin", p.vegetation_safe_margin},
      {"road_border_collision_margin", p.road_border_collision_margin},
@@ -2672,15 +2699,19 @@ void validateCostMarginsAndNoise(const FirstOrderDubinsMppiCostParams & p)
      {"steer_cmd_std_dev", p.steer_cmd_std_dev},
      {"nominal_curvature_min_chord_length_m", p.nominal_curvature_min_chord_length_m},
      {"nominal_curvature_fit_window_m", p.nominal_curvature_fit_window_m}});
-  const auto obstacle_margins = mppi::cost::detail::makeObstacleMarginProfile(
-    p.obstacle_collision_margin_lateral, p.obstacle_collision_margin_longitudinal,
-    p.obstacle_safe_margin_lateral, p.obstacle_safe_margin_longitudinal);
+  const auto margin_pair_invalid = [](const float collision_lat, const float collision_lon,
+                                      const float safe_lat, const float safe_lon) {
+    return safe_lat < collision_lat ||
+           mppi::cost::detail::resolveLongitudinalMargin(safe_lat, safe_lon) <
+             mppi::cost::detail::resolveLongitudinalMargin(collision_lat, collision_lon);
+  };
   if (
-    p.obstacle_safe_margin_lateral < p.obstacle_collision_margin_lateral ||
-    mppi::cost::detail::resolveLongitudinalMargin(
-      p.obstacle_safe_margin_lateral, p.obstacle_safe_margin_longitudinal) <
-      mppi::cost::detail::resolveLongitudinalMargin(
-        p.obstacle_collision_margin_lateral, p.obstacle_collision_margin_longitudinal) ||
+    margin_pair_invalid(
+      p.obstacle_collision_margin_lateral_static, p.obstacle_collision_margin_longitudinal_static,
+      p.obstacle_safe_margin_lateral_static, p.obstacle_safe_margin_longitudinal_static) ||
+    margin_pair_invalid(
+      p.obstacle_collision_margin_lateral_dynamic, p.obstacle_collision_margin_longitudinal_dynamic,
+      p.obstacle_safe_margin_lateral_dynamic, p.obstacle_safe_margin_longitudinal_dynamic) ||
     p.vegetation_safe_margin < p.vegetation_collision_margin ||
     p.road_border_safe_margin < p.road_border_collision_margin) {
     throw std::invalid_argument("MPPI safety margins must be at least their collision margins");

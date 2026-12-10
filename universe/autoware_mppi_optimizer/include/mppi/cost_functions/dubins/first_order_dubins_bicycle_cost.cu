@@ -235,13 +235,16 @@ __host__ __device__ __noinline__ float softViolationToClosestObstacleAnalytical(
   const float circle_radius, const int t, const FirstOrderDubinsRuntimeData<NUM_TIMESTEPS> & data,
   const PARAMS_T & params)
 {
-  const auto margins = params.obstacleMarginProfile();
-  const float collision_lon = margins.collision_lon + circle_radius;
-  const float collision_lat = margins.collision_lat + circle_radius;
   float max_violation = 0.0F;
   const int num_obstacles = mppi::memory::loadReadOnly(&data.num_obstacles_);
+  // Resolve both margin profiles once; pick per obstacle below.
+  const auto static_margins = params.obstacleMarginProfile(true);
+  const auto dynamic_margins = params.obstacleMarginProfile(false);
   for (int i = 0; i < num_obstacles; ++i) {
     if (!data.obstacleActiveAtStep(i, t)) continue;
+    const auto & margins = data.obs_is_static_[i] ? static_margins : dynamic_margins;
+    const float collision_lon = margins.collision_lon + circle_radius;
+    const float collision_lat = margins.collision_lat + circle_radius;
     float obs_cos;
     float obs_sin;
     const float obs_yaw = mppi::memory::loadReadOnly(&data.obs_yaw_[i][t]);
@@ -685,17 +688,26 @@ void FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAM
       "Dynamic obstacle horizon must be finite and non-negative; dt must be positive");
   }
   int timesteps = NUM_TIMESTEPS;
+  // Obstacles and ego are aligned at x[k+1], so post-step index k is at time (k+1)*dt. A positive
+  // horizon keeps moving obstacles through fractional index (horizon/dt - 1).
+  float last_step = static_cast<float>(NUM_TIMESTEPS - 1);
   if (horizon_s > 0.0F) {
+    last_step = horizon_s / dt - 1.0F;
     timesteps = 0;
-    // Obstacles and ego are aligned at x[k+1]. Include the cutoff sample, allowing for
-    // float roundoff at exact multiples of dt without rounding up to the next stage.
+    // Include every integer sample whose time is within the horizon, allowing for float roundoff
+    // at exact multiples of dt without rounding up to the next stage.
     while (timesteps < NUM_TIMESTEPS &&
            static_cast<double>(timesteps + 1) * dt <= static_cast<double>(horizon_s) + 1.0E-6) {
       ++timesteps;
     }
   }
-  if (runtimeData().dynamic_obstacle_timesteps_ == timesteps) return;
+  if (
+    runtimeData().dynamic_obstacle_timesteps_ == timesteps &&
+    runtimeData().dynamic_obstacle_last_step_ == last_step) {
+    return;
+  }
   runtimeData().dynamic_obstacle_timesteps_ = timesteps;
+  runtimeData().dynamic_obstacle_last_step_ = last_step;
   dataToDevice();
   // The cutoff changes map contents even when obstacle poses have not changed.
   refreshDistanceMapTextures(true, false, false);
@@ -1117,18 +1129,21 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
   const float ego_cx = x + this->params_.ego_axle_to_box_center * ego_cos;
   const float ego_cy = y + this->params_.ego_axle_to_box_center * ego_sin;
   // Collision zone: ego inflated by the smaller collision margin, obstacle grown along its own
-  // axes by the remainder. Stored extents are the true obstacle size.
-  const auto margins = this->params_.obstacleMarginProfile();
-  const float ego_hl = this->params_.ego_length * 0.5F + margins.collision_ego_margin;
-  const float ego_hw = this->params_.ego_width * 0.5F + margins.collision_ego_margin;
+  // axes by the remainder. Stored extents are the true obstacle size. Margins are selected per
+  // obstacle class (static vs dynamic).
   const auto & data = runtimeData();
   const int num_obstacles = mppi::memory::loadReadOnly(&data.num_obstacles_);
+  const auto static_margins = this->params_.obstacleMarginProfile(true);
+  const auto dynamic_margins = this->params_.obstacleMarginProfile(false);
 
 #ifdef __CUDA_ARCH__
 #pragma unroll
 #endif
   for (int i = 0; i < num_obstacles; ++i) {
     if (!data.obstacleActiveAtStep(i, t)) continue;
+    const auto & margins = data.obs_is_static_[i] ? static_margins : dynamic_margins;
+    const float ego_hl = this->params_.ego_length * 0.5F + margins.collision_ego_margin;
+    const float ego_hw = this->params_.ego_width * 0.5F + margins.collision_ego_margin;
     const float obs_yaw = mppi::memory::loadReadOnly(&data.obs_yaw_[i][t]);
 #ifdef __CUDA_ARCH__
     const float obs_cos = cosf(obs_yaw);
@@ -1231,14 +1246,16 @@ __host__ bool FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, 
   const float ego_sin = std::sin(yaw);
   const float ego_cx = x + this->params_.ego_axle_to_box_center * ego_cos;
   const float ego_cy = y + this->params_.ego_axle_to_box_center * ego_sin;
-  const auto margins = this->params_.obstacleMarginProfile();
-  const float ego_hl = this->params_.ego_length * 0.5F + margins.collision_ego_margin;
-  const float ego_hw = this->params_.ego_width * 0.5F + margins.collision_ego_margin;
   const auto & data = runtimeData();
+  const auto static_margins = this->params_.obstacleMarginProfile(true);
+  const auto dynamic_margins = this->params_.obstacleMarginProfile(false);
   for (int i = 0; i < data.num_obstacles_; ++i) {
     if (!data.obs_is_static_[i] && t > data.dynamic_obstacle_last_step_ + 1.0E-5F) {
       continue;
     }
+    const auto & margins = data.obs_is_static_[i] ? static_margins : dynamic_margins;
+    const float ego_hl = this->params_.ego_length * 0.5F + margins.collision_ego_margin;
+    const float ego_hw = this->params_.ego_width * 0.5F + margins.collision_ego_margin;
     const float ox = data.obs_x_[i][lo] + fraction * (data.obs_x_[i][hi] - data.obs_x_[i][lo]);
     const float oy = data.obs_y_[i][lo] + fraction * (data.obs_y_[i][hi] - data.obs_y_[i][lo]);
     const float angle =
@@ -1647,7 +1664,9 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
   if (this->params_.obstacle_barrier_weight != 0.0F) {
     // Soft violation is anisotropic in the obstacle frame: 1 at the collision boundary, 0 at each
     // axis's safe margin. Weight is crash_contact_penalty so cost = penalty * violation^2.
-    const auto margins = this->params_.obstacleMarginProfile();
+    // Distance-field early-out uses the larger static/dynamic collision reach.
+    const auto static_margins = this->params_.obstacleMarginProfile(true);
+    const auto dynamic_margins = this->params_.obstacleMarginProfile(false);
     const float soft_violation = softViolationToClosestObstacle(x, y, yaw, timestep);
     obstacle_cost = this->params_.obstacle_barrier_weight * soft_violation * soft_violation;
     const float obstacle_distance = distanceToClosestObstacle(x, y, yaw, timestep);
@@ -1657,7 +1676,9 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
       resolution = texture_state_.obstacle_distance_map_grid_.resolution;
     }
 #endif
-    const float collision_reach = fmaxf(margins.collision_lon, margins.collision_lat);
+    const float collision_reach = fmaxf(
+      fmaxf(static_margins.collision_lon, static_margins.collision_lat),
+      fmaxf(dynamic_margins.collision_lon, dynamic_margins.collision_lat));
     if (
       (safety_violation != nullptr || rollout_status != nullptr) &&
       distanceFieldMayIntersectInflatedRectangle(

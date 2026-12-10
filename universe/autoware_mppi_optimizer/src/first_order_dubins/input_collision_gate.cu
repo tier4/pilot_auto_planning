@@ -295,22 +295,23 @@ void check_pose(
   const Pose2d & pose, const double time_s, const RoadSegments & segments,
   const std::vector<StaticObstacle> & objects, const std::vector<DynamicObstacle> & dynamic_objects,
   const std::vector<VegetationPoint> & vegetation_points,
-  const FirstOrderDubinsMppiVehicleParams & vehicle, const ObstacleMargin & obstacle_margin,
-  const float border_margin, const float vegetation_margin,
-  const InputCollisionConditions conditions, InputCollisionResult & result)
+  const FirstOrderDubinsMppiVehicleParams & vehicle, const ObstacleMargin & static_obstacle_margin,
+  const ObstacleMargin & dynamic_obstacle_margin, const float border_margin,
+  const float vegetation_margin, const InputCollisionConditions conditions,
+  InputCollisionResult & result)
 {
   if (conditions.road_border && !result.road_border) {
     result.road_border = intersects_road_border(pose, segments, vehicle, border_margin);
   }
   if (conditions.static_object && !result.static_object) {
-    result.static_object = intersects_static_object(pose, objects, vehicle, obstacle_margin);
+    result.static_object = intersects_static_object(pose, objects, vehicle, static_obstacle_margin);
   }
   if (conditions.static_object && !result.vegetation) {
     result.vegetation = intersects_vegetation(pose, vegetation_points, vehicle, vegetation_margin);
   }
   if (conditions.dynamic_object && !result.dynamic_object) {
     result.dynamic_object =
-      intersects_dynamic_object(pose, time_s, dynamic_objects, vehicle, obstacle_margin);
+      intersects_dynamic_object(pose, time_s, dynamic_objects, vehicle, dynamic_obstacle_margin);
   }
 }
 
@@ -331,16 +332,22 @@ std::size_t interpolation_steps(
     1U, static_cast<std::size_t>(std::ceil(footprint_travel / kMaxFootprintTravelPerSampleM)));
 }
 
+bool valid_obstacle_margin(const ObstacleMargin & margin)
+{
+  return std::isfinite(margin.lateral) && margin.lateral >= 0.0F &&
+         std::isfinite(margin.longitudinal) && margin.longitudinal >= 0.0F;
+}
+
 void validate_geometry(
-  const FirstOrderDubinsMppiVehicleParams & vehicle, const ObstacleMargin & obstacle_margin,
-  const float border_margin)
+  const FirstOrderDubinsMppiVehicleParams & vehicle, const ObstacleMargin & static_obstacle_margin,
+  const ObstacleMargin & dynamic_obstacle_margin, const float border_margin)
 {
   if (
     !std::isfinite(vehicle.ego_length) || vehicle.ego_length <= 0.0F ||
     !std::isfinite(vehicle.ego_width) || vehicle.ego_width <= 0.0F ||
-    !std::isfinite(vehicle.ego_axle_to_box_center) || !std::isfinite(obstacle_margin.lateral) ||
-    obstacle_margin.lateral < 0.0F || !std::isfinite(obstacle_margin.longitudinal) ||
-    obstacle_margin.longitudinal < 0.0F || !std::isfinite(border_margin) || border_margin < 0.0F) {
+    !std::isfinite(vehicle.ego_axle_to_box_center) || !valid_obstacle_margin(static_obstacle_margin) ||
+    !valid_obstacle_margin(dynamic_obstacle_margin) || !std::isfinite(border_margin) ||
+    border_margin < 0.0F) {
     throw std::invalid_argument("MPPI input collision gate received invalid vehicle geometry");
   }
 }
@@ -364,9 +371,9 @@ InputCollisionResult checkInputTrajectoryCollisions(
   const autoware_planning_msgs::msg::Trajectory & trajectory,
   const autoware_perception_msgs::msg::TrackedObjects & static_objects,
   const std::vector<Segment> & road_borders, const FirstOrderDubinsMppiVehicleParams & vehicle,
-  const ObstacleMargin obstacle_margin, const float road_border_margin,
-  const InputCollisionConditions conditions, const std::vector<VegetationPoint> & vegetation_points,
-  const float vegetation_margin,
+  const ObstacleMargin static_obstacle_margin, const ObstacleMargin dynamic_obstacle_margin,
+  const float road_border_margin, const InputCollisionConditions conditions,
+  const std::vector<VegetationPoint> & vegetation_points, const float vegetation_margin,
   const autoware_perception_msgs::msg::PredictedObjects * predicted_objects,
   const float dynamic_obstacle_horizon_s)
 {
@@ -376,7 +383,7 @@ InputCollisionResult checkInputTrajectoryCollisions(
     trajectory.points.empty()) {
     return result;
   }
-  validate_geometry(vehicle, obstacle_margin, road_border_margin);
+  validate_geometry(vehicle, static_obstacle_margin, dynamic_obstacle_margin, road_border_margin);
   if (!std::isfinite(vegetation_margin) || vegetation_margin < 0.0F) {
     throw std::invalid_argument("MPPI input collision gate received an invalid vegetation margin");
   }
@@ -423,7 +430,8 @@ InputCollisionResult checkInputTrajectoryCollisions(
   if (!(conditions.dynamic_object && previous_time > horizon_s)) {
     check_pose(
       previous, previous_time, segments, objects, dynamic_objects, local_vegetation, vehicle,
-      obstacle_margin, road_border_margin, vegetation_margin, conditions, result);
+      static_obstacle_margin, dynamic_obstacle_margin, road_border_margin, vegetation_margin,
+      conditions, result);
   }
   for (std::size_t index = 1U; index < count && !result.triggered(); ++index) {
     const auto next = to_pose2d(trajectory.points[index].pose, frame);
@@ -447,7 +455,8 @@ InputCollisionResult checkInputTrajectoryCollisions(
       }
       check_pose(
         pose, time_s, segments, objects, dynamic_objects, local_vegetation, vehicle,
-        obstacle_margin, road_border_margin, vegetation_margin, conditions, result);
+        static_obstacle_margin, dynamic_obstacle_margin, road_border_margin, vegetation_margin,
+        conditions, result);
     }
     previous = next;
     previous_time = next_time;

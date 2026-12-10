@@ -9,7 +9,7 @@
       optimize_only_on_input_collision: false
       trigger_on_road_border_collision: true
       trigger_on_static_object_collision: true
-      trigger_on_dynamic_object_collision: true
+      trigger_on_dynamic_object_collision: false
       use_soft_margins_for_input_collision: false
       min_input_collision_activation_duration_s: 0.0
       limit_velocity_from_map: false
@@ -82,12 +82,17 @@
       boundary_threshold: 1.2
       lateral_boundary_soft_margin: 0.7
       # Obstacle margins in the obstacle's own box axes: _lateral = sides, _longitudinal =
-      # front/back. A negative longitudinal value means "same as lateral".
-      obstacle_collision_margin_lateral: 0.2
-      obstacle_collision_margin_longitudinal: 0.2
+      # front/back. Separate copies for static and dynamic obstacles. A negative longitudinal
+      # value means "same as lateral".
+      obstacle_collision_margin_lateral_static: 0.2
+      obstacle_collision_margin_longitudinal_static: 0.2
+      obstacle_collision_margin_lateral_dynamic: 0.2
+      obstacle_collision_margin_longitudinal_dynamic: 0.2
       road_border_collision_margin: 0.2
-      obstacle_safe_margin_lateral: 0.3
-      obstacle_safe_margin_longitudinal: 0.3
+      obstacle_safe_margin_lateral_static: 0.3
+      obstacle_safe_margin_longitudinal_static: 0.3
+      obstacle_safe_margin_lateral_dynamic: 0.3
+      obstacle_safe_margin_longitudinal_dynamic: 0.3
       use_vegetation_pointcloud: false
       vegetation_collision_margin: 0.2
       vegetation_safe_margin: 0.3

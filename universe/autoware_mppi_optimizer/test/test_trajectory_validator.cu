@@ -67,14 +67,15 @@ protected:
     params.ego_length = 0.825F;
     params.ego_width = 0.42F;
     params.ego_axle_to_box_center = 0.2F;
-    params.obstacle_collision_margin_lateral = 0.0F;
+    params.obstacle_collision_margin_lateral_static = 0.0F;
+    params.obstacle_collision_margin_lateral_dynamic = 0.0F;
     params.road_border_collision_margin = 0.0F;
     params.lateral_boundary_barrier_weight =
       params.crash_contact_penalty /
       (params.lateral_boundary_soft_margin * params.lateral_boundary_soft_margin);
     params.obstacle_barrier_weight =
       params.crash_contact_penalty /
-      (params.obstacle_safe_margin_lateral * params.obstacle_safe_margin_lateral);
+      (params.obstacle_safe_margin_lateral_static * params.obstacle_safe_margin_lateral_static);
     params.road_border_barrier_weight =
       params.crash_contact_penalty /
       (params.road_border_safe_margin * params.road_border_safe_margin);
@@ -141,7 +142,8 @@ TEST(InterpolatedValidation, MovingObjectsUseTheSameFractionalTimeAsEgo)
   params.boundary_threshold = 100.0F;
   params.ego_length = params.ego_width = 0.2F;
   params.ego_axle_to_box_center = 0.0F;
-  params.obstacle_collision_margin_lateral = 0.0F;
+  params.obstacle_collision_margin_lateral_static = 0.0F;
+  params.obstacle_collision_margin_lateral_dynamic = 0.0F;
   cost.setParams(params);
   std::array<float, kTestHorizon> x{}, y{}, yaw{};
   y.fill(2.0F);
@@ -166,16 +168,18 @@ TEST(ExactCollisionEligibility, ConservativeCircleContactKeepsSeparatedRectangle
   params.ego_length = 8.0F;
   params.ego_width = 2.0F;
   params.ego_axle_to_box_center = 0.0F;
-  params.obstacle_collision_margin_lateral = 0.2F;
+  params.obstacle_collision_margin_lateral_static = 0.2F;
+  params.obstacle_collision_margin_lateral_dynamic = 0.2F;
   params.road_border_collision_margin = 0.2F;
   params.obstacle_barrier_weight = params.road_border_barrier_weight = 1000.0F;
+  params.refreshObstacleMarginProfiles();
   cost->setParams(params);
   const float x = 1.0F, y = 1.5F, yaw = 0.0F, half = 0.05F;
   cost->setOrientedBoxObstacles(&x, &y, &yaw, &half, &half, 1);
   cost->setRoadBorderSegments({Segment{-5.0F, 1.35F, 5.0F, 1.35F}});
   const float obstacle_distance = cost->distanceToClosestObstacle(0, 0, 0, 0);
   const float road_distance = cost->distanceToRoadBorder(0, 0, 0);
-  ASSERT_LE(obstacle_distance, params.obstacle_collision_margin_lateral);
+  ASSERT_LE(obstacle_distance, params.obstacle_collision_margin_lateral_static);
   ASSERT_LE(road_distance, params.road_border_collision_margin);
   ASSERT_FALSE(cost->egoIntersectsObstacleAtStep(0, 0, 0, 0));
   ASSERT_FALSE(cost->egoIntersectsRoadBorder(0, 0, 0));
@@ -187,15 +191,27 @@ TEST(ExactCollisionEligibility, ConservativeCircleContactKeepsSeparatedRectangle
   EXPECT_EQ(status, 0);
   EXPECT_GT(obstacle, 0.0F);
   EXPECT_GT(road, 0.0F);
-  EXPECT_FLOAT_EQ(
-    obstacle, computeSmoothBarrierCost(
-                obstacle_distance,
-                params.obstacle_collision_margin_lateral + params.obstacle_safe_margin_lateral,
-                params.obstacle_barrier_weight));
+  // Obstacle soft cost is penalty * anisotropic_soft_violation^2 (not the isotropic distance
+  // barrier used for road borders).
+  float circle_x[kEgoSpineCircleCount];
+  float circle_y[kEgoSpineCircleCount];
+  float circle_radius = 0.0F;
+  computeEgoSpineCircles(0.0F, 0.0F, 1.0F, 0.0F, 4.0F, 1.0F, circle_x, circle_y, circle_radius);
+  const auto margins = params.obstacleMarginProfile(true);
+  float soft = 0.0F;
+  for (int circle = 0; circle < kEgoSpineCircleCount; ++circle) {
+    soft = std::max(
+      soft, mppi::cost::detail::anisotropicSoftViolation(
+              circle_x[circle], circle_y[circle], x, y, 1.0F, 0.0F, half, half,
+              margins.collision_lon + circle_radius, margins.collision_lat + circle_radius,
+              margins.safe_lon, margins.safe_lat));
+  }
+  EXPECT_FLOAT_EQ(obstacle, params.obstacle_barrier_weight * soft * soft);
   EXPECT_FLOAT_EQ(
     road, computeSmoothBarrierCost(
             road_distance, params.road_border_collision_margin + params.road_border_safe_margin,
             params.road_border_barrier_weight));
+  (void)obstacle_distance;
 }
 
 TEST(ExactCollisionEligibility, InflatedCornerContactBeyondOldThresholdIsRejected)
@@ -205,7 +221,8 @@ TEST(ExactCollisionEligibility, InflatedCornerContactBeyondOldThresholdIsRejecte
   params.ego_length = 8.0F;
   params.ego_width = 2.0F;
   params.ego_axle_to_box_center = 0.0F;
-  params.obstacle_collision_margin_lateral = params.road_border_collision_margin = 0.5F;
+  params.obstacle_collision_margin_lateral_static = params.road_border_collision_margin = 0.5F;
+  params.obstacle_collision_margin_lateral_dynamic = params.road_border_collision_margin = 0.5F;
   params.obstacle_barrier_weight = params.road_border_barrier_weight = 1000.0F;
   cost->setParams(params);
   // The first obstacle is closer to a circle but does not intersect the rectangle.
@@ -213,7 +230,7 @@ TEST(ExactCollisionEligibility, InflatedCornerContactBeyondOldThresholdIsRejecte
   const float yaw[] = {0.0F, 0.0F}, half[] = {0.005F, 0.005F};
   cost->setOrientedBoxObstacles(x + 1, y + 1, yaw + 1, half + 1, half + 1, 1);
   cost->setRoadBorderSegments({Segment{4.48F, 1.49F, 4.49F, 1.48F}});
-  ASSERT_GT(cost->distanceToClosestObstacle(0, 0, 0, 0), params.obstacle_collision_margin_lateral);
+  ASSERT_GT(cost->distanceToClosestObstacle(0, 0, 0, 0), params.obstacle_collision_margin_lateral_static);
   ASSERT_GT(cost->distanceToRoadBorder(0, 0, 0), params.road_border_collision_margin);
   float drivable, obstacle, road;
   bool unsafe = false;
@@ -286,7 +303,8 @@ TEST_F(TrajectoryValidatorTest, TextureBroadPhaseEligibilityMatchesExactCollisio
   params.ego_length = 8.0F;
   params.ego_width = 2.0F;
   params.ego_axle_to_box_center = 0.0F;
-  params.obstacle_collision_margin_lateral = params.road_border_collision_margin = 0.5F;
+  params.obstacle_collision_margin_lateral_static = params.road_border_collision_margin = 0.5F;
+  params.obstacle_collision_margin_lateral_dynamic = params.road_border_collision_margin = 0.5F;
   cost_->setParams(params);
   setStraightReference();
   const float x = 4.49F, y = 1.49F, yaw = 0.4F, half = 0.05F;
@@ -826,7 +844,8 @@ TEST_F(TrajectoryValidatorTest, SmoothBarrierCostRampsUpQuadratically)
     precomputed_weight * 0.25F);
 
   auto params = makeParams();
-  params.obstacle_safe_margin_lateral = safe_margin;
+  params.obstacle_safe_margin_lateral_static = safe_margin;
+  params.obstacle_safe_margin_lateral_dynamic = safe_margin;
   params.obstacle_barrier_weight = precomputed_weight;
   cost_->setParams(params);
   setStraightReference();
@@ -919,7 +938,8 @@ TEST_F(TrajectoryValidatorTest, SmoothBarrierCostGrowsBeyondContactPenaltyForPen
   EXPECT_TRUE(std::isfinite(deep_penetration_cost));
 
   auto params = makeParams();
-  params.obstacle_safe_margin_lateral = safe_margin;
+  params.obstacle_safe_margin_lateral_static = safe_margin;
+  params.obstacle_safe_margin_lateral_dynamic = safe_margin;
   params.obstacle_barrier_weight = precomputed_weight;
   params.crash_contact_penalty = nominal_contact_penalty;
   cost_->setParams(params);
@@ -948,7 +968,8 @@ TEST_F(TrajectoryValidatorTest, SmoothBarrierCostGrowsBeyondContactPenaltyForPen
 TEST_F(TrajectoryValidatorTest, GradualObstacleCostFromMovingObjects)
 {
   auto params = makeParams();
-  params.obstacle_safe_margin_lateral = 0.5F;
+  params.obstacle_safe_margin_lateral_static = 0.5F;
+  params.obstacle_safe_margin_lateral_dynamic = 0.5F;
   params.obstacle_barrier_weight = 2000.0F;
   cost_->setParams(params);
   setStraightReference();
@@ -989,7 +1010,8 @@ TEST_F(TrajectoryValidatorTest, GradualConstraintCostsAreIncludedInBreakdownTota
   params.lateral_acceleration_coeff = 0.0F;
   params.lateral_jerk_coeff = 0.0F;
   params.longitudinal_jerk_coeff = 0.0F;
-  params.obstacle_safe_margin_lateral = 0.5F;
+  params.obstacle_safe_margin_lateral_static = 0.5F;
+  params.obstacle_safe_margin_lateral_dynamic = 0.5F;
   params.obstacle_barrier_weight = 2000.0F;
   params.road_border_safe_margin = 0.3F;
   params.road_border_barrier_weight = 2000.0F;
@@ -1125,7 +1147,8 @@ TEST_F(TrajectoryValidatorTest, ObstacleMarginInflatesTheEgoOrientedBox)
   const auto without_margin = detail::validateOptimizedTrajectory(*cost_, states);
   EXPECT_TRUE(without_margin.isValid());
 
-  params.obstacle_collision_margin_lateral = 0.2F;
+  params.obstacle_collision_margin_lateral_static = 0.2F;
+  params.obstacle_collision_margin_lateral_dynamic = 0.2F;
   cost_->setParams(params);
   const auto with_margin = detail::validateOptimizedTrajectory(*cost_, states);
   EXPECT_FALSE(with_margin.isValid());
@@ -1300,11 +1323,16 @@ protected:
     params.ego_length = 1.0F;
     params.ego_width = 1.0F;
     params.ego_axle_to_box_center = 0.0F;
-    params.obstacle_collision_margin_lateral = collision_lateral;
-    params.obstacle_collision_margin_longitudinal = collision_longitudinal;
-    params.obstacle_safe_margin_lateral = safe_lateral;
-    params.obstacle_safe_margin_longitudinal = safe_longitudinal;
+    params.obstacle_collision_margin_lateral_static = collision_lateral;
+    params.obstacle_collision_margin_lateral_dynamic = collision_lateral;
+    params.obstacle_collision_margin_longitudinal_static = collision_longitudinal;
+    params.obstacle_collision_margin_longitudinal_dynamic = collision_longitudinal;
+    params.obstacle_safe_margin_lateral_static = safe_lateral;
+    params.obstacle_safe_margin_lateral_dynamic = safe_lateral;
+    params.obstacle_safe_margin_longitudinal_static = safe_longitudinal;
+    params.obstacle_safe_margin_longitudinal_dynamic = safe_longitudinal;
     params.obstacle_barrier_weight = params.crash_contact_penalty;
+    params.refreshObstacleMarginProfiles();
     return params;
   }
 

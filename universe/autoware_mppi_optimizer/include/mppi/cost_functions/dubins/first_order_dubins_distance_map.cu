@@ -856,11 +856,10 @@ __host__ bool FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, 
                                  static_cast<std::size_t>(std::max(grid.height, 0));
   out.clearance_m.assign(cell_count, 1.0F);
   if (!out.empty && grid.width > 0 && grid.height > 0) {
-    const auto margins = this->params_.obstacleMarginProfile();
-    const float collision_lon = margins.collision_lon + circle_radius;
-    const float collision_lat = margins.collision_lat + circle_radius;
     const auto & data = runtimeData();
     const int t = std::clamp(obstacle_costmap_time_step_, 0, std::max(NUM_TIMESTEPS, 1) - 1);
+    const auto static_margins = this->params_.obstacleMarginProfile(true);
+    const auto dynamic_margins = this->params_.obstacleMarginProfile(false);
     for (int row = 0; row < grid.height; ++row) {
       for (int col = 0; col < grid.width; ++col) {
         const float wx =
@@ -870,6 +869,9 @@ __host__ bool FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, 
         float violation = 0.0F;
         for (int i = 0; i < data.num_obstacles_; ++i) {
           if (!data.obstacleActiveAtStep(i, t)) continue;
+          const auto & margins = data.obs_is_static_[i] ? static_margins : dynamic_margins;
+          const float collision_lon = margins.collision_lon + circle_radius;
+          const float collision_lat = margins.collision_lat + circle_radius;
           const float obs_yaw = data.obs_yaw_[i][t];
           const float obs_cos = std::cos(obs_yaw);
           const float obs_sin = std::sin(obs_yaw);

@@ -154,27 +154,39 @@ void validate_cost_parameter_combinations(const trajectory_mppi_optimizer::Param
   if (params.max_iter < 1 || params.max_iter > kMaxMppiIterations) {
     throw std::invalid_argument("mppi_optimizer.max_iter must be in [1, 100]");
   }
-  if (params.obstacle_safe_margin_lateral < params.obstacle_collision_margin_lateral) {
-    throw std::invalid_argument(
-      "mppi_optimizer.obstacle_safe_margin_lateral must be greater than or equal to "
-      "mppi_optimizer.obstacle_collision_margin_lateral");
-  }
-  if (
-    !std::isfinite(params.obstacle_collision_margin_longitudinal) ||
-    !std::isfinite(params.obstacle_safe_margin_longitudinal)) {
-    throw std::invalid_argument(
-      "mppi_optimizer.obstacle_{collision,safe}_margin_longitudinal must be finite");
-  }
-  if (
-    resolve_longitudinal_margin(
-      params.obstacle_safe_margin_lateral, params.obstacle_safe_margin_longitudinal) <
-    resolve_longitudinal_margin(
-      params.obstacle_collision_margin_lateral, params.obstacle_collision_margin_longitudinal)) {
-    throw std::invalid_argument(
-      "mppi_optimizer.obstacle_safe_margin_longitudinal must be greater than or equal to "
-      "mppi_optimizer.obstacle_collision_margin_longitudinal (a negative value inherits the "
-      "lateral margin)");
-  }
+  const auto validate_obstacle_margin_pair =
+    [](
+      const char * class_name, const double collision_lat, const double collision_lon,
+      const double safe_lat, const double safe_lon) {
+      if (safe_lat < collision_lat) {
+        throw std::invalid_argument(
+          std::string("mppi_optimizer.obstacle_safe_margin_lateral_") + class_name +
+          " must be greater than or equal to mppi_optimizer.obstacle_collision_margin_lateral_" +
+          class_name);
+      }
+      if (!std::isfinite(collision_lon) || !std::isfinite(safe_lon)) {
+        throw std::invalid_argument(
+          std::string("mppi_optimizer.obstacle_{collision,safe}_margin_longitudinal_") +
+          class_name + " must be finite");
+      }
+      if (
+        resolve_longitudinal_margin(safe_lat, safe_lon) <
+        resolve_longitudinal_margin(collision_lat, collision_lon)) {
+        throw std::invalid_argument(
+          std::string("mppi_optimizer.obstacle_safe_margin_longitudinal_") + class_name +
+          " must be greater than or equal to "
+          "mppi_optimizer.obstacle_collision_margin_longitudinal_" +
+          class_name + " (a negative value inherits the lateral margin)");
+      }
+    };
+  validate_obstacle_margin_pair(
+    "static", params.obstacle_collision_margin_lateral_static,
+    params.obstacle_collision_margin_longitudinal_static,
+    params.obstacle_safe_margin_lateral_static, params.obstacle_safe_margin_longitudinal_static);
+  validate_obstacle_margin_pair(
+    "dynamic", params.obstacle_collision_margin_lateral_dynamic,
+    params.obstacle_collision_margin_longitudinal_dynamic,
+    params.obstacle_safe_margin_lateral_dynamic, params.obstacle_safe_margin_longitudinal_dynamic);
   if (params.road_border_safe_margin < params.road_border_collision_margin) {
     throw std::invalid_argument(
       "mppi_optimizer.road_border_safe_margin must be greater than or equal to "
@@ -244,14 +256,23 @@ FirstOrderDubinsMppiCostParams make_cost_params(const trajectory_mppi_optimizer:
   output.lateral_acceleration_coeff = static_cast<float>(params.lateral_acceleration_coeff);
   output.lateral_jerk_coeff = static_cast<float>(params.lateral_jerk_coeff);
   output.longitudinal_jerk_coeff = static_cast<float>(params.longitudinal_jerk_coeff);
-  output.obstacle_collision_margin_lateral =
-    static_cast<float>(params.obstacle_collision_margin_lateral);
-  output.obstacle_collision_margin_longitudinal =
-    static_cast<float>(params.obstacle_collision_margin_longitudinal);
+  output.obstacle_collision_margin_lateral_static =
+    static_cast<float>(params.obstacle_collision_margin_lateral_static);
+  output.obstacle_collision_margin_longitudinal_static =
+    static_cast<float>(params.obstacle_collision_margin_longitudinal_static);
+  output.obstacle_collision_margin_lateral_dynamic =
+    static_cast<float>(params.obstacle_collision_margin_lateral_dynamic);
+  output.obstacle_collision_margin_longitudinal_dynamic =
+    static_cast<float>(params.obstacle_collision_margin_longitudinal_dynamic);
   output.road_border_collision_margin = static_cast<float>(params.road_border_collision_margin);
-  output.obstacle_safe_margin_lateral = static_cast<float>(params.obstacle_safe_margin_lateral);
-  output.obstacle_safe_margin_longitudinal =
-    static_cast<float>(params.obstacle_safe_margin_longitudinal);
+  output.obstacle_safe_margin_lateral_static =
+    static_cast<float>(params.obstacle_safe_margin_lateral_static);
+  output.obstacle_safe_margin_longitudinal_static =
+    static_cast<float>(params.obstacle_safe_margin_longitudinal_static);
+  output.obstacle_safe_margin_lateral_dynamic =
+    static_cast<float>(params.obstacle_safe_margin_lateral_dynamic);
+  output.obstacle_safe_margin_longitudinal_dynamic =
+    static_cast<float>(params.obstacle_safe_margin_longitudinal_dynamic);
   output.vegetation_collision_margin = static_cast<float>(params.vegetation_collision_margin);
   output.vegetation_safe_margin = static_cast<float>(params.vegetation_safe_margin);
   output.road_border_safe_margin = static_cast<float>(params.road_border_safe_margin);
@@ -370,18 +391,35 @@ float input_activation_margin(
 }
 
 /** Obstacle activation margin per obstacle axis: lateral (sides) and longitudinal (front/back). */
-ObstacleMargin input_activation_obstacle_margin(const trajectory_mppi_optimizer::Params & params)
+ObstacleMargin input_activation_obstacle_margin(
+  const double collision_lateral, const double collision_longitudinal, const double safe_lateral,
+  const double safe_longitudinal, const bool use_soft_margins)
 {
   return ObstacleMargin{
+    input_activation_margin(collision_lateral, safe_lateral, use_soft_margins),
     input_activation_margin(
-      params.obstacle_collision_margin_lateral, params.obstacle_safe_margin_lateral,
-      params.use_soft_margins_for_input_collision),
-    input_activation_margin(
-      resolve_longitudinal_margin(
-        params.obstacle_collision_margin_lateral, params.obstacle_collision_margin_longitudinal),
-      resolve_longitudinal_margin(
-        params.obstacle_safe_margin_lateral, params.obstacle_safe_margin_longitudinal),
-      params.use_soft_margins_for_input_collision)};
+      resolve_longitudinal_margin(collision_lateral, collision_longitudinal),
+      resolve_longitudinal_margin(safe_lateral, safe_longitudinal), use_soft_margins)};
+}
+
+ObstacleMargin input_activation_static_obstacle_margin(
+  const trajectory_mppi_optimizer::Params & params)
+{
+  return input_activation_obstacle_margin(
+    params.obstacle_collision_margin_lateral_static,
+    params.obstacle_collision_margin_longitudinal_static,
+    params.obstacle_safe_margin_lateral_static, params.obstacle_safe_margin_longitudinal_static,
+    params.use_soft_margins_for_input_collision);
+}
+
+ObstacleMargin input_activation_dynamic_obstacle_margin(
+  const trajectory_mppi_optimizer::Params & params)
+{
+  return input_activation_obstacle_margin(
+    params.obstacle_collision_margin_lateral_dynamic,
+    params.obstacle_collision_margin_longitudinal_dynamic,
+    params.obstacle_safe_margin_lateral_dynamic, params.obstacle_safe_margin_longitudinal_dynamic,
+    params.use_soft_margins_for_input_collision);
 }
 
 InputCollisionResult check_input_collision_triggers(
@@ -415,7 +453,8 @@ InputCollisionResult check_input_collision_triggers(
   }
 
   const auto collision = checkInputTrajectoryCollisions(
-    input, static_objects, road_borders, vehicle, input_activation_obstacle_margin(params),
+    input, static_objects, road_borders, vehicle, input_activation_static_obstacle_margin(params),
+    input_activation_dynamic_obstacle_margin(params),
     input_activation_margin(
       params.road_border_collision_margin, params.road_border_safe_margin,
       params.use_soft_margins_for_input_collision),
@@ -1102,16 +1141,26 @@ void TrajectoryMppiOptimizer::prepare_scene_parameters()
   const double max_lateral_offset = std::max(
     std::abs(context_->vehicle_info.min_lateral_offset_m),
     std::abs(context_->vehicle_info.max_lateral_offset_m));
-  // The object filter is radial, so bound the direction-dependent margins by their larger axis.
+  // The object filter is radial, so bound the direction-dependent margins by their larger axis
+  // across both static and dynamic obstacle classes.
+  const auto max_axis_margin = [](const float lateral, const float longitudinal) {
+    return std::max(
+      static_cast<double>(lateral), resolve_longitudinal_margin(lateral, longitudinal));
+  };
   const double max_collision_margin = std::max(
-    static_cast<double>(cost_params.obstacle_collision_margin_lateral),
-    resolve_longitudinal_margin(
-      cost_params.obstacle_collision_margin_lateral,
-      cost_params.obstacle_collision_margin_longitudinal));
+    max_axis_margin(
+      cost_params.obstacle_collision_margin_lateral_static,
+      cost_params.obstacle_collision_margin_longitudinal_static),
+    max_axis_margin(
+      cost_params.obstacle_collision_margin_lateral_dynamic,
+      cost_params.obstacle_collision_margin_longitudinal_dynamic));
   const double max_safe_margin = std::max(
-    static_cast<double>(cost_params.obstacle_safe_margin_lateral),
-    resolve_longitudinal_margin(
-      cost_params.obstacle_safe_margin_lateral, cost_params.obstacle_safe_margin_longitudinal));
+    max_axis_margin(
+      cost_params.obstacle_safe_margin_lateral_static,
+      cost_params.obstacle_safe_margin_longitudinal_static),
+    max_axis_margin(
+      cost_params.obstacle_safe_margin_lateral_dynamic,
+      cost_params.obstacle_safe_margin_longitudinal_dynamic));
   const double collision_envelope_radius = std::hypot(
     max_longitudinal_offset + max_collision_margin, max_lateral_offset + max_collision_margin);
   const double barrier_envelope_radius =
@@ -1125,10 +1174,13 @@ void TrajectoryMppiOptimizer::prepare_scene_parameters()
     params_.optimize_only_on_input_collision &&
     (params_.trigger_on_static_object_collision || params_.trigger_on_dynamic_object_collision) &&
     params_.use_soft_margins_for_input_collision) {
-    const auto obstacle_activation_margin = input_activation_obstacle_margin(params_);
+    const auto static_activation = input_activation_static_obstacle_margin(params_);
+    const auto dynamic_activation = input_activation_dynamic_obstacle_margin(params_);
     const double activation_margin = std::max(
-      static_cast<double>(obstacle_activation_margin.lateral),
-      static_cast<double>(obstacle_activation_margin.longitudinal));
+      {static_cast<double>(static_activation.lateral),
+       static_cast<double>(static_activation.longitudinal),
+       static_cast<double>(dynamic_activation.lateral),
+       static_cast<double>(dynamic_activation.longitudinal)});
     const double activation_envelope_radius = std::hypot(
       max_longitudinal_offset + activation_margin, max_lateral_offset + activation_margin);
     object_filter_margin_m_ = std::max(object_filter_margin_m_, activation_envelope_radius);
