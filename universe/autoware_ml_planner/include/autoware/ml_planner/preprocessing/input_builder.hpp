@@ -72,6 +72,8 @@ struct VehicleSpec
 
 namespace preprocess
 {
+using ::diffusion_planner::adapter::parse_route_type;
+using ::diffusion_planner::adapter::RouteType;
 
 /**
  * @brief All per-frame inputs required to build the model input tensors.
