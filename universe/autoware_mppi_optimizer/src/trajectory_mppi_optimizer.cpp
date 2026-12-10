@@ -1004,18 +1004,19 @@ void TrajectoryMppiOptimizer::ensure_optimizer()
   optimizer->setVehicleParams(vehicle_params);
   optimizer->setRuntimeOptions(make_runtime_options(params_));
   optimizer_ = std::move(optimizer);
-  optimizer_->perf_counters().set_sink([this](const autoware::cuda_utils::PerfReport & report) {
-    using autoware_internal_debug_msgs::msg::Float64Stamped;
-    struct Publisher
-    {
-      DebugPublisherAdapter & adapter;
-      void publish(const std::string & name, const Float64Stamped & msg)
+  optimizer_->perf_counters().set_report_callback(
+    [this](const autoware::cuda_utils::PerfReport & report) {
+      using autoware_internal_debug_msgs::msg::Float64Stamped;
+      struct Publisher
       {
-        adapter.publish<Float64Stamped>(name, msg);
-      }
-    } publisher{*perf_debug_publisher_};
-    autoware::cuda_utils::publish_perf_report<Float64Stamped>(publisher, report);
-  });
+        DebugPublisherAdapter & adapter;
+        void publish(const std::string & name, const Float64Stamped & msg)
+        {
+          adapter.publish<Float64Stamped>(name, msg);
+        }
+      } publisher{*perf_debug_publisher_};
+      autoware::cuda_utils::publish_perf_report<Float64Stamped>(publisher, report);
+    });
   preferred_lane_max_acceleration_ = std::max(0.0F, vehicle_params.max_accel());
   optimizer_->initialize();
 }

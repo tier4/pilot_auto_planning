@@ -2403,16 +2403,16 @@ struct FirstOrderDubinsMppiInterface::Impl
         obstacle_count > 0 ? obs_half_width.data() : nullptr, obstacle_count, kRefHorizon);
       cost.setVegetationPoints(vegetation_points);
       uploadBoundarySegments();
-      perf_counters_.start(controller->stream_, "distance_map");
+      perf_counters_.begin_section(controller->stream_, "distance_map");
       cost.commitDataUpdate();
-      perf_counters_.stop();
+      perf_counters_.end_section();
     }
     cost.renderDistanceMapTextureDebug();
 
     controller->updateImportanceSampler(u_nom);
     // u[0] is newly issuable. Already committed inputs are represented by the plant delay
     // queues, so no prefix of the new control sequence is excluded from sampling.
-    perf_counters_.start(controller->stream_, "compute_control");
+    perf_counters_.begin_section(controller->stream_, "compute_control");
     controller->computeControl(x, 0);
     perf_counters_.end_frame();
     checkCuda("computeControl");
