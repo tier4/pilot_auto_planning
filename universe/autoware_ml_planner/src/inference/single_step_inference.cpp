@@ -172,14 +172,14 @@ void SingleStepInference::transfer_inputs_to_device(const preprocess::TensorMap 
 InferenceResult SingleStepInference::infer(const preprocess::TensorMap & input_data_map)
 {
   const auto start = std::chrono::steady_clock::now();
-  perf_counters_.start(stream_, "preprocess");
+  perf_counters_.begin_section(stream_, "preprocess");
   transfer_inputs_to_device(input_data_map);
-  perf_counters_.start(stream_, "inference/sampler");
+  perf_counters_.begin_section(stream_, "inference/sampler");
   const bool status = enqueue_trt(*network_trt_ptr_, network_cuda_graph_, stream_, use_cuda_graph_);
   if (!status) {
     return tl::unexpected(std::string{"Failed to execute TensorRT inference"});
   }
-  perf_counters_.start(stream_, "postprocess");
+  perf_counters_.begin_section(stream_, "postprocess");
   CHECK_CUDA_ERROR(cudaMemcpyAsync(
     output_pinned_.get(), output_d_.get(), output_num_elements_ * sizeof(float),
     cudaMemcpyDeviceToHost, stream_));
@@ -187,7 +187,7 @@ InferenceResult SingleStepInference::infer(const preprocess::TensorMap & input_d
     turn_indicator_logits_pinned_.get(), turn_indicator_logits_d_.get(),
     turn_indicator_logits_num_elements_ * sizeof(float), cudaMemcpyDeviceToHost, stream_));
   CHECK_CUDA_ERROR(cudaStreamSynchronize(stream_));
-  perf_counters_.stop();
+  perf_counters_.end_section();
 
   InferenceOutput output;
   output.trajectory.assign(output_pinned_.get(), output_pinned_.get() + output_num_elements_);
