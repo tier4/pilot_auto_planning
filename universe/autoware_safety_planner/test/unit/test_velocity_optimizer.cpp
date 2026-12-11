@@ -150,6 +150,25 @@ TEST(OptimizeVelocity, BrakesAtTheNominalDecelerationFromAboveTheLimit)
   expect_within_limits(*result, v_max, params, 20);
 }
 
+TEST(OptimizeVelocity, ShedsAnAccelerationAboveTheLimitAtTheJerkLimit)
+{
+  // The ego accelerating past a_max below the speed limit, as the controller overshoots: the plan
+  // starts at a0 and brings it down to a_max no faster than j_min allows
+  const std::vector<double> v_max(151, 11.11);
+  VelocityOptimizerParams params;
+  params.j_min = -0.6;
+  params.j_max = 0.6;
+  constexpr double V0 = 10.03;
+  constexpr double A0 = 1.12;
+  const auto result = optimize_velocity(v_max, DS, V0, A0, params);
+  ASSERT_TRUE(result);
+  EXPECT_NEAR(result->a[0], A0, 1.0e-3);
+  // j = da/ds * v; the QP holds the jerk rows to within its tolerance
+  const double start_jerk = (result->a[1] - result->a[0]) / DS * V0;
+  EXPECT_GE(start_jerk, params.j_min - 0.2);
+  expect_within_limits(*result, v_max, params, 3);
+}
+
 TEST(OptimizeVelocity, StopsAtTheFirstStopPoint)
 {
   // 65 m before a stop at 9.4 m/s needs about 0.7 m/s^2, within the nominal 1.0
