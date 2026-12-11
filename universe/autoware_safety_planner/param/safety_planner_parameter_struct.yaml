@@ -935,6 +935,13 @@ safety_planner:
           the normals of this cycle's reference_path, against a smoothing term of 1; 0 disables
         validation:
           gt_eq<>: [0.0]
+      max_length_m:
+        type: double
+        default_value: 150.0
+        read_only: true
+        description: "[m] arc length from the ego the shift is solved over"
+        validation:
+          gt<>: [0.0]
       ego_curvature_policy:
         type: string
         default_value: previous_path
