@@ -122,6 +122,42 @@ TrackedObjects makeObstacles(std::size_t count, double clearance)
   return objects;
 }
 
+// Traffic in two lanes on each side of the reference: same-direction lanes on the left, oncoming
+// lanes on the right. Every object moves (constant velocity, no predicted path), so none is time
+// invariant and the obstacle distance map evaluates each one at every step it is active. Lanes run
+// parallel to the reference, so the reference itself stays collision free.
+TrackedObjects makeMovingObstacles(std::size_t count, double clearance)
+{
+  constexpr double pi = 3.14159265358979323846;
+  constexpr double lane_width = 3.5;
+  constexpr std::size_t lanes = 4;
+  TrackedObjects objects;
+  objects.header.frame_id = "map";
+  objects.objects.resize(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    auto & object = objects.objects[i];
+    object.object_id.uuid[0] = static_cast<std::uint8_t>(i + 1);
+    object.existence_probability = 1.0F;
+    const std::size_t lane = i % lanes;
+    const std::size_t slot = i / lanes;
+    const bool oncoming = lane >= lanes / 2;
+    const double side = oncoming ? -1.0 : 1.0;
+    auto & pose = object.kinematics.pose_with_covariance.pose;
+    pose.position.x = -40.0 + 6.0 * static_cast<double>(slot) + 3.0 * static_cast<double>(lane % 2);
+    pose.position.y = side * (clearance + lane_width * static_cast<double>(lane % 2));
+    const double yaw = oncoming ? pi : 0.0;
+    pose.orientation.z = std::sin(0.5 * yaw);
+    pose.orientation.w = std::cos(0.5 * yaw);
+    object.kinematics.twist_with_covariance.twist.linear.x =
+      4.0 + 2.0 * static_cast<double>(lane % 2);
+    object.shape.type = autoware_perception_msgs::msg::Shape::BOUNDING_BOX;
+    object.shape.dimensions.x = 4.5;
+    object.shape.dimensions.y = 1.8;
+    object.shape.dimensions.z = 1.5;
+  }
+  return objects;
+}
+
 std::vector<Segment> makeCorridor(double half_width)
 {
   std::vector<Segment> borders;
@@ -136,7 +172,13 @@ std::vector<Segment> makeCorridor(double half_width)
   return borders;
 }
 
-enum class SceneChange { cached, obstacle_geometry, grid_crossing, reference_geometry };
+enum class SceneChange {
+  cached,
+  obstacle_geometry,
+  object_motion,
+  grid_crossing,
+  reference_geometry
+};
 enum class ReferenceIssue { none, static_collision, border_near_collision };
 
 struct Scene
@@ -158,6 +200,8 @@ const char * changeName(SceneChange change)
       return "cached";
     case SceneChange::obstacle_geometry:
       return "obstacle_geometry";
+    case SceneChange::object_motion:
+      return "object_motion";
     case SceneChange::grid_crossing:
       return "grid_crossing";
     case SceneChange::reference_geometry:
@@ -279,6 +323,16 @@ protected:
     return scene;
   }
 
+  Scene movingScene(std::size_t count) const
+  {
+    Scene scene;
+    scene.objects = makeMovingObstacles(
+      count,
+      profile_.vehicle.ego_width * 0.5 + profile_.cost.obstacle_safe_margin_lateral + 0.9 + 1.5);
+    scene.change = SceneChange::object_motion;
+    return scene;
+  }
+
   double corridorHalfWidth() const
   {
     return profile_.vehicle.ego_width * 0.5 + profile_.cost.road_border_safe_margin + 0.25;
@@ -363,6 +417,17 @@ protected:
         scene.objects.objects.front().kinematics.pose_with_covariance.pose.position.y +=
           cycle % 2 == 0 ? 0.0 : 0.125;
       }
+      if (base.change == SceneChange::object_motion) {
+        // Every object advances along its heading, as between two perception updates. Alternate
+        // so the workload stays fixed over the run.
+        ASSERT_FALSE(scene.objects.objects.empty());
+        for (auto & object : scene.objects.objects) {
+          auto & pose = object.kinematics.pose_with_covariance.pose;
+          const double step = cycle % 2 == 0 ? 0.0 : 0.5;
+          const double direction = pose.orientation.w < 0.5 ? -1.0 : 1.0;
+          pose.position.x += direction * step;
+        }
+      }
       odometry.header = scene.trajectory.header;
       odometry.child_frame_id = "base_link";
       odometry.pose.pose.position.x = offset;
@@ -428,6 +493,7 @@ protected:
         if (cycle > 0) {
           const auto obstacle_rebuilds =
             !scene.objects.objects.empty() && (base.change == SceneChange::obstacle_geometry ||
+                                               base.change == SceneChange::object_motion ||
                                                base.change == SceneChange::grid_crossing)
               ? 1U
               : 0U;
@@ -676,6 +742,16 @@ TEST_F(MppiPerformanceBenchmark, StaticObstacles16Cached)
 TEST_F(MppiPerformanceBenchmark, StaticObstacles64Cached)
 {
   runBenchmark(parkedScene(kMaxMppiObstacles));
+}
+
+TEST_F(MppiPerformanceBenchmark, MovingObstacles16)
+{
+  runBenchmark(movingScene(16));
+}
+
+TEST_F(MppiPerformanceBenchmark, MovingObstacles64)
+{
+  runBenchmark(movingScene(kMaxMppiObstacles));
 }
 
 TEST_F(MppiPerformanceBenchmark, StaticObstacleReferenceCollision)
