@@ -28,5 +28,7 @@
   <include file="$(find-pkg-share autoware_meteor)/launch/meteor.launch.xml">
     <arg name="model_path" value="$(var data_path)/meteor"/>
     <arg name="topics_param_path" value="$(find-pkg-share autoware_meteor_launch)/config/meteor_ioniq5_topics.param.yaml"/>
+    <arg name="trajectory_pose_source" value="tf"/>
+    <arg name="trajectory_selected_mode_only" value="true"/>
   </include>
 </launch>
