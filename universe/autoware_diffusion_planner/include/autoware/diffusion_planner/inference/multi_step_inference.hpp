@@ -22,6 +22,7 @@
 #include "autoware/diffusion_planner/preprocessing/preprocessing_utils.hpp"
 
 #include <autoware/cuda_utils/cuda_unique_ptr.hpp>
+#include <autoware/cuda_utils/perf_counters.hpp>
 #include <autoware/tensorrt_common/tensorrt_common.hpp>
 
 #include <cuda_runtime_api.h>
@@ -50,6 +51,8 @@ public:
     const std::string & encoder_model_path, const std::string & decoder_model_path,
     const std::string & turn_indicator_model_path);
   InferenceResult infer(const preprocess::InputDataMap & input_data_map) override;
+
+  autoware::cuda_utils::PerfCounters * perf_counters() override { return &perf_counters_; }
 
 private:
   int batch_size_{1};
@@ -94,6 +97,7 @@ private:
   size_t logit_num_elements_{0};
 
   cudaStream_t stream_{nullptr};
+  autoware::cuda_utils::PerfCounters perf_counters_;
 
   void bind_encoder_buffers();
   void bind_decoder_buffers();
