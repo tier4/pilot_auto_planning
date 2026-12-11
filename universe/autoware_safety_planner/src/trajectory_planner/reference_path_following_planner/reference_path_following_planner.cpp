@@ -383,6 +383,7 @@ std::pair<PlannedTrajectory, PlanningFactorData> ReferencePathFollowingPlanner::
     limits.a_lat_nom, global_hard_bound_max(compiled_constraints, BoundedQuantity::LAT_ACCEL));
   vp_params.steer_rate = global_hard_bound_max(compiled_constraints, BoundedQuantity::STEER_RATE);
   vp_params.wheel_base_m = context.vehicle_info.wheel_base_m;
+  vp_params.steer_rate_window_m = vo.steer_rate_window_m;
   vp_params.optimizer.a_min = limits.a_nom_min;
   vp_params.optimizer.a_max = limits.a_nom_max;
   vp_params.optimizer.j_min = -nominal_jerk;

@@ -865,6 +865,13 @@ safety_planner:
         description: "[m] arc length of the reference_path the QP covers; beyond it the path is left free, without a stop at its end"
         validation:
           gt<>: [0.0]
+      steer_rate_window_m:
+        type: double
+        default_value: 0.0
+        read_only: true
+        description: "[m] window the steer rate that bounds the speed is averaged over, filtering out short wiggles of the path; 0 means no averaging"
+        validation:
+          gt_eq<>: [0.0]
       weights:
         jerk:
           type: double
