@@ -67,6 +67,12 @@
           "exclusiveMinimum": 0,
           "description": "Timeout for traffic light group messages (seconds)"
         },
+        "route_type": {
+          "type": "string",
+          "default": "ego_start",
+          "enum": ["ego_start", "segment_start"],
+          "description": "Start of route_waypoints: the ego projection on the route (ego_start) or the start of the ego's route segment (segment_start). Must match the model."
+        },
         "build_only": {
           "type": "boolean",
           "default": false,
@@ -419,6 +425,7 @@
         "model",
         "planning_frequency_hz",
         "traffic_light_group_msg_timeout_seconds",
+        "route_type",
         "batch_size",
         "noise_scale",
         "planning_factor",

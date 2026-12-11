@@ -19,8 +19,6 @@
 #include "autoware_utils_math/normalization.hpp"
 #include "autoware_utils_math/unit_conversion.hpp"
 
-#include <autoware_lanelet2_extension/regulatory_elements/Forward.hpp>
-#include <autoware_lanelet2_extension/regulatory_elements/road_marking.hpp>  // for lanelet::autoware::RoadMarking
 #include <xtensor/xbuilder.hpp>
 
 #include <geometry_msgs/msg/detail/point__struct.hpp>
@@ -30,6 +28,7 @@
 #include <lanelet2_core/geometry/LineString.h>
 #include <lanelet2_core/geometry/Point.h>
 #include <lanelet2_core/geometry/Polygon.h>
+#include <lanelet2_core/primitives/BasicRegulatoryElements.h>
 
 #include <algorithm>
 #include <cmath>
@@ -421,7 +420,7 @@ LaneletMap convert_to_internal_lanelet_map(const lanelet::LaneletMapConstPtr lan
       }
     }
 
-    const std::vector<lanelet::format_v2::TrafficLightConstPtr> traffic_light_list =
+    const std::vector<std::shared_ptr<const lanelet::TrafficLight>> traffic_light_list =
       lanelet.regulatoryElementsAs<const lanelet::TrafficLight>();
 
     // According to the definition, the number of elements in the traffic_light_list should be
@@ -796,9 +795,20 @@ LaneSegmentContext::create_tensor_data_from_indices(
   return {std::move(tensor_data), std::move(lane_type_tensor), std::move(speed_limit_tensor)};
 }
 
+std::optional<RouteType> parse_route_type(const std::string & value)
+{
+  if (value == "ego_start") {
+    return RouteType::EgoStart;
+  }
+  if (value == "segment_start") {
+    return RouteType::SegmentStart;
+  }
+  return std::nullopt;
+}
+
 xt::xarray<float> LaneSegmentContext::create_route_waypoint_tensor(
   const Eigen::Matrix4d & transform_matrix, const std::vector<int64_t> & segment_indices,
-  const int64_t num_waypoints, const double spacing_m) const
+  const int64_t num_waypoints, const double spacing_m, const RouteType route_type) const
 {
   std::vector<Eigen::Vector2d> line;
   line.reserve(segment_indices.size() * static_cast<size_t>(POINTS_PER_SEGMENT));
@@ -816,11 +826,12 @@ xt::xarray<float> LaneSegmentContext::create_route_waypoint_tensor(
       line.emplace_back(transformed.x(), transformed.y());
     }
   }
-  return sample_route_waypoints(line, num_waypoints, spacing_m);
+  return sample_route_waypoints(line, num_waypoints, spacing_m, route_type);
 }
 
 xt::xarray<float> sample_route_waypoints(
-  const std::vector<Eigen::Vector2d> & line, const int64_t num_waypoints, const double spacing_m)
+  const std::vector<Eigen::Vector2d> & line, const int64_t num_waypoints, const double spacing_m,
+  const RouteType route_type)
 {
   constexpr int64_t cos_index = 2;
   constexpr int64_t sin_index = 3;
@@ -839,23 +850,25 @@ xt::xarray<float> sample_route_waypoints(
     arc[i + 1] = arc[i] + (line[i + 1] - line[i]).norm();
   }
 
-  // The ego stands where the origin projects onto the nearest line part (the first one on a tie)
-  double nearest_distance = std::numeric_limits<double>::infinity();
-  double ego_arc = 0.0;
-  for (size_t i = 0; i < num_parts; ++i) {
-    const Eigen::Vector2d step = line[i + 1] - line[i];
-    const double t =
-      std::clamp(-line[i].dot(step) / std::max(step.squaredNorm(), epsilon), 0.0, 1.0);
-    const double distance = (line[i] + t * step).norm();
-    if (distance < nearest_distance) {
-      nearest_distance = distance;
-      ego_arc = arc[i] + t * (arc[i + 1] - arc[i]);
+  // EgoStart: start at the origin's projection onto the nearest line part
+  double start_arc = 0.0;
+  if (route_type == RouteType::EgoStart) {
+    double nearest_distance = std::numeric_limits<double>::infinity();
+    for (size_t i = 0; i < num_parts; ++i) {
+      const Eigen::Vector2d step = line[i + 1] - line[i];
+      const double t =
+        std::clamp(-line[i].dot(step) / std::max(step.squaredNorm(), epsilon), 0.0, 1.0);
+      const double distance = (line[i] + t * step).norm();
+      if (distance < nearest_distance) {
+        nearest_distance = distance;
+        start_arc = arc[i] + t * (arc[i + 1] - arc[i]);
+      }
     }
   }
 
   size_t part = 0;
   for (int64_t k = 0; k < num_waypoints; ++k) {
-    const double target = ego_arc + static_cast<double>(k) * spacing_m;
+    const double target = start_arc + static_cast<double>(k) * spacing_m;
     if (target >= arc.back()) {
       break;  // The route ends before this waypoint: it and the ones after it stay zero
     }

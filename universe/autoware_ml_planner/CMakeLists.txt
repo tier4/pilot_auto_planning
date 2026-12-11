@@ -44,6 +44,7 @@ find_package(xtensor REQUIRED)
 set(ML_PLANNER_SOURCES
   src/ml_planner_core.cpp
   src/ml_planner_node.cpp
+  src/inference/initial_noise.cpp
   src/inference/single_step_inference.cpp
   src/inference/utils.cpp
   src/postprocessing/postprocessing_utils.cpp
@@ -53,7 +54,6 @@ set(ML_PLANNER_SOURCES
   src/preprocessing/items/ego_history.cpp
   src/preprocessing/items/ego_shape.cpp
   src/preprocessing/items/goal_pose.cpp
-  src/preprocessing/items/initial_noise.cpp
   src/preprocessing/items/map.cpp
   src/preprocessing/items/traffic_signals.cpp
   src/preprocessing/items/turn_indicators.cpp
@@ -166,7 +166,6 @@ if(BUILD_TESTING)
   )
   target_link_libraries(test_ml_planner autoware_ml_planner_component)
   ament_target_dependencies(test_ml_planner
-    autoware_lanelet2_extension
     autoware_map_msgs
     autoware_perception_msgs
     autoware_test_utils

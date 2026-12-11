@@ -104,7 +104,8 @@ InputBuilderResult create_input_data_map(
       frame_inputs.route, map_to_ego_transform, center_x, center_y, center_z, center_yaw,
       NUM_SEGMENTS_IN_ROUTE);
     input_data_map["route_waypoints"] = map_context.create_route_waypoint_tensor(
-      map_to_ego_transform, segment_indices, NUM_ROUTE_WAYPOINTS, ROUTE_WAYPOINT_SPACING_M);
+      map_to_ego_transform, segment_indices, NUM_ROUTE_WAYPOINTS, ROUTE_WAYPOINT_SPACING_M,
+      params.route_type);
   }
 
   // Intersection areas, stop lines, and road borders
