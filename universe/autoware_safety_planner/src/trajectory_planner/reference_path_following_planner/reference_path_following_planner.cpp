@@ -71,6 +71,45 @@ double global_hard_bound_max(
   return max;
 }
 
+//! [m/s] Returns the speed at which the ego takes the curve at each sample ss within
+//! max_lateral_acceleration (corner speed), clamped to the speeds reachable from ego_speed by
+//! braking at deceleration. The corner speed is the highest speed at which the ego takes the
+//! curvature of the sample within max_lateral_acceleration and reaches the corner speed of every
+//! sample ahead by braking at deceleration
+std::vector<double> calc_assumed_speeds(
+  const std::vector<double> & ss, const std::vector<double> & reference_curvature,
+  const double ego_speed, const double deceleration, const double max_lateral_acceleration)
+{
+  constexpr std::size_t CURVATURE_HALF_WINDOW = 2;
+  const auto n = std::min(ss.size(), reference_curvature.size());
+  const double v0 = std::max(ego_speed, 0.0);
+  std::vector<double> corner_speeds(n, INF);
+  for (std::size_t i = n; i-- > 0;) {
+    const std::size_t lo = i >= CURVATURE_HALF_WINDOW ? i - CURVATURE_HALF_WINDOW : 0;
+    const std::size_t hi = std::min(n - 1, i + CURVATURE_HALF_WINDOW);
+    double sum = 0.0;
+    for (std::size_t j = lo; j <= hi; ++j) {
+      sum += reference_curvature[j];
+    }
+    const double curvature = std::abs(sum / static_cast<double>(hi - lo + 1));
+    double v = curvature > 0.0 ? std::sqrt(max_lateral_acceleration / curvature) : INF;
+    if (i + 1 < n) {
+      v = std::min(
+        v,
+        std::sqrt(
+          corner_speeds[i + 1] * corner_speeds[i + 1] + 2.0 * deceleration * (ss[i + 1] - ss[i])));
+    }
+    corner_speeds[i] = v;
+  }
+  std::vector<double> speeds(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    const double reachable =
+      std::sqrt(std::max(v0 * v0 - 2.0 * deceleration * (ss[i] - ss.front()), 0.0));
+    speeds[i] = std::max(reachable, std::min(v0, corner_speeds[i]));
+  }
+  return speeds;
+}
+
 //! The speed limit baked into path, from s0, drawn along it as a stairstep line at its value
 //! [m/s] above the road, with the value at the ego as a text
 MarkerArray make_speed_limit_markers(
@@ -450,11 +489,12 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
   // The QP starts at the ego, at its offset and heading, so the path also connects the ego back to
   // the centerline wherever it is off it
   const auto ego = compute_ego_frenet_state(context);
+  const double end_s = std::min(path.length(), ego.s + p.max_length_m);
   std::vector<double> ss;
-  for (double s = ego.s; s < path.length() - 0.5 * SAMPLE_INTERVAL_M; s += SAMPLE_INTERVAL_M) {
+  for (double s = ego.s; s < end_s - 0.5 * SAMPLE_INTERVAL_M; s += SAMPLE_INTERVAL_M) {
     ss.push_back(s);
   }
-  ss.push_back(path.length());
+  ss.push_back(end_s);
   std::vector<Pose2d> reference_poses;
   reference_poses.reserve(ss.size());
   const auto reference_points = path.compute(ss);
@@ -500,13 +540,6 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
   }();
   //! [m/s] below this the steer rate per meter is not tightened further
   constexpr double MIN_SPEED_FOR_STEER_RATE_MPS = 1.0;
-  // The spline rebuilt through the samples overshoots a step of the discrete curvature by about
-  // half; plan_velocity reads the steer rate off that spline with the same limit and slows down
-  // where the overshoot exceeds it, rather than the QP holding a margin at the ego speed, which
-  // leaves no room for the corners the steering takes only below that speed
-  const double max_curvature_rate =
-    global_hard_bound_max(compiled_constraints, BoundedQuantity::STEER_RATE) /
-    (std::max(context.odometry.twist.twist.linear.x, MIN_SPEED_FOR_STEER_RATE_MPS) * wheel_base);
 
   const double steerable_curvature = p.curvature_margin *
                                      std::tan(context.vehicle_info.max_steer_angle_rad) /
@@ -569,6 +602,18 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
       curvature.push_back(path.curvature(ss[i]));
       curvature_max = std::max(curvature_max, std::abs(curvature.back()));
     }
+    const auto limits = collect_kinematic_limits(compiled_constraints);
+    const double max_lateral_acceleration = std::min(
+      limits.a_lat_nom, global_hard_bound_max(compiled_constraints, BoundedQuantity::LAT_ACCEL));
+    const auto speeds = calc_assumed_speeds(
+      ss, curvature, context.odometry.twist.twist.linear.x, -limits.a_nom_min,
+      max_lateral_acceleration);
+    std::vector<double> max_curvature_rates;
+    for (const double v : speeds) {
+      max_curvature_rates.push_back(
+        global_hard_bound_max(compiled_constraints, BoundedQuantity::STEER_RATE) /
+        (std::max(v, MIN_SPEED_FOR_STEER_RATE_MPS) * wheel_base));
+    }
     // A centerline beyond the steering (a kink between lanelets in a rotary) is shifted to within
     // it where the bounds leave the room. Where they do not, the whole QP is infeasible, and it is
     // solved again no tighter than the centerline already is, so the shift off the bounds
@@ -590,7 +635,8 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
         attempt_nominal, curvature, SAMPLE_INTERVAL_M, max_curvature, attempt_lower, attempt_upper,
         p.deviation_weight, hold_end, previous, p.stability_weight,
         continuous_steer ? std::make_optional(ego_curvature) : std::nullopt,
-        continuous_steer ? max_curvature_rate : INF, &diagnostics, reference_poses);
+        continuous_steer ? max_curvature_rates : std::vector<double>{}, &diagnostics,
+        reference_poses);
       report.attempts[static_cast<std::size_t>(attempt)] = {true, diagnostics};
       if (solved) {
         adopt(attempt);
@@ -619,7 +665,16 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
     // reference_path turns sharply at the ego, and an offset extrapolated along them lands far off
     // to the side. The arc comes back near the ego only beyond pi / its curvature (~21 m), past
     // reference_path.backward_length_m
-    auto ahead = shift_path_points(path, ss, *offsets);
+    // Beyond max_length_m the reference_path is followed at the offset the solution ends with (the
+    // centerline, unless the end is left free)
+    auto path_ss = ss;
+    auto path_offsets = *offsets;
+    for (double s = end_s + SAMPLE_INTERVAL_M; s < path.length() + 0.5 * SAMPLE_INTERVAL_M;
+         s += SAMPLE_INTERVAL_M) {
+      path_ss.push_back(std::min(s, path.length()));
+      path_offsets.push_back(offsets->back());
+    }
+    auto ahead = shift_path_points(path, path_ss, path_offsets);
     ahead.front().point.pose.orientation =
       autoware_utils_geometry::create_quaternion_from_yaw(ego_yaw);
     const auto count = static_cast<std::size_t>(std::floor(ego.s / SAMPLE_INTERVAL_M));
