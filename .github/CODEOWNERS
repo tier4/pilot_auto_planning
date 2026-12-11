@@ -36,6 +36,7 @@ universe/autoware_surround_obstacle_checker/** takumi.odashima@tier4.jp
 universe/autoware_trajectory_adapter/** daniel.sanchez@tier4.jp go.sakayori@tier4.jp shintaro.sakoda@tier4.jp yukihiro.saito@tier4.jp
 universe/autoware_trajectory_concatenator/** daniel.sanchez@tier4.jp go.sakayori@tier4.jp shintaro.sakoda@tier4.jp yukihiro.saito@tier4.jp
 universe/autoware_trajectory_dummy_gate/** takumi.odashima@tier4.jp
+universe/autoware_trajectory_dummy_gate_rviz_plugin/** takumi.odashima@tier4.jp
 universe/autoware_trajectory_gate/** isamu.takagi@tier4.jp
 universe/autoware_trajectory_modifier/** daniel.sanchez@tier4.jp go.sakayori@tier4.jp maxime.clement@tier4.jp mohammad.alqudah.dev@gmail.com shintaro.sakoda@tier4.jp yukihiro.saito@tier4.jp
 universe/autoware_trajectory_ranker/** daniel.sanchez@tier4.jp go.sakayori@tier4.jp mohammad.alqudah.dev@gmail.com shintaro.sakoda@tier4.jp yukihiro.saito@tier4.jp zulfaqar.azmi@tier4.jp
