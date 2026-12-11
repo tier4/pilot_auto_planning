@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -30,7 +31,8 @@ namespace autoware::trajectory_validator
 DiagnosticInterfaceMap build_diagnostic_interface_map(
   autoware::agnocast_wrapper::Node & node,
   const FilterConfiguredActionsMap & filter_configured_actions_map,
-  const std::string & no_candidates_diag_status_name)
+  const std::string & no_valid_trajectory_moderate_diag_status_name,
+  const std::string & no_valid_trajectory_emergency_diag_status_name)
 {
   DiagnosticInterfaceMap diag_by_name;
 
@@ -50,7 +52,8 @@ DiagnosticInterfaceMap build_diagnostic_interface_map(
     }
   }
 
-  register_status(no_candidates_diag_status_name);
+  register_status(no_valid_trajectory_moderate_diag_status_name);
+  register_status(no_valid_trajectory_emergency_diag_status_name);
   return diag_by_name;
 }
 
@@ -60,7 +63,12 @@ TrajectoryValidatorDiagnostic::TrajectoryValidatorDiagnostic(
   const std::unordered_set<std::string> & active_filter_names, DiagnosticInterfaceMap diag_by_name)
 : filter_configured_actions_map_(std::move(filter_configured_actions_map)),
   active_filter_names_(active_filter_names),
-  no_candidates_diag_status_name_(diagnostic_params.no_candidates_diag_status_name),
+  no_valid_trajectory_moderate_diag_status_name_(
+    diagnostic_params.no_valid_trajectory_moderate_diag_status_name),
+  no_valid_trajectory_emergency_diag_status_name_(
+    diagnostic_params.no_valid_trajectory_emergency_diag_status_name),
+  no_valid_escalation_time_s_(diagnostic_params.no_valid_trajectory_escalation_time_s),
+  no_valid_since_(std::nullopt),
   diag_by_name_(std::move(diag_by_name))
 {
 }
@@ -91,7 +99,7 @@ void TrajectoryValidatorDiagnostic::get_active_statuses(
 
 void TrajectoryValidatorDiagnostic::update_and_publish(
   const std::vector<autoware_internal_planning_msgs::msg::ValidationReport> & reports,
-  const rclcpp::Time & stamp)
+  const bool has_valid_trajectory, const rclcpp::Time & stamp)
 {
   // Within one candidate: returns most severe action for each filter.
   // A filter may produce multiple metrics for the same candidate; the most severe one is taken.
@@ -135,12 +143,25 @@ void TrajectoryValidatorDiagnostic::update_and_publish(
     diag_level_by_status_name[status_name.first] = diagnostic_msgs::msg::DiagnosticStatus::OK;
   }
 
-  if (reports.empty()) {
-    if (!no_candidates_diag_status_name_.empty()) {
-      diag_level_by_status_name[no_candidates_diag_status_name_] =
-        diagnostic_msgs::msg::DiagnosticStatus::ERROR;
-    }
+  if (has_valid_trajectory) {
+    no_valid_since_.reset();
   } else {
+    if (!no_valid_since_) {
+      no_valid_since_ = stamp;
+    }
+    const bool escalated = (stamp - *no_valid_since_).seconds() >= no_valid_escalation_time_s_;
+    // least_severe_action() already returns EMERGENCY for empty reports (no input candidates).
+    const Action action = escalated ? Action::EMERGENCY : least_severe_action(reports);
+
+    const auto & status_name = (action == Action::EMERGENCY)
+                                 ? no_valid_trajectory_emergency_diag_status_name_
+                                 : no_valid_trajectory_moderate_diag_status_name_;
+    if (!status_name.empty()) {
+      diag_level_by_status_name[status_name] = diagnostic_msgs::msg::DiagnosticStatus::ERROR;
+    }
+  }
+
+  if (!reports.empty()) {
     std::unordered_map<std::string, Action> filter_current_action;
     for (const auto & report : reports) {
       accumulate_best_action_across_all_candidates(

@@ -14,10 +14,21 @@
             "uncrossable_boundary_departure_filter:moderate:trajectory_validator_uncrossable_boundary_departure_danger"
           ]
         },
-        "no_candidates_diag_status_name": {
+        "no_valid_trajectory_moderate_diag_status_name": {
           "type": "string",
-          "description": "Status name published at ERROR when no candidate trajectory exists; empty to disable.",
-          "default": "trajectory_validator_no_candidate_trajectory"
+          "description": "Diagnostic status name for the moderate tier, published at ERROR when no candidate passes all active filters and the least-severe action is moderate. Set to an empty string to disable this status.",
+          "default": "trajectory_validator_no_valid_trajectory_moderate"
+        },
+        "no_valid_trajectory_emergency_diag_status_name": {
+          "type": "string",
+          "description": "Diagnostic status name for the emergency tier, published at ERROR when no candidate trajectory is available or the no-valid state has escalated to emergency. Set to an empty string to disable this status.",
+          "default": "trajectory_validator_no_valid_trajectory_emergency"
+        },
+        "no_valid_trajectory_escalation_time_s": {
+          "type": "number",
+          "description": "Seconds the no-valid-trajectory state must persist before the moderate tier escalates to the emergency tier. Zero escalates immediately.",
+          "default": 1.0,
+          "minimum": 0.0
         }
       },
       "required": [],
@@ -847,10 +858,21 @@
                 "uncrossable_boundary_departure_filter:moderate:trajectory_validator_uncrossable_boundary_departure_danger"
               ]
             },
-            "no_candidates_diag_status_name": {
+            "no_valid_trajectory_moderate_diag_status_name": {
               "type": "string",
-              "description": "Diagnostic status name published at ERROR when no candidate trajectory is available. Set to an empty string to disable this status.",
-              "default": "trajectory_validator_no_candidate_trajectory"
+              "description": "Diagnostic status name for the moderate tier, published at ERROR when no candidate passes all active filters and the least-severe action is moderate. Set to an empty string to disable this status.",
+              "default": "trajectory_validator_no_valid_trajectory_moderate"
+            },
+            "no_valid_trajectory_emergency_diag_status_name": {
+              "type": "string",
+              "description": "Diagnostic status name for the emergency tier, published at ERROR when no candidate trajectory is available or the no-valid state has escalated to emergency. Set to an empty string to disable this status.",
+              "default": "trajectory_validator_no_valid_trajectory_emergency"
+            },
+            "no_valid_trajectory_escalation_time_s": {
+              "type": "number",
+              "description": "Seconds the no-valid-trajectory state must persist before the moderate tier escalates to the emergency tier. Zero escalates immediately.",
+              "default": 1.0,
+              "minimum": 0.0
             }
           },
           "required": [],

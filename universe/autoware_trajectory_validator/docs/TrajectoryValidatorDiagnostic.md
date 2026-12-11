@@ -51,7 +51,7 @@ Each `Action` maps to a `DiagnosticStatus` level:
 
 ## How a cycle works
 
-The class is **stateless across cycles** — every cycle it recomputes from scratch and re-publishes everything.
+Per-filter aggregation is recomputed from scratch every cycle. The only state kept across cycles is the no-valid-trajectory timer, described below. Every tracked status is re-published every cycle.
 
 ```text
 ValidationReport[]  (one entry per candidate trajectory)
@@ -120,9 +120,33 @@ filter_current_action after B: min(MODERATE, NONE) = NONE
 
 No configured_action fires — there is a safe candidate available (B).
 
-### No candidate trajectories
+### No valid trajectory
 
-When the `ValidationReport` array is empty (the generator produced no candidates), the class publishes the `no_candidates_diag_status_name` status at `ERROR`. This name is fixed as `"trajectory_validator_no_candidate_trajectory"` in `TrajectoryValidatorWrapper`.
+This path is separate from the per-filter statuses, which stay unchanged and independent. A per-filter status still fires only when that filter fails on every candidate. The no-valid path fires when no candidate passes all active filters, even if every individual filter passes on some other candidate.
+
+The wrapper passes `has_valid_trajectory` from `!report.valid_trajectories.candidate_trajectories.empty()`. When it is true, both tier statuses stay `OK` and the timer resets. When it is false, the active tier is published at `ERROR` unless that tier's status name is empty.
+
+**Least-severe rule.** `least_severe_action(reports)` in `risk_action.hpp` chooses the tier before escalation:
+
+- An empty `ValidationReport` array (no input candidates) returns `EMERGENCY`.
+- Otherwise it takes the minimum of `convert_risk_level_to_action(report.risk.level)` across candidates, then clamps the result to at least `MODERATE`. `report.risk.level` is already that candidate's worst active-filter risk, so shadow filters do not affect the tier.
+
+| Situation                            | Action before the timer |
+| ------------------------------------ | ----------------------- |
+| no reports                           | `EMERGENCY`             |
+| mixed rejection, least risk `DANGER` | `MODERATE`              |
+| every candidate `FATAL`              | `EMERGENCY`             |
+
+**Timer.** `TrajectoryValidatorDiagnostic` stores `no_valid_since_` (`std::optional<rclcpp::Time>`). The first no-valid sample records the stamp. Later samples keep that stamp; a change in severity does not restart it. Once `(stamp - no_valid_since_).seconds() >= no_valid_trajectory_escalation_time_s`, the action becomes `EMERGENCY`. A threshold of `0` escalates on the first sample. One valid trajectory clears `no_valid_since_`.
+
+**Two tier statuses.** Only the active tier is set to `ERROR`. The other stays at the prefilled `OK`.
+
+| Active action | Status at `ERROR`                                |
+| ------------- | ------------------------------------------------ |
+| `MODERATE`    | `no_valid_trajectory_moderate_diag_status_name`  |
+| `EMERGENCY`   | `no_valid_trajectory_emergency_diag_status_name` |
+
+The defaults are `trajectory_validator_no_valid_trajectory_moderate` and `trajectory_validator_no_valid_trajectory_emergency`. An empty name is not registered. If the moderate name is empty and the active action is `MODERATE`, nothing is set to `ERROR` for that tier, so the emergency status stays `OK`. An empty emergency name disables the emergency tier the same way.
 
 ### Shadow-mode filters
 
@@ -158,7 +182,7 @@ Each entry is a colon-separated triple:
 | `action`                 | one of `none`, `comfortable`, `moderate`, `emergency`                                                        |
 | `diagnostic_status_name` | the name published in `DiagnosticStatus.name` (without the node-name prefix added by `DiagnosticsInterface`) |
 
-The class creates one `DiagnosticsInterface` publisher for each distinct `diagnostic_status_name` found in the configured_actions, plus one for `no_candidates_diag_status_name`. This preset is built once at startup and never changes at runtime.
+The class creates one `DiagnosticsInterface` publisher for each distinct `diagnostic_status_name` found in the configured_actions, plus one for each non-empty no-valid tier name (`no_valid_trajectory_moderate_diag_status_name` and `no_valid_trajectory_emergency_diag_status_name`). This preset is built once at startup and never changes at runtime. An empty tier name is skipped, which disables that tier.
 
 ### Finding the filter name
 
@@ -214,7 +238,9 @@ ValidationReport[]  ────────────────────
     │  2. accumulate per-filter minimum Action across candidates   │
     │  3. for each filter with Action != NONE,                     │
     │     fire the configured_action that exactly matches          │
-    │  4. publish all statuses (triggered at ERROR, rest at OK)    │
+    │  4. if no candidate is valid, fire only the active tier      │
+    │     (least-severe action, then the escalation timer)         │
+    │  5. publish all statuses (triggered at ERROR, rest at OK)    │
     │                                                              │
     ▼                                                              │
 /diagnostics  ◄────────────────────────────────────────────────────┘

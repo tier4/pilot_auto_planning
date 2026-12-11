@@ -198,27 +198,27 @@ TEST_F(TrajectoryValidatorDiagnosticTest, EmptyNameNoStatusFired)
 
   spin_until(h.node, [&h]() { return h.sub->get_publisher_count() > 0; });
   h.received.clear();
-  diag.update_and_publish({candidate1}, h.node->get_clock()->now());
+  diag.update_and_publish({candidate1}, true, h.node->get_clock()->now());
   rclcpp::spin_some(h.node->get_node_base_interface());
   rclcpp::spin_some(h.node->get_node_base_interface());
 
   EXPECT_TRUE(h.all_statuses().empty());
 }
 
-// Test 9: No reports -> no_candidates_diag_status_name fires at ERROR
+// Test 9: No reports -> no_valid_trajectory_emergency_diag_status_name fires at ERROR
 TEST_F(TrajectoryValidatorDiagnosticTest, NoReportsFiresNoCandidateName)
 {
   DiagHarness h("t9_node");
   auto diag = make_diag(*h.node, FilterConfiguredActionsMap{}, "no_candidate_status");
 
-  h.run(diag, {});
+  h.run(diag, {}, false);
 
   auto status = h.find("no_candidate_status");
   ASSERT_TRUE(status.has_value());
   EXPECT_EQ(status->level, DiagnosticStatus::ERROR);
 }
 
-// Test 9b: No reports, empty no_candidates_diag_status_name -> nothing fires
+// Test 9b: No reports, empty emergency status name -> nothing fires
 TEST_F(TrajectoryValidatorDiagnosticTest, NoReportsEmptyNoCandidateNameNothing)
 {
   DiagHarness h("t9b_node");
@@ -226,7 +226,7 @@ TEST_F(TrajectoryValidatorDiagnosticTest, NoReportsEmptyNoCandidateNameNothing)
 
   spin_until(h.node, [&h]() { return h.sub->get_publisher_count() > 0; });
   h.received.clear();
-  diag.update_and_publish({}, h.node->get_clock()->now());
+  diag.update_and_publish({}, false, h.node->get_clock()->now());
   rclcpp::spin_some(h.node->get_node_base_interface());
   rclcpp::spin_some(h.node->get_node_base_interface());
 
