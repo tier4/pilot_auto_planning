@@ -89,9 +89,21 @@ struct FirstOrderDubinsMppiCostParams
   float lateral_acceleration_coeff{100.0F};
   float lateral_jerk_coeff{10.0F};
   float longitudinal_jerk_coeff{100.0F};
-  float obstacle_collision_margin{0.2F};
+  /**
+   * Obstacle margins are direction dependent, in the obstacle's own box axes, and are split by
+   * obstacle class (static vs dynamic). `_lateral` applies to the obstacle's sides;
+   * `_longitudinal` to its front and back. A negative longitudinal margin means "same as the
+   * lateral margin".
+   */
+  float obstacle_collision_margin_lateral_static{0.2F};
+  float obstacle_collision_margin_longitudinal_static{-1.0F};
+  float obstacle_collision_margin_lateral_dynamic{0.2F};
+  float obstacle_collision_margin_longitudinal_dynamic{-1.0F};
   float road_border_collision_margin{0.1F};
-  float obstacle_safe_margin{0.4F};
+  float obstacle_safe_margin_lateral_static{0.4F};
+  float obstacle_safe_margin_longitudinal_static{-1.0F};
+  float obstacle_safe_margin_lateral_dynamic{0.4F};
+  float obstacle_safe_margin_longitudinal_dynamic{-1.0F};
   float obstacle_barrier_weight{};
   float vegetation_collision_margin{0.2F};
   float vegetation_safe_margin{0.4F};

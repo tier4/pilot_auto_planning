@@ -25,6 +25,7 @@
 #include <mppi/cost_functions/dubins/first_order_dubins_bicycle_cost.cuh>
 #include <mppi/cost_functions/dubins/first_order_dubins_bicycle_cost_bridge.hpp>
 #include <mppi/cost_functions/moving_car_obstacles.hpp>
+#include <mppi/cost_functions/obstacle_margin_profile.cuh>
 #include <mppi/dynamics/dubins/first_order_dubins_bicycle.cuh>
 #include <mppi/feedback_controllers/zero_feedback.cuh>
 #include <mppi/sampling_distributions/colored_noise/colored_noise.cuh>
@@ -460,12 +461,25 @@ void applyUserCostParams(
   cost_params.lateral_acceleration_coeff = user.lateral_acceleration_coeff;
   cost_params.lateral_jerk_coeff = user.lateral_jerk_coeff;
   cost_params.longitudinal_jerk_coeff = user.longitudinal_jerk_coeff;
-  cost_params.obstacle_collision_margin = user.obstacle_collision_margin;
+  cost_params.obstacle_collision_margin_lateral_static =
+    user.obstacle_collision_margin_lateral_static;
+  cost_params.obstacle_collision_margin_longitudinal_static =
+    user.obstacle_collision_margin_longitudinal_static;
+  cost_params.obstacle_collision_margin_lateral_dynamic =
+    user.obstacle_collision_margin_lateral_dynamic;
+  cost_params.obstacle_collision_margin_longitudinal_dynamic =
+    user.obstacle_collision_margin_longitudinal_dynamic;
   cost_params.vegetation_collision_margin = user.vegetation_collision_margin;
   cost_params.road_border_collision_margin = user.road_border_collision_margin;
-  cost_params.obstacle_safe_margin = user.obstacle_safe_margin;
-  cost_params.obstacle_barrier_weight =
-    calc_weight(user.crash_contact_penalty, user.obstacle_safe_margin);
+  cost_params.obstacle_safe_margin_lateral_static = user.obstacle_safe_margin_lateral_static;
+  cost_params.obstacle_safe_margin_longitudinal_static =
+    user.obstacle_safe_margin_longitudinal_static;
+  cost_params.obstacle_safe_margin_lateral_dynamic = user.obstacle_safe_margin_lateral_dynamic;
+  cost_params.obstacle_safe_margin_longitudinal_dynamic =
+    user.obstacle_safe_margin_longitudinal_dynamic;
+  // Soft violation is normalized to [0, 1] (1 at the collision boundary), so the weight is the
+  // crash penalty itself: cost = penalty * violation^2.
+  cost_params.obstacle_barrier_weight = user.crash_contact_penalty;
   cost_params.vegetation_safe_margin = user.vegetation_safe_margin;
   cost_params.vegetation_barrier_weight =
     calc_weight(user.crash_contact_penalty, user.vegetation_safe_margin);
@@ -475,6 +489,7 @@ void applyUserCostParams(
   cost_params.drivable_area_safe_margin = user.drivable_area_safe_margin;
   cost_params.drivable_area_barrier_weight = user.drivable_area_barrier_weight;
   cost_params.crash_contact_penalty = user.crash_contact_penalty;
+  cost_params.refreshObstacleMarginProfiles();
 }
 
 std::vector<Segment> toLocalSegments(
@@ -973,6 +988,15 @@ struct FirstOrderDubinsMppiInterface::Impl
   bool enable_rollout_visualization{false};
   /** Capture and replay a sampled rollout subset from every internal MPPI iteration. */
   bool enable_iteration_rollout_debug{false};
+  /** Copy the static road-border / drivable-area textures to the host and return them. */
+  bool static_costmap_enabled{false};
+  /** Copy an obstacle texture slice to the host and return it with the result. */
+  bool obstacle_costmap_enabled{false};
+  int obstacle_costmap_time_step{0};
+  /** base_link pose (odometry frame) used for the costmap queued by the latest runStep. */
+  double costmap_ego_x{0.0};
+  double costmap_ego_y{0.0};
+  double costmap_ego_yaw{0.0};
   /** One-shot u_nom override from offline retune (NNNNNN_nominal.csv). */
   bool forced_nominal_pending{false};
   std::vector<float> forced_nominal_accel;
@@ -1229,9 +1253,10 @@ struct FirstOrderDubinsMppiInterface::Impl
       "restart_cmd_rate_lim=%.2f, restart_cmd_accel_lim=%.2f, "
       "restart_velocity_threshold=%.2f, vel_rate_lim=%.2f, ego=%.2fx%.2f, "
       "axle_to_center=%.2f, "
-      "boundary_threshold=%.2f, obs_margin=%.2f, road_border_margin=%.2f, "
-      "lateral_barrier=%.2f@%.2f, obs_barrier=%.2f@%.2f, road_barrier=%.2f@%.2f, "
-      "drive_barrier=%.2f@%.2f, crash_contact_penalty=%.2f)",
+      "boundary_threshold=%.2f, obs_margin_static=%.2f/%.2f obs_margin_dynamic=%.2f/%.2f "
+      "(lat/lon), road_border_margin=%.2f, "
+      "lateral_barrier=%.2f@%.2f, obs_barrier=%.2f@%.2f/%.2f (static/dynamic safe lat), "
+      "road_barrier=%.2f@%.2f, drive_barrier=%.2f@%.2f, crash_contact_penalty=%.2f)",
       kMppiHorizon, kNumRollouts, user_cost_params_.max_iter, kDt, user_cost_params_.lambda,
       vehicle_params.wheel_base, vehicle_params.max_steer_angle,
       user_cost_params_.accel_cmd_std_dev, user_cost_params_.steer_cmd_std_dev,
@@ -1243,10 +1268,18 @@ struct FirstOrderDubinsMppiInterface::Impl
       vehicle_params.restart_steer_command_acceleration_lim,
       vehicle_params.restart_velocity_threshold_mps, vehicle_params.vel_rate_lim,
       vehicle_params.ego_length, vehicle_params.ego_width, vehicle_params.ego_axle_to_box_center,
-      cost_params.boundary_threshold, cost_params.obstacle_collision_margin,
+      cost_params.boundary_threshold, cost_params.obstacle_collision_margin_lateral_static,
+      mppi::cost::detail::resolveLongitudinalMargin(
+        cost_params.obstacle_collision_margin_lateral_static,
+        cost_params.obstacle_collision_margin_longitudinal_static),
+      cost_params.obstacle_collision_margin_lateral_dynamic,
+      mppi::cost::detail::resolveLongitudinalMargin(
+        cost_params.obstacle_collision_margin_lateral_dynamic,
+        cost_params.obstacle_collision_margin_longitudinal_dynamic),
       cost_params.road_border_collision_margin, cost_params.lateral_boundary_barrier_weight,
       cost_params.lateral_boundary_soft_margin, cost_params.obstacle_barrier_weight,
-      cost_params.obstacle_safe_margin, cost_params.road_border_barrier_weight,
+      cost_params.obstacle_safe_margin_lateral_static,
+      cost_params.obstacle_safe_margin_lateral_dynamic, cost_params.road_border_barrier_weight,
       cost_params.road_border_safe_margin, cost_params.drivable_area_barrier_weight,
       cost_params.drivable_area_safe_margin, cost_params.crash_contact_penalty);
   }
@@ -2401,7 +2434,16 @@ struct FirstOrderDubinsMppiInterface::Impl
       uploadBoundarySegments();
       cost.commitDataUpdate();
     }
-    cost.renderDistanceMapTextureDebug();
+    if (obstacle_costmap_enabled || static_costmap_enabled) {
+      // Queued on the rollout stream before computeControl(): the async copy of the texture slice
+      // finishes under the synchronization computeControl() already does, so reading the result
+      // later costs no extra stream sync.
+      costmap_ego_x = ego.x;
+      costmap_ego_y = ego.y;
+      costmap_ego_yaw = ego.yaw;
+      if (obstacle_costmap_enabled) cost.enqueueObstacleCostmap(obstacle_costmap_time_step);
+      if (static_costmap_enabled) cost.enqueueStaticCostmaps();
+    }
 
     controller->updateImportanceSampler(u_nom);
     // u[0] is newly issuable. Already committed inputs are represented by the plant delay
@@ -2627,8 +2669,24 @@ void validateCostMarginsAndNoise(const FirstOrderDubinsMppiCostParams & p)
     {{"corner_safe_margin", p.corner_safe_margin},
      {"boundary_threshold", p.boundary_threshold},
      {"lateral_boundary_soft_margin", p.lateral_boundary_soft_margin},
-     {"obstacle_collision_margin", p.obstacle_collision_margin},
-     {"obstacle_safe_margin", p.obstacle_safe_margin},
+     {"obstacle_collision_margin_lateral_static", p.obstacle_collision_margin_lateral_static},
+     {"obstacle_safe_margin_lateral_static", p.obstacle_safe_margin_lateral_static},
+     {"obstacle_collision_margin_longitudinal_static",
+      mppi::cost::detail::resolveLongitudinalMargin(
+        p.obstacle_collision_margin_lateral_static,
+        p.obstacle_collision_margin_longitudinal_static)},
+     {"obstacle_safe_margin_longitudinal_static",
+      mppi::cost::detail::resolveLongitudinalMargin(
+        p.obstacle_safe_margin_lateral_static, p.obstacle_safe_margin_longitudinal_static)},
+     {"obstacle_collision_margin_lateral_dynamic", p.obstacle_collision_margin_lateral_dynamic},
+     {"obstacle_safe_margin_lateral_dynamic", p.obstacle_safe_margin_lateral_dynamic},
+     {"obstacle_collision_margin_longitudinal_dynamic",
+      mppi::cost::detail::resolveLongitudinalMargin(
+        p.obstacle_collision_margin_lateral_dynamic,
+        p.obstacle_collision_margin_longitudinal_dynamic)},
+     {"obstacle_safe_margin_longitudinal_dynamic",
+      mppi::cost::detail::resolveLongitudinalMargin(
+        p.obstacle_safe_margin_lateral_dynamic, p.obstacle_safe_margin_longitudinal_dynamic)},
      {"vegetation_collision_margin", p.vegetation_collision_margin},
      {"vegetation_safe_margin", p.vegetation_safe_margin},
      {"road_border_collision_margin", p.road_border_collision_margin},
@@ -2641,8 +2699,19 @@ void validateCostMarginsAndNoise(const FirstOrderDubinsMppiCostParams & p)
      {"steer_cmd_std_dev", p.steer_cmd_std_dev},
      {"nominal_curvature_min_chord_length_m", p.nominal_curvature_min_chord_length_m},
      {"nominal_curvature_fit_window_m", p.nominal_curvature_fit_window_m}});
+  const auto margin_pair_invalid = [](const float collision_lat, const float collision_lon,
+                                      const float safe_lat, const float safe_lon) {
+    return safe_lat < collision_lat ||
+           mppi::cost::detail::resolveLongitudinalMargin(safe_lat, safe_lon) <
+             mppi::cost::detail::resolveLongitudinalMargin(collision_lat, collision_lon);
+  };
   if (
-    p.obstacle_safe_margin < p.obstacle_collision_margin ||
+    margin_pair_invalid(
+      p.obstacle_collision_margin_lateral_static, p.obstacle_collision_margin_longitudinal_static,
+      p.obstacle_safe_margin_lateral_static, p.obstacle_safe_margin_longitudinal_static) ||
+    margin_pair_invalid(
+      p.obstacle_collision_margin_lateral_dynamic, p.obstacle_collision_margin_longitudinal_dynamic,
+      p.obstacle_safe_margin_lateral_dynamic, p.obstacle_safe_margin_longitudinal_dynamic) ||
     p.vegetation_safe_margin < p.vegetation_collision_margin ||
     p.road_border_safe_margin < p.road_border_collision_margin) {
     throw std::invalid_argument("MPPI safety margins must be at least their collision margins");
@@ -2652,8 +2721,9 @@ void validateCostMarginsAndNoise(const FirstOrderDubinsMppiCostParams & p)
     return std::isfinite(m * m) && std::isfinite(p.crash_contact_penalty / (m * m));
   };
   if (
-    !finite_barrier(p.lateral_boundary_soft_margin) || !finite_barrier(p.obstacle_safe_margin) ||
-    !finite_barrier(p.vegetation_safe_margin) || !finite_barrier(p.road_border_safe_margin)) {
+    !finite_barrier(p.lateral_boundary_soft_margin) || !std::isfinite(p.crash_contact_penalty) ||
+    p.crash_contact_penalty < 0.0F || !finite_barrier(p.vegetation_safe_margin) ||
+    !finite_barrier(p.road_border_safe_margin)) {
     throw std::invalid_argument(
       "MPPI crash penalty and margins produce a non-finite barrier weight");
   }
@@ -2802,8 +2872,10 @@ void FirstOrderDubinsMppiInterface::setRuntimeOptions(
     impl_->short_reference_steering_hold_active = false;
     setDebugTrajectoryLogging(
       options.enable_debug_trajectory_log, options.debug_trajectory_log_directory);
-    impl_->cost.setDistanceMapTextureDebugEnabled(options.enable_distance_map_texture_debug);
+    impl_->static_costmap_enabled = options.enable_static_costmap_debug;
     impl_->enable_iteration_rollout_debug = options.enable_iteration_rollout_debug;
+    impl_->obstacle_costmap_enabled = options.enable_obstacle_costmap_debug;
+    impl_->obstacle_costmap_time_step = std::max(0, options.obstacle_costmap_time_step);
     if (impl_->controller) {
       impl_->controller->setIterationRolloutCaptureEnabled(
         options.enable_iteration_rollout_debug && !impl_->enable_rollout_visualization);
@@ -3169,6 +3241,36 @@ try {
   applied_plant.accel_cmd_delay_buffer = impl_->accel_delay_buffer;
   applied_plant.steer_cmd_delay_buffer = impl_->steer_delay_buffer;
   applied_plant.applied_control = control;
+
+  if (impl_->obstacle_costmap_enabled || impl_->static_costmap_enabled) {
+    // The copies were queued before computeControl(), which has synchronized the stream since, so
+    // this only hands over already-resident pinned memory.
+    const auto place = [&](FirstOrderDubinsMppiCostmapSnapshot & costmap) {
+      costmap.frame_id = odometry.header.frame_id;
+      costmap.stamp = odometry.header.stamp;
+      costmap.origin_x = impl_->frame.worldX(static_cast<float>(costmap.origin_x));
+      costmap.origin_y = impl_->frame.worldY(static_cast<float>(costmap.origin_y));
+      costmap.ego_x = impl_->costmap_ego_x;
+      costmap.ego_y = impl_->costmap_ego_y;
+      costmap.ego_yaw = impl_->costmap_ego_yaw;
+    };
+    if (impl_->obstacle_costmap_enabled) {
+      auto & costmap = result.debug.obstacle_costmap;
+      if (impl_->cost.collectObstacleCostmap(costmap)) {
+        place(costmap);
+        // Texture slice k holds the post-step state at (k + 1) * dt, like the rollout costs.
+        costmap.time_offset_s = static_cast<float>(costmap.time_step_index + 1) * kDt;
+      }
+    }
+    if (impl_->static_costmap_enabled) {
+      auto & road_border = result.debug.road_border_costmap;
+      auto & drivable_area = result.debug.drivable_area_costmap;
+      if (impl_->cost.collectStaticCostmaps(road_border, drivable_area)) {
+        place(road_border);
+        place(drivable_area);
+      }
+    }
+  }
 
   const auto state_trajectory = impl_->controller->getActualStateSeq();
   const Mppi::control_trajectory u_opt_traj = impl_->controller->getControlSeq();
