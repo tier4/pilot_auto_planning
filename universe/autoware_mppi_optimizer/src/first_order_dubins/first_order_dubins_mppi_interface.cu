@@ -27,6 +27,7 @@
 #include <mppi/cost_functions/moving_car_obstacles.hpp>
 #include <mppi/cost_functions/obstacle_margin_profile.cuh>
 #include <mppi/dynamics/dubins/first_order_dubins_bicycle.cuh>
+#include <mppi/dynamics/dubins/first_order_dubins_bicycle_register_rollout.cuh>
 #include <mppi/feedback_controllers/zero_feedback.cuh>
 #include <mppi/sampling_distributions/colored_noise/colored_noise.cuh>
 #include <mppi/sampling_distributions/gaussian/gaussian.cuh>
@@ -1213,7 +1214,8 @@ struct FirstOrderDubinsMppiInterface::Impl
     cp.num_timesteps_ = kMppiHorizon;
     cp.init_control_traj_ = u_nom;
     cp.dynamics_rollout_dim_ = dim3(32, 2, 1);
-    cp.cost_rollout_dim_ = dim3(80, 1, 1);
+    // One cost thread per timestep: kFlatCost needs x == num_timesteps_ and is skipped otherwise.
+    cp.cost_rollout_dim_ = dim3(kMppiHorizon, 1, 1);
     cp.seed_ = kRandomSeed;
     // Pass the finalized launch configuration into the constructor because it benchmarks the
     // rollout kernels before returning. Setting these dimensions afterward would benchmark the
