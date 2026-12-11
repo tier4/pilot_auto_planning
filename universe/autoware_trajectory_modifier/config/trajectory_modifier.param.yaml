@@ -264,3 +264,4 @@
       stop_velocity_threshold: 0.1       # [m/s]
       stop_keep_duration_threshold: 1.0  # [s]
       slowdown_accel_threshold: -0.3     # [m/s^2]
+      stop_line_search_distance: 5.0     # [m]

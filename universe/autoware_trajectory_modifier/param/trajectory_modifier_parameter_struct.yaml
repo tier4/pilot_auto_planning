@@ -676,6 +676,13 @@ trajectory_modifier_params:
       read_only: false
       validation:
         bounds<>: [-10.0, 0.0]
+    stop_line_search_distance:
+      type: double
+      default_value: 5.0
+      description: A stop is labeled stop_line when a map stop line lies within this distance ahead of or behind the vehicle front at the stop position [m]
+      read_only: false
+      validation:
+        bounds<>: [0.0, 50.0]
   use_akima_spline_interpolation:
     type: bool
     default_value: false
