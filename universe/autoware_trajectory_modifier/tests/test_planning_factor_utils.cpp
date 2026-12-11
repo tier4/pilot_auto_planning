@@ -15,7 +15,9 @@
 #include "autoware/trajectory_modifier/trajectory_modifier_utils/planning_factor_utils.hpp"
 
 #include <gtest/gtest.h>
+#include <lanelet2_core/LaneletMap.h>
 
+#include <cmath>
 #include <vector>
 
 namespace autoware::trajectory_modifier::utils::test
@@ -172,6 +174,86 @@ TEST_F(PlanningFactorUtilsTest, SingleStoppedPoint)
   ASSERT_TRUE(result.stop.has_value());
   EXPECT_DOUBLE_EQ(result.stop->ego_pose.position.x, 0.0);
   EXPECT_DOUBLE_EQ(result.stop->stop_pose.position.x, 0.0);
+}
+
+class StopLineNearbyTest : public ::testing::Test
+{
+protected:
+  static constexpr double stop_line_x = 10.0;
+  static constexpr double search_distance = 5.0;
+
+  void SetUp() override
+  {
+    map_.add(
+      make_line(stop_line_x, -2.0, stop_line_x, 2.0, lanelet::AttributeValueString::StopLine));
+  }
+
+  static lanelet::LineString3d make_line(
+    const double x0, const double y0, const double x1, const double y1, const char * type)
+  {
+    lanelet::LineString3d line(
+      lanelet::utils::getId(), {lanelet::Point3d(lanelet::utils::getId(), x0, y0, 0.0),
+                                lanelet::Point3d(lanelet::utils::getId(), x1, y1, 0.0)});
+    line.attributes()[lanelet::AttributeName::Type] = type;
+    return line;
+  }
+
+  static geometry_msgs::msg::Pose make_pose(const double x, const double y, const double yaw = 0.0)
+  {
+    geometry_msgs::msg::Pose pose;
+    pose.position.x = x;
+    pose.position.y = y;
+    pose.orientation.z = std::sin(yaw / 2.0);
+    pose.orientation.w = std::cos(yaw / 2.0);
+    return pose;
+  }
+
+  lanelet::LaneletMap map_;
+};
+
+TEST_F(StopLineNearbyTest, StopLineAheadWithinDistance)
+{
+  EXPECT_TRUE(is_stop_line_nearby(map_, make_pose(stop_line_x - 4.0, 0.0), search_distance));
+}
+
+TEST_F(StopLineNearbyTest, StopLineAheadBeyondDistance)
+{
+  EXPECT_FALSE(is_stop_line_nearby(map_, make_pose(stop_line_x - 6.0, 0.0), search_distance));
+}
+
+TEST_F(StopLineNearbyTest, StopLineBehindWithinDistance)
+{
+  EXPECT_TRUE(is_stop_line_nearby(map_, make_pose(stop_line_x + 2.0, 0.0), search_distance));
+}
+
+TEST_F(StopLineNearbyTest, StopLineBehindBeyondDistance)
+{
+  EXPECT_FALSE(is_stop_line_nearby(map_, make_pose(stop_line_x + 6.0, 0.0), search_distance));
+}
+
+TEST_F(StopLineNearbyTest, StopLineOfAnotherLane)
+{
+  EXPECT_FALSE(is_stop_line_nearby(map_, make_pose(stop_line_x - 2.0, 4.0), search_distance));
+}
+
+TEST_F(StopLineNearbyTest, SearchFollowsHeading)
+{
+  const double x = stop_line_x - 4.0;
+  EXPECT_TRUE(is_stop_line_nearby(map_, make_pose(x, -4.0, M_PI / 4.0), 6.0));
+  EXPECT_FALSE(is_stop_line_nearby(map_, make_pose(x, -4.0, 0.0), 6.0));
+}
+
+TEST_F(StopLineNearbyTest, IgnoresOtherLineTypes)
+{
+  lanelet::LaneletMap map;
+  map.add(make_line(stop_line_x, -2.0, stop_line_x, 2.0, "line_thin"));
+  EXPECT_FALSE(is_stop_line_nearby(map, make_pose(stop_line_x - 2.0, 0.0), search_distance));
+}
+
+TEST_F(StopLineNearbyTest, EmptyMap)
+{
+  const lanelet::LaneletMap map;
+  EXPECT_FALSE(is_stop_line_nearby(map, make_pose(stop_line_x - 2.0, 0.0), search_distance));
 }
 
 }  // namespace autoware::trajectory_modifier::utils::test
