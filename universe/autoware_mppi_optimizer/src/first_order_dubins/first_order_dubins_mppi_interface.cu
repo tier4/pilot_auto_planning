@@ -1214,7 +1214,8 @@ struct FirstOrderDubinsMppiInterface::Impl
     cp.num_timesteps_ = kMppiHorizon;
     cp.init_control_traj_ = u_nom;
     cp.dynamics_rollout_dim_ = dim3(32, 2, 1);
-    cp.cost_rollout_dim_ = dim3(80, 1, 1);
+    // One cost thread per timestep: kFlatCost needs x == num_timesteps_ and is skipped otherwise.
+    cp.cost_rollout_dim_ = dim3(kMppiHorizon, 1, 1);
     cp.seed_ = kRandomSeed;
     // Pass the finalized launch configuration into the constructor because it benchmarks the
     // rollout kernels before returning. Setting these dimensions afterward would benchmark the
