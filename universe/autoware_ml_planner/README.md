@@ -186,6 +186,8 @@ The route is given as `route_waypoints` (1 x 25 x 4): x, y, cos, sin of the rout
 - `ego_start` (default): at the ego's projection on the route.
 - `segment_start`: at the start of the route lane segment the ego is on (a lanelet piece of at most 40 m). While the selected segments stay the same, the waypoints do not depend on the ego position.
 
+Since major version 8 the model also takes `lateral_acceleration_limit` (1 x 1, m/s^2, not normalized): the upper bound of the ego lateral acceleration v^2 |kappa| the model plans under. The node fills it from the `lateral_acceleration_limit_mps2` parameter. Models are trained with limits drawn from [0.5, 2.0]; 2.0, the default, leaves the driving almost as recorded, and a smaller value makes the model slow down more in curves.
+
 - **Major version**
   Incremented when there are changes in the model **inputs/outputs or architecture**.
 

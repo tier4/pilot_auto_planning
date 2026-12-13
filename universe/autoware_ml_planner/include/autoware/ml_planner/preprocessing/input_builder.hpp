@@ -96,6 +96,7 @@ struct InputBuilderParams
 {
   double traffic_light_group_msg_timeout_seconds{0.2};
   RouteType route_type{RouteType::EgoStart};
+  double lateral_acceleration_limit_mps2{2.0};
 };
 
 struct InputBuilderOutput

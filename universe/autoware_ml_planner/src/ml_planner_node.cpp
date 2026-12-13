@@ -183,6 +183,11 @@ void MLPlanner::set_up_params()
     }
     params_.route_type = *route_type;
   }
+  params_.lateral_acceleration_limit_mps2 =
+    this->declare_parameter<double>("lateral_acceleration_limit_mps2", 2.0);
+  if (params_.lateral_acceleration_limit_mps2 <= 0.0) {
+    throw std::invalid_argument("lateral_acceleration_limit_mps2 must be greater than zero");
+  }
   params_.batch_size = this->declare_parameter<int>("batch_size", 1);
   params_.noise_scale_list = this->declare_parameter<std::vector<double>>("noise_scale", {1.0});
 
@@ -368,6 +373,8 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
       requested_route_type = route_type_value;
     }
   }
+  update_param<double>(
+    parameters, "lateral_acceleration_limit_mps2", new_params.lateral_acceleration_limit_mps2);
   update_param<int>(parameters, "batch_size", new_params.batch_size);
   update_param<std::vector<double>>(parameters, "noise_scale", new_params.noise_scale_list);
 
@@ -524,6 +531,9 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   }
   if (new_params.traffic_light_group_msg_timeout_seconds < 0.0) {
     return failure("traffic_light_group_msg_timeout_seconds must be non-negative");
+  }
+  if (new_params.lateral_acceleration_limit_mps2 <= 0.0) {
+    return failure("lateral_acceleration_limit_mps2 must be greater than zero");
   }
   if (requested_route_type) {
     const auto route_type = preprocess::parse_route_type(*requested_route_type);

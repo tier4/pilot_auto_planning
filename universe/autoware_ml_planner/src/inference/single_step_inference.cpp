@@ -58,6 +58,8 @@ SingleStepInference::SingleStepInference(
   road_borders_d_ = autoware::cuda_utils::make_unique<float[]>(allocate(ROAD_BORDERS_SHAPE));
   goal_pose_d_ = autoware::cuda_utils::make_unique<float[]>(allocate(GOAL_POSE_SHAPE));
   ego_shape_d_ = autoware::cuda_utils::make_unique<float[]>(allocate(EGO_SHAPE_SHAPE));
+  lateral_acceleration_limit_d_ =
+    autoware::cuda_utils::make_unique<float[]>(allocate(LATERAL_ACCELERATION_LIMIT_SHAPE));
   turn_indicators_d_ = autoware::cuda_utils::make_unique<float[]>(allocate(TURN_INDICATORS_SHAPE));
   output_num_elements_ = allocate(OUTPUT_SHAPE);
   output_d_ = autoware::cuda_utils::make_unique<float[]>(output_num_elements_);
@@ -106,6 +108,7 @@ void SingleStepInference::load_engine(const std::string & model_path)
   add_input("road_borders", ROAD_BORDERS_SHAPE);
   add_input("goal_pose", GOAL_POSE_SHAPE);
   add_input("ego_shape", EGO_SHAPE_SHAPE);
+  add_input("lateral_acceleration_limit", LATERAL_ACCELERATION_LIMIT_SHAPE);
   add_input("turn_indicators", TURN_INDICATORS_SHAPE);
   network_io.emplace_back("trajectory", to_dynamic_dims(OUTPUT_SHAPE, batch_size_));
   network_io.emplace_back(
@@ -140,6 +143,9 @@ void SingleStepInference::bind_buffers()
   bind_input("road_borders", ROAD_BORDERS_SHAPE, road_borders_d_.get());
   bind_input("goal_pose", GOAL_POSE_SHAPE, goal_pose_d_.get());
   bind_input("ego_shape", EGO_SHAPE_SHAPE, ego_shape_d_.get());
+  bind_input(
+    "lateral_acceleration_limit", LATERAL_ACCELERATION_LIMIT_SHAPE,
+    lateral_acceleration_limit_d_.get());
   bind_input("turn_indicators", TURN_INDICATORS_SHAPE, turn_indicators_d_.get());
   network_trt_ptr_->setTensorAddress("trajectory", output_d_.get());
   network_trt_ptr_->setTensorAddress("turn_indicator_logits", turn_indicator_logits_d_.get());
@@ -166,6 +172,7 @@ void SingleStepInference::transfer_inputs_to_device(const preprocess::TensorMap 
   transfer("road_borders", road_borders_d_);
   transfer("goal_pose", goal_pose_d_);
   transfer("ego_shape", ego_shape_d_);
+  transfer("lateral_acceleration_limit", lateral_acceleration_limit_d_);
   transfer("turn_indicators", turn_indicators_d_);
 }
 

@@ -122,6 +122,12 @@ InputBuilderResult create_input_data_map(
     vehicle_spec.base_link_to_front, vehicle_spec.vehicle_length, vehicle_spec.vehicle_width,
     vehicle_spec.wheel_base);
 
+  // Ego driving conditions
+  input_data_map["lateral_acceleration_limit"] = xt::xarray<float>::from_shape(
+    {LATERAL_ACCELERATION_LIMIT_SHAPE.begin(), LATERAL_ACCELERATION_LIMIT_SHAPE.end()});
+  input_data_map["lateral_acceleration_limit"].fill(
+    static_cast<float>(params.lateral_acceleration_limit_mps2));
+
   input_data_map["turn_indicators"] = create_turn_indicators(
     frame_inputs.turn_indicators_history, frame_inputs.frame_time, INPUT_T_WITH_CURRENT,
     constants::PREDICTION_TIME_STEP_S);

@@ -304,7 +304,8 @@ preprocess::TensorMapResult MLPlannerCore::create_input_data(
   }
 
   const preprocess::InputBuilderParams builder_params{
-    params_.traffic_light_group_msg_timeout_seconds, params_.route_type};
+    params_.traffic_light_group_msg_timeout_seconds, params_.route_type,
+    params_.lateral_acceleration_limit_mps2};
   auto single_input_result = preprocess::create_input_data_map(
     frame_inputs, *lane_segment_context_, vehicle_spec_, builder_params);
   if (!single_input_result) {

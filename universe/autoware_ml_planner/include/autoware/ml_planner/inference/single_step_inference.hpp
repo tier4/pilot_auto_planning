@@ -65,6 +65,7 @@ private:
   autoware::cuda_utils::CudaUniquePtr<float[]> road_borders_d_;
   autoware::cuda_utils::CudaUniquePtr<float[]> goal_pose_d_;
   autoware::cuda_utils::CudaUniquePtr<float[]> ego_shape_d_;
+  autoware::cuda_utils::CudaUniquePtr<float[]> lateral_acceleration_limit_d_;
   autoware::cuda_utils::CudaUniquePtr<float[]> turn_indicators_d_;
   autoware::cuda_utils::CudaUniquePtr<float[]> output_d_;
   autoware::cuda_utils::CudaUniquePtrHost<float[]> output_pinned_;

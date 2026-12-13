@@ -73,6 +73,12 @@
           "enum": ["ego_start", "segment_start"],
           "description": "Start of route_waypoints: the ego projection on the route (ego_start) or the start of the ego's route segment (segment_start). Must match the model."
         },
+        "lateral_acceleration_limit_mps2": {
+          "type": "number",
+          "default": 2.0,
+          "exclusiveMinimum": 0,
+          "description": "Model input lateral_acceleration_limit: upper bound of the ego lateral acceleration v^2 |kappa| the model plans under [m/s^2]. Models are trained on [0.5, 2.0]; 2.0 keeps the recorded driving."
+        },
         "build_only": {
           "type": "boolean",
           "default": false,
@@ -426,6 +432,7 @@
         "planning_frequency_hz",
         "traffic_light_group_msg_timeout_seconds",
         "route_type",
+        "lateral_acceleration_limit_mps2",
         "batch_size",
         "noise_scale",
         "planning_factor",

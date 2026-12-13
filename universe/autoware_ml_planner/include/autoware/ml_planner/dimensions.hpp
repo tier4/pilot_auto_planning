@@ -32,7 +32,7 @@ inline constexpr int64_t MAX_NUM_AGENTS = MAX_NUM_NEIGHBORS + 1;  // Including e
 inline constexpr int64_t HIDDEN_DIM = 256;
 inline constexpr int64_t ENCODING_TOKEN_NUM =
   MAX_NUM_NEIGHBORS + NUM_SEGMENTS_IN_LANE + NUM_SEGMENTS_IN_ROUTE + NUM_INTERSECTION_AREAS +
-  NUM_STOP_LINES + NUM_ROAD_BORDERS + 3;  // goal_pose, ego_shape, ego_history
+  NUM_STOP_LINES + NUM_ROAD_BORDERS + 4;  // goal_pose, ego_shape, ego_conditions, ego_history
 inline constexpr int64_t POINTS_PER_SEGMENT = 20;
 inline constexpr int64_t POINTS_PER_INTERSECTION_AREA = 40;
 inline constexpr int64_t POINTS_PER_STOP_LINE = 2;
@@ -108,6 +108,10 @@ inline constexpr std::array<int64_t, 2> GOAL_POSE_SHAPE = {1, POSE_DIM};
 // ego_shape: [base_link_to_front, vehicle_length, vehicle_width, wheel_base]
 inline constexpr int64_t EGO_SHAPE_DIM = 4;
 inline constexpr std::array<int64_t, 2> EGO_SHAPE_SHAPE = {1, EGO_SHAPE_DIM};
+// lateral_acceleration_limit: upper bound of the ego lateral acceleration v^2 |kappa| [m/s^2],
+// not normalized. The model slows down so that its trajectory stays under it.
+inline constexpr int64_t EGO_CONDITION_DIM = 1;
+inline constexpr std::array<int64_t, 2> LATERAL_ACCELERATION_LIMIT_SHAPE = {1, EGO_CONDITION_DIM};
 inline constexpr std::array<int64_t, 2> TURN_INDICATORS_SHAPE = {1, INPUT_T + 1};
 // Per-segment history of the associated traffic light state
 inline constexpr std::array<int64_t, 4> LANE_TRAFFIC_LIGHT_PAST_SHAPE = {

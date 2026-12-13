@@ -115,6 +115,7 @@ struct MLPlannerParams
   double planning_frequency_hz;
   double traffic_light_group_msg_timeout_seconds;
   preprocess::RouteType route_type{preprocess::RouteType::EgoStart};
+  double lateral_acceleration_limit_mps2{2.0};
   int batch_size;
   std::vector<double> noise_scale_list;
   optimization::TrajectoryOptimizationParams trajectory_optimization;
