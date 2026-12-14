@@ -48,6 +48,14 @@ DEFAULT_TERMINAL_WEIGHT_SCALE = 2.5
 DEFAULT_A_LAT_MAX_MPS2 = 3.0
 DEFAULT_WHEELBASE_M = 2.75
 
+# Slack penalties (L1 / L2) for the soft constraints.
+# "L" refers to the norm: L1 is the linear weight on |s| (zl/zu),
+# L2 is the quadratic weight on s^2 (Zl/Zu, applied as 0.5 * Z * s^2).
+SLACK_VELOCITY_L1 = 1.0e2
+SLACK_VELOCITY_L2 = 1.0e3
+SLACK_LAT_ACC_L1 = 1.0e2
+SLACK_LAT_ACC_L2 = 1.0e3
+
 SQP_MAX_ITER = 50
 SQP_TOL = 1e-4
 
@@ -124,6 +132,13 @@ def build_ocp(N=HORIZON_N, Tf=HORIZON_TF_S):
     ocp.constraints.lbx_e = np.array([model.v_min, -model.delta_max, model.a_min])
     ocp.constraints.ubx_e = np.array([model.v_max, model.delta_max, model.a_max])
 
+    # Soft velocity bound (entry 0 of idxbx). With acceleration as a state and bounded jerk,
+    # a braking initial state close to standstill (v0 < a0^2 / (2 * jerk_max)) cannot keep
+    # v >= 0, so a hard bound makes the QP infeasible (ACADOS_QP_FAILURE). The slack keeps
+    # every QP feasible; the C++ side clamps the small undershoot before publishing.
+    ocp.constraints.idxsbx = np.array([0])
+    ocp.constraints.idxsbx_e = np.array([0])
+
     # Initial state equality constraint (stage-0 lbx == ubx, set per solve)
     ocp.constraints.x0 = np.zeros(nx)
 
@@ -132,10 +147,18 @@ def build_ocp(N=HORIZON_N, Tf=HORIZON_TF_S):
     ocp.constraints.lh = np.array([-DEFAULT_A_LAT_MAX_MPS2])
     ocp.constraints.uh = np.array([DEFAULT_A_LAT_MAX_MPS2])
     ocp.constraints.idxsh = np.array([0])
-    ocp.cost.zl = np.array([1.0e2])
-    ocp.cost.zu = np.array([1.0e2])
-    ocp.cost.Zl = np.array([1.0e3])
-    ocp.cost.Zu = np.array([1.0e3])
+
+    # Slack penalties, ordered [velocity (sbx), lateral acceleration (sh)] on stages 1..N-1
+    # and [velocity] on the terminal stage. The linear term makes the penalty exact: the
+    # slack stays zero whenever the hard-bounded problem is feasible.
+    ocp.cost.zl = np.array([SLACK_VELOCITY_L1, SLACK_LAT_ACC_L1])
+    ocp.cost.zu = np.array([SLACK_VELOCITY_L1, SLACK_LAT_ACC_L1])
+    ocp.cost.Zl = np.array([SLACK_VELOCITY_L2, SLACK_LAT_ACC_L2])
+    ocp.cost.Zu = np.array([SLACK_VELOCITY_L2, SLACK_LAT_ACC_L2])
+    ocp.cost.zl_e = np.array([SLACK_VELOCITY_L1])
+    ocp.cost.zu_e = np.array([SLACK_VELOCITY_L1])
+    ocp.cost.Zl_e = np.array([SLACK_VELOCITY_L2])
+    ocp.cost.Zu_e = np.array([SLACK_VELOCITY_L2])
 
     ocp.parameter_values = np.array([DEFAULT_WHEELBASE_M])
 

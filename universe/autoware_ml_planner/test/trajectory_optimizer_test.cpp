@@ -126,6 +126,140 @@ TEST_F(TrajectoryOptimizerTest, OptimizesNoisyTrajectory)
   }
 }
 
+// The braking tests below start close to standstill. With a hard v >= 0 bound these states
+// are infeasible (v0 < a0^2 / (2 * max_jerk)) and acados returned ACADOS_QP_FAILURE; the soft
+// velocity bound must keep them solvable, and the output must never move backward.
+
+TEST_F(TrajectoryOptimizerTest, SolvesBrakingToStandstillWhileRollingWithFirmBraking)
+{
+  // Still rolling with firm braking (from a vehicle log).
+  // Arrange
+  constexpr double v0 = 0.26;
+  constexpr double a0 = -2.21;
+  TrajectoryOptimizationParams params;
+  params.enable = true;
+  TrajectoryOptimizer optimizer(params, vehicle_info_, 1);
+  odometry_.twist.twist.linear.x = v0;
+  const auto raw = make_straight_trajectory(0.0, 0.0);  // stop at the current position
+
+  // Act
+  const auto result = optimizer.optimize(raw, odometry_, 0.0, a0, 0);
+
+  // Assert: solved, never backward in velocity or position.
+  ASSERT_TRUE(result.optimized) << "acados status: " << result.solver_status;
+  ASSERT_EQ(result.trajectory.points.size(), opt_horizon);
+  double previous_x = 0.0;
+  for (const auto & point : result.trajectory.points) {
+    EXPECT_GE(point.longitudinal_velocity_mps, params.min_velocity_mps);
+    EXPECT_GE(point.pose.position.x, previous_x - 1e-6);
+    previous_x = point.pose.position.x;
+  }
+}
+
+TEST_F(TrajectoryOptimizerTest, SolvesBrakingToStandstillWhileRollingSlowly)
+{
+  // Rolling slowly with firm braking, one cycle later (from a vehicle log).
+  // Arrange
+  constexpr double v0 = 0.14;
+  constexpr double a0 = -2.13;
+  TrajectoryOptimizationParams params;
+  params.enable = true;
+  TrajectoryOptimizer optimizer(params, vehicle_info_, 1);
+  odometry_.twist.twist.linear.x = v0;
+  const auto raw = make_straight_trajectory(0.0, 0.0);  // stop at the current position
+
+  // Act
+  const auto result = optimizer.optimize(raw, odometry_, 0.0, a0, 0);
+
+  // Assert: solved, never backward in velocity or position.
+  ASSERT_TRUE(result.optimized) << "acados status: " << result.solver_status;
+  ASSERT_EQ(result.trajectory.points.size(), opt_horizon);
+  double previous_x = 0.0;
+  for (const auto & point : result.trajectory.points) {
+    EXPECT_GE(point.longitudinal_velocity_mps, params.min_velocity_mps);
+    EXPECT_GE(point.pose.position.x, previous_x - 1e-6);
+    previous_x = point.pose.position.x;
+  }
+}
+
+TEST_F(TrajectoryOptimizerTest, SolvesBrakingToStandstillWhenStoppedWithNegativeAcceleration)
+{
+  // Already stopped, but the acceleration estimate is still negative (from a vehicle log).
+  // Arrange
+  constexpr double v0 = 0.0;
+  constexpr double a0 = -1.55;
+  TrajectoryOptimizationParams params;
+  params.enable = true;
+  TrajectoryOptimizer optimizer(params, vehicle_info_, 1);
+  odometry_.twist.twist.linear.x = v0;
+  const auto raw = make_straight_trajectory(0.0, 0.0);  // stop at the current position
+
+  // Act
+  const auto result = optimizer.optimize(raw, odometry_, 0.0, a0, 0);
+
+  // Assert: solved, never backward in velocity or position.
+  ASSERT_TRUE(result.optimized) << "acados status: " << result.solver_status;
+  ASSERT_EQ(result.trajectory.points.size(), opt_horizon);
+  double previous_x = 0.0;
+  for (const auto & point : result.trajectory.points) {
+    EXPECT_GE(point.longitudinal_velocity_mps, params.min_velocity_mps);
+    EXPECT_GE(point.pose.position.x, previous_x - 1e-6);
+    previous_x = point.pose.position.x;
+  }
+}
+
+TEST_F(TrajectoryOptimizerTest, SolvesBrakingToStandstillWhenStoppedWithSmallNegativeAcceleration)
+{
+  // Already stopped, with a small negative acceleration estimate left (from a vehicle log).
+  // Arrange
+  constexpr double v0 = 0.0;
+  constexpr double a0 = -0.46;
+  TrajectoryOptimizationParams params;
+  params.enable = true;
+  TrajectoryOptimizer optimizer(params, vehicle_info_, 1);
+  odometry_.twist.twist.linear.x = v0;
+  const auto raw = make_straight_trajectory(0.0, 0.0);  // stop at the current position
+
+  // Act
+  const auto result = optimizer.optimize(raw, odometry_, 0.0, a0, 0);
+
+  // Assert: solved, never backward in velocity or position.
+  ASSERT_TRUE(result.optimized) << "acados status: " << result.solver_status;
+  ASSERT_EQ(result.trajectory.points.size(), opt_horizon);
+  double previous_x = 0.0;
+  for (const auto & point : result.trajectory.points) {
+    EXPECT_GE(point.longitudinal_velocity_mps, params.min_velocity_mps);
+    EXPECT_GE(point.pose.position.x, previous_x - 1e-6);
+    previous_x = point.pose.position.x;
+  }
+}
+
+TEST_F(TrajectoryOptimizerTest, SolvesBrakingToStandstillAtAccelerationLimit)
+{
+  // Hardest braking allowed: deceleration at the acceleration limit.
+  // Arrange
+  constexpr double v0 = 1.0;
+  constexpr double a0 = -4.0;
+  TrajectoryOptimizationParams params;
+  params.enable = true;
+  TrajectoryOptimizer optimizer(params, vehicle_info_, 1);
+  odometry_.twist.twist.linear.x = v0;
+  const auto raw = make_straight_trajectory(0.0, 0.0);  // stop at the current position
+
+  // Act
+  const auto result = optimizer.optimize(raw, odometry_, 0.0, a0, 0);
+
+  // Assert: solved, never backward in velocity or position.
+  ASSERT_TRUE(result.optimized) << "acados status: " << result.solver_status;
+  ASSERT_EQ(result.trajectory.points.size(), opt_horizon);
+  double previous_x = 0.0;
+  for (const auto & point : result.trajectory.points) {
+    EXPECT_GE(point.longitudinal_velocity_mps, params.min_velocity_mps);
+    EXPECT_GE(point.pose.position.x, previous_x - 1e-6);
+    previous_x = point.pose.position.x;
+  }
+}
+
 TEST_F(TrajectoryOptimizerTest, StopsWhenSolveTimeBudgetIsExceeded)
 {
   // Arrange
@@ -137,7 +271,7 @@ TEST_F(TrajectoryOptimizerTest, StopsWhenSolveTimeBudgetIsExceeded)
   TrajectoryOptimizer optimizer(params, vehicle_info_, 1);
 
   // Act
-  const auto result = optimizer.optimize(make_noisy_trajectory(8.0, 0.15), odometry_, 0.0, 0);
+  const auto result = optimizer.optimize(make_noisy_trajectory(8.0, 0.15), odometry_, 0.0, 0.0, 0);
 
   // Assert
   EXPECT_FALSE(result.optimized);
@@ -153,7 +287,7 @@ TEST_F(TrajectoryOptimizerTest, ZeroSolveTimeBudgetDisablesTimeout)
   TrajectoryOptimizer optimizer(params, vehicle_info_, 1);
 
   // Act
-  const auto result = optimizer.optimize(make_noisy_trajectory(8.0, 0.15), odometry_, 0.0, 0);
+  const auto result = optimizer.optimize(make_noisy_trajectory(8.0, 0.15), odometry_, 0.0, 0.0, 0);
 
   // Assert
   ASSERT_TRUE(result.optimized) << "acados status: " << result.solver_status;
