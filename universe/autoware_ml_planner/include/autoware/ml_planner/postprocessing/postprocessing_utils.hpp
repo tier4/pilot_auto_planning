@@ -15,6 +15,7 @@
 #ifndef AUTOWARE__ML_PLANNER__POSTPROCESSING__POSTPROCESSING_UTILS_HPP_
 #define AUTOWARE__ML_PLANNER__POSTPROCESSING__POSTPROCESSING_UTILS_HPP_
 
+#include "autoware/ml_planner/dimensions.hpp"
 #include "autoware/ml_planner/preprocessing/items/agent.hpp"
 
 #include <Eigen/Dense>
@@ -30,6 +31,7 @@
 
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -51,12 +53,18 @@ using unique_identifier_msgs::msg::UUID;
  *
  * @param prediction The raw tensor prediction output (x, y, cos(yaw), sin(yaw) for each timestep).
  * @param transform_ego_to_map The transformation matrix from ego to map coordinates.
- * @return A 3D vector structure: [batch][agent][timestep] -> Eigen::Matrix4d (4x4 pose matrix).
+ * @param num_used_agents Only agents [0, num_used_agents) of each batch are parsed and returned
+ * (ego is 0, the selected neighbors follow).
+ * @return A 3D vector structure: [batch][agent < num_used_agents][timestep] -> Eigen::Matrix4d
+ * (4x4 pose matrix).
  */
 std::vector<std::vector<std::vector<Eigen::Matrix4d>>> parse_predictions(
-  const std::vector<float> & prediction, const Eigen::Matrix4d & transform_ego_to_map);
+  const std::vector<float> & prediction, const Eigen::Matrix4d & transform_ego_to_map,
+  int64_t num_used_agents = MAX_NUM_AGENTS);
 
-std::vector<float> denormalize_prediction(const std::vector<float> & prediction);
+/// Denormalizes agents [0, num_used_agents) of each batch; the other values are copied unchanged.
+std::vector<float> denormalize_prediction(
+  const std::vector<float> & prediction, int64_t num_used_agents = MAX_NUM_AGENTS);
 
 /**
  * @brief Creates PredictedObjects message from parsed agent poses.
