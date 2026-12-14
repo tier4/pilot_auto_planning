@@ -181,6 +181,13 @@ Each `lanes` point holds the left and right boundary points (4 values), without 
 
 The route is given as `route_waypoints` (1 x 25 x 4): x, y, cos, sin of the route direction at points 5 m apart along the centerlines of the route lanelets, starting at the point the `route_type` parameter gives, with points beyond the end of the route set to zero. It replaces `route_lanes`, `route_lane_types`, `route_lanes_speed_limit`, `route_traffic_light_past` and `route_traffic_light_future`, so models that read those route lanelet inputs do not match this input.
 
+The traffic lights are given as one token per physical traffic light in the map box, nearest first:
+`traffic_lights` (1 x 64 x 5): x, y, cos, sin of the direction the light faces and a pedestrian flag;
+`traffic_light_past` (1 x 64 x 31 x 7) and `traffic_light_future` (1 x 64 x 80 x 7): green, amber, red or
+unknown circle, then the green left, up and right arrows. The future holds the current states, and an amber
+circle turns red 3 s after it started. They replace `lane_traffic_light_past` and
+`lane_traffic_light_future`, so models that read the lane traffic light inputs do not match this input.
+
 `route_type` selects where the first route waypoint lies, and must match the value the model was trained with:
 
 - `ego_start` (default): at the ego's projection on the route.

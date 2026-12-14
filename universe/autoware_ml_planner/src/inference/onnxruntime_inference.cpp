@@ -76,12 +76,9 @@ std::vector<int64_t> input_shape(const std::string & name, const size_t size)
   if (name == "lanes") return batched_shape(LANES_SHAPE, size);
   if (name == "lane_types") return batched_shape(LANE_TYPES_SHAPE, size);
   if (name == "lanes_speed_limit") return batched_shape(LANES_SPEED_LIMIT_SHAPE, size);
-  if (name == "lane_traffic_light_past") {
-    return batched_shape(LANE_TRAFFIC_LIGHT_PAST_SHAPE, size);
-  }
-  if (name == "lane_traffic_light_future") {
-    return batched_shape(LANE_TRAFFIC_LIGHT_FUTURE_SHAPE, size);
-  }
+  if (name == "traffic_lights") return batched_shape(TRAFFIC_LIGHTS_SHAPE, size);
+  if (name == "traffic_light_past") return batched_shape(TRAFFIC_LIGHT_PAST_SHAPE, size);
+  if (name == "traffic_light_future") return batched_shape(TRAFFIC_LIGHT_FUTURE_SHAPE, size);
   if (name == "route_waypoints") return batched_shape(ROUTE_WAYPOINTS_SHAPE, size);
   if (name == "intersection_area") return batched_shape(INTERSECTION_AREA_SHAPE, size);
   if (name == "stop_lines") return batched_shape(STOP_LINES_SHAPE, size);
@@ -104,8 +101,9 @@ std::unordered_map<std::string, std::vector<float>> make_inputs(
     "lanes",
     "lane_types",
     "lanes_speed_limit",
-    "lane_traffic_light_past",
-    "lane_traffic_light_future",
+    "traffic_lights",
+    "traffic_light_past",
+    "traffic_light_future",
     "route_waypoints",
     "intersection_area",
     "stop_lines",

@@ -29,19 +29,15 @@ inline constexpr int64_t NUM_STOP_LINES = 30;
 inline constexpr int64_t NUM_ROAD_BORDERS = 30;
 inline constexpr int64_t MAX_NUM_NEIGHBORS = 320;
 inline constexpr int64_t MAX_NUM_AGENTS = MAX_NUM_NEIGHBORS + 1;  // Including ego
-inline constexpr int64_t HIDDEN_DIM = 256;
-inline constexpr int64_t ENCODING_TOKEN_NUM =
-  MAX_NUM_NEIGHBORS + NUM_SEGMENTS_IN_LANE + NUM_SEGMENTS_IN_ROUTE + NUM_INTERSECTION_AREAS +
-  NUM_STOP_LINES + NUM_ROAD_BORDERS + 3;  // goal_pose, ego_shape, ego_history
 inline constexpr int64_t POINTS_PER_SEGMENT = 20;
 inline constexpr int64_t POINTS_PER_INTERSECTION_AREA = 40;
 inline constexpr int64_t POINTS_PER_STOP_LINE = 2;
 inline constexpr int64_t POINTS_PER_ROAD_BORDER = 20;
-// Traffic light state encoding:
-// [GREEN, AMBER, RED, UNKNOWN/no-data, WHITE or no light, is-arrow flag]
-// The first five slots are a one-hot color encoding; the last slot is set
-// when the decisive element is an arrow (e.g. green arrow vs. green circle).
-inline constexpr int64_t TRAFFIC_LIGHT_ONE_HOT_DIM = 6;
+inline constexpr int64_t NUM_TRAFFIC_LIGHT_TOKENS = 64;
+// Token: x, y in the ego frame [m], cos, sin of the direction the light faces, pedestrian flag.
+inline constexpr int64_t TRAFFIC_LIGHT_TOKEN_DIM = 5;
+// green, amber, red, unknown circle (one-hot), then green left, up, right arrow
+inline constexpr int64_t TRAFFIC_LIGHT_STATE_DIM = 7;
 
 inline constexpr int64_t EGO_AGENT_PAST_IDX_X = 0;
 inline constexpr int64_t EGO_AGENT_PAST_IDX_Y = 1;
@@ -91,7 +87,6 @@ inline constexpr std::array<int64_t, 3> AGENT_LABEL_SHAPE = {1, MAX_NUM_NEIGHBOR
 inline constexpr std::array<int64_t, 4> LANES_SHAPE = {
   1, NUM_SEGMENTS_IN_LANE, POINTS_PER_SEGMENT, SEGMENT_POINT_DIM};
 inline constexpr std::array<int64_t, 3> LANE_TYPES_SHAPE = {1, NUM_SEGMENTS_IN_LANE, LANE_TYPE_DIM};
-inline constexpr std::array<int64_t, 3> LANES_HAS_SPEED_LIMIT_SHAPE = {1, NUM_SEGMENTS_IN_LANE, 1};
 inline constexpr std::array<int64_t, 3> LANES_SPEED_LIMIT_SHAPE = {1, NUM_SEGMENTS_IN_LANE, 1};
 // Route waypoints: x, y, cos, sin of the route direction at points ROUTE_WAYPOINT_SPACING_M apart
 // along the route from the start given by route_type. Points past the route end are zero.
@@ -109,11 +104,12 @@ inline constexpr std::array<int64_t, 2> GOAL_POSE_SHAPE = {1, POSE_DIM};
 inline constexpr int64_t EGO_SHAPE_DIM = 4;
 inline constexpr std::array<int64_t, 2> EGO_SHAPE_SHAPE = {1, EGO_SHAPE_DIM};
 inline constexpr std::array<int64_t, 2> TURN_INDICATORS_SHAPE = {1, INPUT_T + 1};
-// Per-segment history of the associated traffic light state
-inline constexpr std::array<int64_t, 4> LANE_TRAFFIC_LIGHT_PAST_SHAPE = {
-  1, NUM_SEGMENTS_IN_LANE, INPUT_T + 1, TRAFFIC_LIGHT_ONE_HOT_DIM};
-inline constexpr std::array<int64_t, 4> LANE_TRAFFIC_LIGHT_FUTURE_SHAPE = {
-  1, NUM_SEGMENTS_IN_LANE, OUTPUT_T, TRAFFIC_LIGHT_ONE_HOT_DIM};
+inline constexpr std::array<int64_t, 3> TRAFFIC_LIGHTS_SHAPE = {
+  1, NUM_TRAFFIC_LIGHT_TOKENS, TRAFFIC_LIGHT_TOKEN_DIM};
+inline constexpr std::array<int64_t, 4> TRAFFIC_LIGHT_PAST_SHAPE = {
+  1, NUM_TRAFFIC_LIGHT_TOKENS, INPUT_T + 1, TRAFFIC_LIGHT_STATE_DIM};
+inline constexpr std::array<int64_t, 4> TRAFFIC_LIGHT_FUTURE_SHAPE = {
+  1, NUM_TRAFFIC_LIGHT_TOKENS, OUTPUT_T, TRAFFIC_LIGHT_STATE_DIM};
 
 inline constexpr float POSITION_SCALE = 50.0F;
 inline constexpr float SPEED_SCALE = 15.0F;

@@ -88,13 +88,7 @@ struct LaneSegment
   LineType left_line_type;
   LineType right_line_type;
   std::optional<float> speed_limit_mps{std::nullopt};
-  int64_t turn_direction;
   int64_t traffic_light_id;
-
-  static constexpr int64_t TURN_DIRECTION_NONE = -1;
-  static constexpr int64_t TURN_DIRECTION_STRAIGHT = 0;
-  static constexpr int64_t TURN_DIRECTION_LEFT = 1;
-  static constexpr int64_t TURN_DIRECTION_RIGHT = 2;
 
   static constexpr int64_t TRAFFIC_LIGHT_ID_NONE = -1;
 
@@ -102,7 +96,7 @@ struct LaneSegment
     const int64_t id, const Polyline & centerline, const Polyline & left_boundary,
     const Polyline & right_boundary, const LanePoint & mean_point, const LineType left_line_type,
     const LineType right_line_type, const std::optional<float> speed_limit_mps,
-    const int64_t turn_direction, const int64_t traffic_light_id)
+    const int64_t traffic_light_id)
   : id(id),
     centerline(centerline),
     left_boundary(left_boundary),
@@ -111,7 +105,6 @@ struct LaneSegment
     left_line_type(left_line_type),
     right_line_type(right_line_type),
     speed_limit_mps(speed_limit_mps),
-    turn_direction(turn_direction),
     traffic_light_id(traffic_light_id)
   {
   }
@@ -229,16 +222,6 @@ public:
     const int64_t num_waypoints, const double spacing_m, const RouteType route_type) const;
 
   /**
-   * @brief Get (traffic light id, turn_direction) of the given lane segments.
-   *
-   * @param segment_indices Lane segment indices (as used for the lane tensor).
-   * @return One pair per index; traffic light id is
-   *         LaneSegment::TRAFFIC_LIGHT_ID_NONE for segments without a light.
-   */
-  std::vector<std::pair<lanelet::Id, int64_t>> get_traffic_light_ids(
-    const std::vector<int64_t> & segment_indices) const;
-
-  /**
    * @brief Get the first traffic light on the route from ego position forward.
    *
    * @param route The lanelet route.
@@ -273,27 +256,17 @@ public:
   xt::xarray<float> create_stop_line_tensor(const Eigen::Matrix4d & transform_matrix) const;
   xt::xarray<float> create_road_border_tensor(const Eigen::Matrix4d & transform_matrix) const;
 
+  /// Every physical traffic light of the map, for the traffic-light tokens.
+  const preprocess::TrafficLightTokenTable & traffic_light_token_table() const
+  {
+    return traffic_light_token_table_;
+  }
+
 private:
   const autoware::ml_planner::LaneletMap lanelet_map_;
   const std::map<lanelet::Id, std::vector<size_t>> lanelet_id_to_array_index_;
+  const preprocess::TrafficLightTokenTable traffic_light_token_table_;
 };
-
-/**
- * @brief Effective state of a traffic light group for a specific lane.
- */
-struct TrafficLightStatus
-{
-  uint8_t color{autoware_perception_msgs::msg::TrafficLightElement::UNKNOWN};
-  bool is_arrow{false};  ///< True when the decisive element is an arrow (not a circle).
-};
-
-/**
- * @brief Identify the effective light state of a traffic light group for a
- * lane with the given turn direction.
- */
-TrafficLightStatus identify_current_light_status(
-  const int64_t turn_direction,
-  const std::vector<autoware_perception_msgs::msg::TrafficLightElement> & traffic_light_elements);
 
 /**
  * @brief Place waypoints at equal spacing along a line.
