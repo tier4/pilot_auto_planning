@@ -4,6 +4,7 @@
   <name>autoware_trajectory_dummy_gate_rviz_plugin</name>
   <version>0.1.0</version>
   <description>RViz2 panel plugin to toggle the DiffusionPlanner override in autoware_trajectory_dummy_gate</description>
+  <maintainer email="hayate.sugahara@tier4.jp">Hayate Sugahara</maintainer>
   <maintainer email="takumi.odashima@tier4.jp">Takumi Odashima</maintainer>
 
   <license>Apache License 2.0</license>
