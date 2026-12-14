@@ -227,7 +227,8 @@ FirstOrderDubinsMppiCostParams get_first_order_dubins_mppi_cost_params(
     node.get_parameter(param_name(prefix, "obstacle_collision_margin_longitudinal_static"))
       .as_double());
   params.obstacle_collision_margin_lateral_dynamic = static_cast<float>(
-    node.get_parameter(param_name(prefix, "obstacle_collision_margin_lateral_dynamic")).as_double());
+    node.get_parameter(param_name(prefix, "obstacle_collision_margin_lateral_dynamic"))
+      .as_double());
   params.obstacle_collision_margin_longitudinal_dynamic = static_cast<float>(
     node.get_parameter(param_name(prefix, "obstacle_collision_margin_longitudinal_dynamic"))
       .as_double());
@@ -240,7 +241,8 @@ FirstOrderDubinsMppiCostParams get_first_order_dubins_mppi_cost_params(
   params.obstacle_safe_margin_lateral_dynamic = static_cast<float>(
     node.get_parameter(param_name(prefix, "obstacle_safe_margin_lateral_dynamic")).as_double());
   params.obstacle_safe_margin_longitudinal_dynamic = static_cast<float>(
-    node.get_parameter(param_name(prefix, "obstacle_safe_margin_longitudinal_dynamic")).as_double());
+    node.get_parameter(param_name(prefix, "obstacle_safe_margin_longitudinal_dynamic"))
+      .as_double());
   params.vegetation_collision_margin = static_cast<float>(
     node.get_parameter(param_name(prefix, "vegetation_collision_margin")).as_double());
   params.vegetation_safe_margin = static_cast<float>(

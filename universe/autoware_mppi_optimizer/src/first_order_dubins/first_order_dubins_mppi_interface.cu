@@ -2699,8 +2699,9 @@ void validateCostMarginsAndNoise(const FirstOrderDubinsMppiCostParams & p)
      {"steer_cmd_std_dev", p.steer_cmd_std_dev},
      {"nominal_curvature_min_chord_length_m", p.nominal_curvature_min_chord_length_m},
      {"nominal_curvature_fit_window_m", p.nominal_curvature_fit_window_m}});
-  const auto margin_pair_invalid = [](const float collision_lat, const float collision_lon,
-                                      const float safe_lat, const float safe_lon) {
+  const auto margin_pair_invalid = [](
+                                     const float collision_lat, const float collision_lon,
+                                     const float safe_lat, const float safe_lon) {
     return safe_lat < collision_lat ||
            mppi::cost::detail::resolveLongitudinalMargin(safe_lat, safe_lon) <
              mppi::cost::detail::resolveLongitudinalMargin(collision_lat, collision_lon);

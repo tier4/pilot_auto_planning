@@ -1099,7 +1099,8 @@ TEST_F(DistanceMapGpuTest, ObstacleCostmapIsTheTextureSliceTheRolloutsSample)
   // On the obstacle: soft violation saturates at 1, so stored clearance is 0 and barrier is full.
   const std::size_t on_obstacle = cellAt(costmap, obstacle_x, obstacle_y).first;
   EXPECT_NEAR(costmap.clearance_m[on_obstacle], 0.0F, 1.0E-5F);
-  EXPECT_NEAR(costmap.barrierCost(costmap.clearance_m[on_obstacle]), costmap.referenceCost(), 1.0E-4F);
+  EXPECT_NEAR(
+    costmap.barrierCost(costmap.clearance_m[on_obstacle]), costmap.referenceCost(), 1.0E-4F);
 
   const std::size_t beside = cellAt(costmap, 10.0F, 7.0F).first;
   EXPECT_NEAR(

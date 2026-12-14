@@ -154,31 +154,31 @@ void validate_cost_parameter_combinations(const trajectory_mppi_optimizer::Param
   if (params.max_iter < 1 || params.max_iter > kMaxMppiIterations) {
     throw std::invalid_argument("mppi_optimizer.max_iter must be in [1, 100]");
   }
-  const auto validate_obstacle_margin_pair =
-    [](
-      const char * class_name, const double collision_lat, const double collision_lon,
-      const double safe_lat, const double safe_lon) {
-      if (safe_lat < collision_lat) {
-        throw std::invalid_argument(
-          std::string("mppi_optimizer.obstacle_safe_margin_lateral_") + class_name +
-          " must be greater than or equal to mppi_optimizer.obstacle_collision_margin_lateral_" +
-          class_name);
-      }
-      if (!std::isfinite(collision_lon) || !std::isfinite(safe_lon)) {
-        throw std::invalid_argument(
-          std::string("mppi_optimizer.obstacle_{collision,safe}_margin_longitudinal_") +
-          class_name + " must be finite");
-      }
-      if (
-        resolve_longitudinal_margin(safe_lat, safe_lon) <
-        resolve_longitudinal_margin(collision_lat, collision_lon)) {
-        throw std::invalid_argument(
-          std::string("mppi_optimizer.obstacle_safe_margin_longitudinal_") + class_name +
-          " must be greater than or equal to "
-          "mppi_optimizer.obstacle_collision_margin_longitudinal_" +
-          class_name + " (a negative value inherits the lateral margin)");
-      }
-    };
+  const auto validate_obstacle_margin_pair = [](
+                                               const char * class_name, const double collision_lat,
+                                               const double collision_lon, const double safe_lat,
+                                               const double safe_lon) {
+    if (safe_lat < collision_lat) {
+      throw std::invalid_argument(
+        std::string("mppi_optimizer.obstacle_safe_margin_lateral_") + class_name +
+        " must be greater than or equal to mppi_optimizer.obstacle_collision_margin_lateral_" +
+        class_name);
+    }
+    if (!std::isfinite(collision_lon) || !std::isfinite(safe_lon)) {
+      throw std::invalid_argument(
+        std::string("mppi_optimizer.obstacle_{collision,safe}_margin_longitudinal_") + class_name +
+        " must be finite");
+    }
+    if (
+      resolve_longitudinal_margin(safe_lat, safe_lon) <
+      resolve_longitudinal_margin(collision_lat, collision_lon)) {
+      throw std::invalid_argument(
+        std::string("mppi_optimizer.obstacle_safe_margin_longitudinal_") + class_name +
+        " must be greater than or equal to "
+        "mppi_optimizer.obstacle_collision_margin_longitudinal_" +
+        class_name + " (a negative value inherits the lateral margin)");
+    }
+  };
   validate_obstacle_margin_pair(
     "static", params.obstacle_collision_margin_lateral_static,
     params.obstacle_collision_margin_longitudinal_static,

@@ -230,7 +230,8 @@ TEST(ExactCollisionEligibility, InflatedCornerContactBeyondOldThresholdIsRejecte
   const float yaw[] = {0.0F, 0.0F}, half[] = {0.005F, 0.005F};
   cost->setOrientedBoxObstacles(x + 1, y + 1, yaw + 1, half + 1, half + 1, 1);
   cost->setRoadBorderSegments({Segment{4.48F, 1.49F, 4.49F, 1.48F}});
-  ASSERT_GT(cost->distanceToClosestObstacle(0, 0, 0, 0), params.obstacle_collision_margin_lateral_static);
+  ASSERT_GT(
+    cost->distanceToClosestObstacle(0, 0, 0, 0), params.obstacle_collision_margin_lateral_static);
   ASSERT_GT(cost->distanceToRoadBorder(0, 0, 0), params.road_border_collision_margin);
   float drivable, obstacle, road;
   bool unsafe = false;

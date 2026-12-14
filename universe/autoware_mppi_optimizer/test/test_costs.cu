@@ -425,7 +425,8 @@ TEST_F(CostEvaluation, GeometryClearanceSweeps)
             clearance <= 0.0F ? 1.0F : (clearance >= 1.0F ? 0.0F : 1.0F - clearance);
           want = w * soft * soft;
         } else {
-          // Road clearance clamps at contact; corner clearance is unsigned point-to-segment distance.
+          // Road clearance clamps at contact; corner clearance is unsigned point-to-segment
+          // distance.
           const float effective = kind == 1   ? std::max(0.0F, clearance)
                                   : kind == 3 ? std::abs(clearance)
                                               : clearance;

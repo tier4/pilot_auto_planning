@@ -345,7 +345,8 @@ void validate_geometry(
   if (
     !std::isfinite(vehicle.ego_length) || vehicle.ego_length <= 0.0F ||
     !std::isfinite(vehicle.ego_width) || vehicle.ego_width <= 0.0F ||
-    !std::isfinite(vehicle.ego_axle_to_box_center) || !valid_obstacle_margin(static_obstacle_margin) ||
+    !std::isfinite(vehicle.ego_axle_to_box_center) ||
+    !valid_obstacle_margin(static_obstacle_margin) ||
     !valid_obstacle_margin(dynamic_obstacle_margin) || !std::isfinite(border_margin) ||
     border_margin < 0.0F) {
     throw std::invalid_argument("MPPI input collision gate received invalid vehicle geometry");

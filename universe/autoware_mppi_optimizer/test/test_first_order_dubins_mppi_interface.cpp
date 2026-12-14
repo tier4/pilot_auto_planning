@@ -189,8 +189,10 @@ TEST(FirstOrderDubinsMppiInterface, RejectsUnsafeCostParametersBeforeCudaSetup)
   EXPECT_THROW(validateFirstOrderDubinsMppiCostParams(params), std::invalid_argument);
 
   params = {};
-  params.obstacle_safe_margin_lateral_static = params.obstacle_collision_margin_lateral_static - 0.1F;
-  params.obstacle_safe_margin_lateral_dynamic = params.obstacle_collision_margin_lateral_static - 0.1F;
+  params.obstacle_safe_margin_lateral_static =
+    params.obstacle_collision_margin_lateral_static - 0.1F;
+  params.obstacle_safe_margin_lateral_dynamic =
+    params.obstacle_collision_margin_lateral_static - 0.1F;
   EXPECT_THROW(validateFirstOrderDubinsMppiCostParams(params), std::invalid_argument);
 
   params = {};
