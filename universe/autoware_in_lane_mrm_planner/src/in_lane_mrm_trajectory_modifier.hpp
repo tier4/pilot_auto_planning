@@ -22,20 +22,34 @@
 #include <autoware/agnocast_wrapper/node.hpp>
 #include <rclcpp/rclcpp.hpp>
 
+#include <optional>
+#include <string>
+
 namespace autoware::in_lane_mrm_planner
 {
 
+// Stop points inserted by apply(), as arc lengths from the trajectory start [m].
+struct ModifierStopPoints
+{
+  std::optional<double> obstacle_stop;
+  std::optional<double> road_border_stop;
+};
+
+// Obstacle stop and road border stop of one candidate trajectory. The trajectory selector keeps one
+// instance per candidate, because the obstacle stop keeps hysteresis state.
 class InLaneMrmTrajectoryModifier
 {
 public:
+  /// `debug_ns` separates the debug topics of the candidates (see MrmObstacleStopPlanner).
   void initialize(
     autoware::agnocast_wrapper::Node * node, const VehicleInfo & vehicle_info,
-    const Params & params);
+    const Params & params, const std::string & debug_ns = "");
   void update_params(const Params & params);
   void set_objects(const PredictedObjects & objects);
   void set_lanelet_map(const lanelet::LaneletMapPtr & lanelet_map_ptr);
-  void apply(
+  ModifierStopPoints apply(
     TrajectoryPoints & points, const Odometry & odom, const AccelWithCovarianceStamped & accel);
+  /// Publishes the stop reasons of the last apply(). Call it only for the selected candidate.
   void publish_planning_factor();
   /// Re-publish the stop reasons of the latched trajectory (see MrmRoadBorderStopPlanner).
   void publish_latched(const TrajectoryPoints & latched_points, const Odometry & odom);

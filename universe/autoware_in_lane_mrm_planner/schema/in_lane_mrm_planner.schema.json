@@ -706,6 +706,24 @@
         "required": [],
         "additionalProperties": false
       },
+      "trajectory_selector": {
+        "type": "object",
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "description": "Candidate trajectories to plan, in priority order (first is highest). lane_center returns to the centerline of the preferred lane, keep_offset keeps the lateral offset at the MRM start",
+            "items": {
+              "type": "string",
+              "enum": ["lane_center", "keep_offset"]
+            },
+            "minItems": 1,
+            "uniqueItems": true,
+            "default": ["lane_center", "keep_offset"]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
       "latch": {
         "type": "object",
         "properties": {

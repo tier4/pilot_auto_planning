@@ -130,5 +130,8 @@
       enable: true
       min_point_count: 3
 
+    trajectory_selector:
+      candidates: [lane_center, keep_offset] # priority order (first is highest)
+
     latch:
       use_latched_objects: true

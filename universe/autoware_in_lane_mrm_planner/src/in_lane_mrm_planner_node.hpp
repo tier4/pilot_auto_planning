@@ -23,7 +23,7 @@
 #include "predicted_objects_latcher.hpp"
 #include "stop_profile.hpp"
 #include "trajectory_latcher.hpp"
-#include "trajectory_selector_stub.hpp"
+#include "trajectory_selector.hpp"
 #include "trajectory_smoother.hpp"
 #include "trigger_edge_detector.hpp"
 #include "type_alias.hpp"
@@ -42,6 +42,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <vector>
 
 namespace autoware::in_lane_mrm_planner
 {
@@ -73,6 +75,13 @@ private:
     size_t sanitized_points{0};
     uint8_t requested_profile{InLaneStopTrigger::PROFILE_UNKNOWN};
     uint8_t latched_profile{InLaneStopTrigger::PROFILE_UNKNOWN};
+    // Trajectory selector (CandidateKind; 0 when none).
+    uint8_t selected_candidate{0};
+    uint8_t latched_candidate{0};
+    // Per CandidateKind (index to_index(kind)). can_stop: 1/0, or -1 when not planned this cycle.
+    std::array<float, kNumCandidateKinds> can_stop_with_target{-1.0F, -1.0F};
+    std::array<float, kNumCandidateKinds> required_deceleration{0.0F, 0.0F};
+    std::array<float, kNumCandidateKinds> max_lateral_acceleration{0.0F, 0.0F};
   };
 
   struct InputData
@@ -86,11 +95,16 @@ private:
   };
 
   void on_timer();
-  // Plans the path once and fills the velocity profile of every deceleration profile. Returns
-  // which profiles got a new validated candidate this cycle.
+  // Plans the candidate trajectories (trajectory_selector.candidates, or only `forced_kind`),
+  // selects one, and fills the velocity profile of every deceleration profile on the selected one.
+  // Returns which profiles got a new validated candidate this cycle.
   ProfileFlags plan_candidates(
     const Odometry & odom, const AccelWithCovarianceStamped & accel,
-    const PredictedObjects & live_objects, DebugStatus & status);
+    const PredictedObjects & live_objects, std::optional<CandidateKind> forced_kind,
+    DebugStatus & status);
+  InLaneMrmTrajectoryModifier & modifier(CandidateKind kind);
+  void log_latched(StopProfile profile);
+  void update_candidate_kinds();
   StopProfile resolve_requested_profile(const InLaneStopTrigger & trigger);
   InputData take_data();
   bool is_data_ready(const InputData & input_data) const;
@@ -105,10 +119,13 @@ private:
   std::unique_ptr<PathPlanner> path_planner_;
   std::unique_ptr<InLaneMrmTrajectoryPlanner> trajectory_planner_;
   TrajectorySmoother trajectory_smoother_;
-  InLaneMrmTrajectoryModifier trajectory_modifier_;
+  // One per CandidateKind (index to_index(kind)): the obstacle stop keeps hysteresis state.
+  std::array<InLaneMrmTrajectoryModifier, kNumCandidateKinds> trajectory_modifiers_;
   MrmStopVelocityPlanner velocity_planner_;
   InLaneMrmTrajectoryValidator trajectory_validator_;
-  TrajectorySelectorStub trajectory_selector_;
+  std::vector<CandidateKind> candidate_kinds_;
+  SelectedCandidateTracker candidate_tracker_;
+  std::optional<CandidateKind> last_selected_kind_;
   TrajectoryLatcher trajectory_latcher_;
   PredictedObjectsLatcher objects_latcher_;
   TriggerEdgeDetector trigger_edge_detector_;

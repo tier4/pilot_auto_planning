@@ -14,7 +14,6 @@
 
 #include "predicted_objects_latcher.hpp"
 #include "trajectory_latcher.hpp"
-#include "trajectory_selector_stub.hpp"
 #include "trigger_edge_detector.hpp"
 
 #include <gtest/gtest.h>
@@ -88,14 +87,6 @@ TEST(TrajectoryLatcherTest, IgnoresEmptyCandidate)
   latcher.update_candidate(StopProfile::MODERATE, empty);
   ASSERT_TRUE(latcher.output().has_value());
   EXPECT_FLOAT_EQ(latcher.output()->points.front().longitudinal_velocity_mps, 2.0F);
-}
-
-TEST(TrajectorySelectorStubTest, PassesThroughTrajectory)
-{
-  const TrajectorySelectorStub selector;
-  const auto input = make_trajectory(6.0F);
-  const auto output = selector.select(input);
-  EXPECT_FLOAT_EQ(output.points.front().longitudinal_velocity_mps, 6.0F);
 }
 
 TEST(TriggerEdgeDetectorTest, DetectsRisingAndFallingEdges)

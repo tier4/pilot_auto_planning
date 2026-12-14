@@ -19,6 +19,9 @@
 
 #include <tf2/utils.h>
 
+#include <utility>
+#include <vector>
+
 namespace autoware::in_lane_mrm_planner
 {
 
@@ -62,7 +65,8 @@ TrajectoryShiftParams InLaneMrmTrajectoryPlanner::make_shift_params() const
   return shift_params;
 }
 
-std::optional<Trajectory> InLaneMrmTrajectoryPlanner::plan(const Odometry & odom) const
+std::optional<std::vector<InLaneMrmTrajectoryPlanner::Candidate>> InLaneMrmTrajectoryPlanner::plan(
+  const Odometry & odom, const std::vector<CandidateKind> & kinds) const
 {
   const auto & pose = odom.pose.pose;
   const double ego_velocity = odom.twist.twist.linear.x;
@@ -72,13 +76,19 @@ std::optional<Trajectory> InLaneMrmTrajectoryPlanner::plan(const Odometry & odom
     return std::nullopt;
   }
 
-  const double lateral_offset = compute_lateral_offset(*centerline_opt, pose);
-  const auto offset_path = apply_lateral_offset(*centerline_opt, lateral_offset);
-
-  auto trajectory = path_planner_.convert_path_to_trajectory(
-    offset_path, params_.path_planning.output.delta_arc_length);
-  trajectory.header = centerline_opt->header;
-  return trajectory;
+  std::vector<Candidate> candidates;
+  candidates.reserve(kinds.size());
+  for (const auto kind : kinds) {
+    const auto path =
+      kind == CandidateKind::KEEP_OFFSET
+        ? apply_lateral_offset(*centerline_opt, compute_lateral_offset(*centerline_opt, pose))
+        : *centerline_opt;
+    auto trajectory =
+      path_planner_.convert_path_to_trajectory(path, params_.path_planning.output.delta_arc_length);
+    trajectory.header = centerline_opt->header;
+    candidates.push_back(Candidate{kind, std::move(trajectory)});
+  }
+  return candidates;
 }
 
 Trajectory InLaneMrmTrajectoryPlanner::connect_to_ego(
