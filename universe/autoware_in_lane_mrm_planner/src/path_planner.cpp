@@ -1279,9 +1279,9 @@ double compute_connection_length(
   // Lower bounds from each deviation alone (the peak equals the limit at these lengths).
   const double L_d = v * std::sqrt(quintic_kappa_coeff * abs_d / a_lim);
   const double L_psi = yaw_only_accel_coeff * tan_psi * v2 / a_lim;
-  const double L_jd = std::cbrt(offset_only_jerk_coeff * abs_d * v3 / j_lim);
-  const double L_jpsi = std::sqrt(yaw_only_jerk_coeff * tan_psi * v3 / j_lim);
-  double L = std::max({params.minimum_shift_distance, L_d, L_psi, L_jd, L_jpsi});
+  const double L_jerk_d = std::cbrt(offset_only_jerk_coeff * abs_d * v3 / j_lim);
+  const double L_jerk_psi = std::sqrt(yaw_only_jerk_coeff * tan_psi * v3 / j_lim);
+  double L = std::max({params.minimum_shift_distance, L_d, L_psi, L_jerk_d, L_jerk_psi});
   if (L >= max_length) {
     return max_length;
   }

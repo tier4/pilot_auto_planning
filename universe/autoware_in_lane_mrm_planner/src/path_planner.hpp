@@ -99,11 +99,11 @@ struct ConnectionStart
 
 // Connection length of the quintic from ego to the reference trajectory (Phase3 step A).
 // Starts from the largest of minimum_shift_distance and the four single-deviation bounds
-// (L_d, L_psi, L_jd, L_jpsi), then extends in fixed steps until the peak lateral acceleration
-// v^2 |y''| and the peak lateral jerk v^3 |y'''| of the quintic fit within the limits. The result
-// is capped by maximum_shift_distance. The lateral acceleration limit is max(lateral_accel_limit,
-// v^2 |kappa0|), because the start value cannot be changed by the length. velocity is the speed
-// used for the limits (already clamped to min_speed_for_curvature).
+// (L_d, L_psi, L_jerk_d, L_jerk_psi), then extends in fixed steps until the peak lateral
+// acceleration v^2 |y''| and the peak lateral jerk v^3 |y'''| of the quintic fit within the limits.
+// The result is capped by maximum_shift_distance. The lateral acceleration limit is
+// max(lateral_accel_limit, v^2 |kappa0|), because the start value cannot be changed by the length.
+// velocity is the speed used for the limits (already clamped to min_speed_for_curvature).
 double compute_connection_length(
   const ConnectionStart & start, double velocity, const TrajectoryShiftParams & params);
 
