@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace autoware::ml_planner::test
@@ -140,6 +141,18 @@ TEST(CurrentLanePathTest, TrackTableWithWrongRowsIsRefused)
   const xt::xarray<double> broken_count = {
     {1.5, 1.0}, {1.0, 0.0}, {0.0, 0.0}, {0.0, 7.0}, {0.0, -1.0}};
   EXPECT_THROW(unpack_lane_track_table(broken_count), std::invalid_argument);
+}
+
+TEST(CurrentLanePathTest, MissingTrackFileStopsWithItsPath)
+{
+  const std::string file = "/no_such_folder/current_lane_tracks.npy";
+  std::string message;
+  try {
+    const LaneTracks tracks(file);
+  } catch (const std::runtime_error & error) {
+    message = error.what();
+  }
+  EXPECT_NE(message.find(file), std::string::npos) << message;
 }
 
 TEST(CurrentLanePathTest, TrackPointWithoutAPositionOrWholeDriveIsRefused)

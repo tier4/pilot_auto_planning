@@ -223,6 +223,13 @@ public:
   bool is_map_loaded() const { return lane_segment_context_ != nullptr; }
 
   /**
+   * @brief Number of stored track points of earlier drives for the current-lane path.
+   *
+   * @return 0 when no track file is given
+   */
+  size_t lane_track_points() const { return lane_tracks_.size(); }
+
+  /**
    * @brief Run inference on the input data.
    *
    * @param input_data_map Input data for inference

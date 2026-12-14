@@ -63,7 +63,11 @@ xt::xarray<double> load_track_file(const std::string & file)
   if (file.empty()) {
     return xt::zeros<double>({size_t{0}, track_columns});
   }
-  return unpack_lane_track_table(xt::load_npy<double>(file));
+  try {
+    return unpack_lane_track_table(xt::load_npy<double>(file));
+  } catch (const std::exception & error) {
+    throw std::runtime_error("current_lane_tracks_file '" + file + "': " + error.what());
+  }
 }
 
 // A count or row number of the track table: a whole number from low to below high

@@ -105,6 +105,15 @@ MLPlanner::MLPlanner(const rclcpp::NodeOptions & options)
 
   // Create core instance
   core_ = std::make_unique<MLPlannerCore>(params_, vehicle_info_);
+  if (params_.current_lane_tracks_file.empty()) {
+    RCLCPP_INFO(
+      get_logger(),
+      "current_lane_tracks_file is empty: the route subgoal comes from the route waypoints");
+  } else {
+    RCLCPP_INFO_STREAM(
+      get_logger(), "Loaded " << core_->lane_track_points() << " current-lane track points from "
+                              << params_.current_lane_tracks_file);
+  }
 
   planning_factor_interface_ =
     std::make_unique<autoware::planning_factor_interface::PlanningFactorInterface>(
