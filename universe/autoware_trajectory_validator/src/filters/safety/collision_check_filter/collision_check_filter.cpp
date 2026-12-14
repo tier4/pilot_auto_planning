@@ -117,6 +117,42 @@ std::vector<MetricReport> CollisionCheckFilter::generate_metric_reports(
   return reports;
 }
 
+bool CollisionCheckFilter::is_road_following(
+  const CandidateTrajectory & candidate_trajectory, const FilterContext & context)
+{
+  // The turn signal rule keeps the ego priority only with DISABLE.
+  if (road_following_params_.ego_priority_rule != EgoPriorityRule::ROAD_FOLLOWING) {
+    return candidate_trajectory.turn_indicators_command.command ==
+           autoware_vehicle_msgs::msg::TurnIndicatorsCommand::DISABLE;
+  }
+
+  // A failed build gives its reason only once, so this warning comes once for each route and map.
+  if (const auto updated =
+        road_following_checker_.update(context.route, context.lanelet_map, context.routing_graph);
+      !updated) {
+    RCLCPP_WARN(
+      rclcpp::get_logger("CollisionCheckFilter"), "road following checker: %s",
+      updated.error().c_str());
+  }
+  // is_feasible runs for each candidate, so add the chain markers only once per cycle.
+  const bool has_chain_markers = std::any_of(
+    debug_markers_.markers.begin(), debug_markers_.markers.end(),
+    [](const auto & marker) { return marker.ns == road_following::k_chain_polygon_marker_ns; });
+  if (!has_chain_markers) {
+    auto chain_markers = road_following::create_chain_markers(
+      road_following_checker_.chains(), rclcpp::Time(context.odometry->header.stamp));
+    std::move(
+      chain_markers.markers.begin(), chain_markers.markers.end(),
+      std::back_inserter(debug_markers_.markers));
+  }
+  // Not ego_trajectory_cache: its samples start at the predicted objects stamp and skip points
+  // with the same time.
+  return road_following_checker_.is_road_following(
+    road_following::build_road_following_trajectory_data(
+      candidate_trajectory, *vehicle_info_ptr_, road_following_params_.ego_footprint_margin),
+    road_following_params_);
+}
+
 CollisionCheckFilter::result_t CollisionCheckFilter::is_feasible(
   const CandidateTrajectory & candidate_trajectory, const FilterContext & context)
 {
@@ -145,35 +181,10 @@ CollisionCheckFilter::result_t CollisionCheckFilter::is_feasible(
   object_trajectory_cache_.update(
     rclcpp::Time(context.predicted_objects->header.stamp), global_params_.time_resolution);
 
-  // A failed build gives its reason only once, so this warning comes once for each route and map.
-  if (const auto updated =
-        road_following_checker_.update(context.route, context.lanelet_map, context.routing_graph);
-      !updated) {
-    RCLCPP_WARN(
-      rclcpp::get_logger("CollisionCheckFilter"), "road following checker: %s",
-      updated.error().c_str());
-  }
-  // is_feasible runs for each candidate, so add the chain markers only once per cycle.
-  const bool has_chain_markers = std::any_of(
-    debug_markers_.markers.begin(), debug_markers_.markers.end(),
-    [](const auto & marker) { return marker.ns == road_following::k_chain_polygon_marker_ns; });
-  if (!has_chain_markers) {
-    auto chain_markers = road_following::create_chain_markers(
-      road_following_checker_.chains(), rclcpp::Time(context.odometry->header.stamp));
-    std::move(
-      chain_markers.markers.begin(), chain_markers.markers.end(),
-      std::back_inserter(debug_markers_.markers));
-  }
-  // Not ego_trajectory_cache: its samples start at the predicted objects stamp and skip points
-  // with the same time.
-  const bool is_road_following = road_following_checker_.is_road_following(
-    road_following::build_road_following_trajectory_data(
-      candidate_trajectory, *vehicle_info_ptr_, road_following_params_.ego_footprint_margin),
-    road_following_params_);
   const auto drac_artifact = collision_timing_assessment::assess(
-    ego_trajectory_cache, object_trajectory_cache_, is_road_following, *context.odometry,
-    *context.predicted_objects, *context.lanelet_map, stop_tracker_, drac_param_map_,
-    global_params_);
+    ego_trajectory_cache, object_trajectory_cache_,
+    is_road_following(candidate_trajectory, context), *context.odometry, *context.predicted_objects,
+    *context.lanelet_map, stop_tracker_, drac_param_map_, global_params_);
   const auto rss_artifact = rss_deceleration::assess(ego_trajectory_cache, context, rss_param_map_);
 
   auto planning_factors = reporter::process_collision_artifacts(

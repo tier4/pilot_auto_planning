@@ -117,6 +117,7 @@
         error_threshold:
           ego_acceleration: -4.0
       road_following:
+        ego_priority_rule: turn_signal # turn_signal or road_following
         ego_footprint_margin:
           lateral: -0.1
           front: 0.0

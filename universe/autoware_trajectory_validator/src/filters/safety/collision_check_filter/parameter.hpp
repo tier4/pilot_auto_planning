@@ -381,8 +381,11 @@ struct RssParams
   ErrorThreshold error_threshold{};
 };
 
+enum class EgoPriorityRule { ROAD_FOLLOWING, TURN_SIGNAL };
+
 struct RoadFollowingParams
 {
+  EgoPriorityRule ego_priority_rule{EgoPriorityRule::TURN_SIGNAL};
   EgoFootprintMargin ego_footprint_margin{-0.1, 0.0, 0.0};
   double max_lateral_deviation{0.5};
   double max_heading_deviation{0.1};
@@ -399,6 +402,13 @@ struct RoadFollowingParams
     window_distance(params.window_distance),
     window_time(params.window_time)
   {
+    if (params.ego_priority_rule == "road_following") {
+      ego_priority_rule = EgoPriorityRule::ROAD_FOLLOWING;
+    } else if (params.ego_priority_rule != "turn_signal") {
+      throw std::invalid_argument(
+        "Unsupported road following ego_priority_rule: " + params.ego_priority_rule +
+        ". Supported values are road_following and turn_signal.");
+    }
   }
 };
 

@@ -504,6 +504,11 @@ validator:
           description: Ego acceleration threshold to determine RSS collision (m/s^2, negative)
           read_only: false
     road_following:
+      ego_priority_rule:
+        type: string
+        default_value: turn_signal
+        description: ego priority rule of the map based DRAC assessment (turn_signal or road_following)
+        read_only: false
       ego_footprint_margin:
         lateral:
           type: double

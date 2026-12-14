@@ -407,6 +407,12 @@
               "type": "object",
               "description": "Road following test that replaces the blinker test in the map based DRAC assessment.",
               "properties": {
+                "ego_priority_rule": {
+                  "type": "string",
+                  "enum": ["road_following", "turn_signal"],
+                  "description": "Ego priority rule of the map based DRAC assessment.",
+                  "default": "turn_signal"
+                },
                 "ego_footprint_margin": {
                   "$ref": "#/definitions/ego_footprint_margin"
                 },

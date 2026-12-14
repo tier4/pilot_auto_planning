@@ -52,6 +52,9 @@ private:
 
   std::vector<MetricReport> generate_metric_reports(
     const DracArtifact & drac_artifact, const RssArtifact & rss_artifact) const;
+
+  bool is_road_following(
+    const CandidateTrajectory & candidate_trajectory, const FilterContext & context);
 };
 
 }  // namespace autoware::trajectory_validator::plugin::safety
