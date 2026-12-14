@@ -30,7 +30,7 @@ universe/autoware_path_optimizer/** takamasa.horibe@tier4.jp takayuki.murooka@ti
 universe/autoware_path_smoother/** arjun.ram@tier4.jp maxime.clement@tier4.jp takayuki.murooka@tier4.jp
 universe/autoware_remaining_distance_time_calculator/** ahmed.ebrahim@leodrive.ai takumi.odashima@tier4.jp
 universe/autoware_rtc_interface/** fumiya.watanabe@tier4.jp taiki.yamada@tier4.jp takumi.odashima@tier4.jp
-universe/autoware_safety_planner/** hayate.sugahara@tier4.jp mamoru.sobue@tier4.jp takumi.odashima@tier4.jp
+universe/autoware_safety_planner/** hayate.sugahara@tier4.jp mamoru.sobue@tier4.jp takumi.odashima@tier4.jp yulin.li@tier4.jp
 universe/autoware_scenario_selector/** fumiya.watanabe@tier4.jp shumpei.wakabayashi@tier4.jp takamasa.horibe@tier4.jp takayuki.murooka@tier4.jp tomoya.kimura@tier4.jp
 universe/autoware_surround_obstacle_checker/** takumi.odashima@tier4.jp
 universe/autoware_trajectory_adapter/** daniel.sanchez@tier4.jp go.sakayori@tier4.jp shintaro.sakoda@tier4.jp yukihiro.saito@tier4.jp
