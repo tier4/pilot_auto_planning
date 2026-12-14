@@ -26,8 +26,10 @@
 namespace autoware::in_lane_mrm_planner
 {
 
-// Orchestrates Route Lane Resolver (PathPlanner) and MRM lateral-offset steps in one call:
-// plan_path → apply_lateral_offset → convert_path_to_trajectory → shift_trajectory_to_ego.
+// Orchestrates Route Lane Resolver (PathPlanner) and MRM lateral-offset steps:
+// plan(): plan_path → apply_lateral_offset → convert_path_to_trajectory.
+// connect_to_ego(): shift_trajectory_to_ego. The node calls it after the EB smoother, so that the
+// smoother does not flatten the connection and the connection ends on the smoothed trajectory.
 // InLaneMrmPlannerNode owns the PathPlanner instance and injects it here (approach A).
 class InLaneMrmTrajectoryPlanner
 {
@@ -35,7 +37,13 @@ public:
   InLaneMrmTrajectoryPlanner(
     PathPlanner & path_planner, const Params & params, const VehicleInfo & vehicle_info);
 
+  // Lane-following trajectory that keeps the lateral offset of ego, not yet connected to ego.
   std::optional<Trajectory> plan(const Odometry & odom) const;
+
+  // Connects ego to the (smoothed) trajectory with the quintic connection path.
+  Trajectory connect_to_ego(const Trajectory & trajectory, const Odometry & odom) const;
+
+  void update_params(const Params & params);
 
   static double compute_lateral_offset(
     const PathWithLaneId & centerline_path, const geometry_msgs::msg::Pose & pose);

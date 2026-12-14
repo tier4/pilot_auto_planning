@@ -78,12 +78,34 @@ struct PathRange
 
 struct TrajectoryShiftParams
 {
-  double minimum_shift_length{0.1};      // [m] lateral offset threshold to trigger shift
-  double minimum_shift_yaw{0.1};         // [rad] yaw deviation threshold to trigger shift
-  double minimum_shift_distance{5.0};    // [m] floor for shift distance
+  double minimum_shift_length{0.1};              // [m] lateral offset threshold to trigger shift
+  double minimum_shift_yaw{0.1};                 // [rad] yaw deviation threshold to trigger shift
+  double lane_change_minimum_shift_length{0.5};  // [m] lanelet gap to treat as a lane change
+  double minimum_shift_distance{5.0};            // [m] floor for shift distance
   double min_speed_for_curvature{2.77};  // [m/s] lower bound on speed for kappa0 computation
   double lateral_accel_limit{0.5};       // [m/s^2] allowed lateral acceleration budget
+  double lateral_jerk_limit{1.0};        // [m/s^3] allowed lateral jerk budget
+  double maximum_shift_distance{100.0};  // [m] cap of the connection length
 };
+
+// Start conditions of the connection from ego to the reference trajectory, in the Frenet frame of
+// the reference: y(0) = lateral_offset, y'(0) = tan(yaw_deviation), y''(0) = relative_curvature.
+struct ConnectionStart
+{
+  double lateral_offset{0.0};      // d [m], left positive
+  double yaw_deviation{0.0};       // psi [rad], ego yaw minus reference yaw
+  double relative_curvature{0.0};  // kappa0 [1/m], ego curvature minus reference curvature
+};
+
+// Connection length of the quintic from ego to the reference trajectory (Phase3 step A).
+// Starts from the largest of minimum_shift_distance and the four single-deviation bounds
+// (L_d, L_psi, L_jd, L_jpsi), then extends in fixed steps until the peak lateral acceleration
+// v^2 |y''| and the peak lateral jerk v^3 |y'''| of the quintic fit within the limits. The result
+// is capped by maximum_shift_distance. The lateral acceleration limit is max(lateral_accel_limit,
+// v^2 |kappa0|), because the start value cannot be changed by the length. velocity is the speed
+// used for the limits (already clamped to min_speed_for_curvature).
+double compute_connection_length(
+  const ConnectionStart & start, double velocity, const TrajectoryShiftParams & params);
 
 // ---------------------------------------------------------------------------
 // PathPlanner class
@@ -131,6 +153,8 @@ public:
     double ego_velocity);
 
   // Trajectory shifting
+  // Connects ego to the trajectory with a quintic lateral shift. Call it on the smoothed trajectory
+  // so that the connection ends on the trajectory that is actually used (Phase3 step A).
   static Trajectory shift_trajectory_to_ego(
     const Trajectory & trajectory, const geometry_msgs::msg::Pose & ego_pose, double ego_velocity,
     double ego_yaw_rate, const TrajectoryShiftParams & params, double delta_arc_length);

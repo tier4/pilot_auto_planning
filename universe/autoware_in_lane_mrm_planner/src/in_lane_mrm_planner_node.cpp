@@ -305,6 +305,9 @@ InLaneMrmPlannerNode::ProfileFlags InLaneMrmPlannerNode::plan_candidates(
   auto base_traj = *planned_traj;
   status.planned_points = base_traj.points.size();
   trajectory_smoother_.smooth(base_traj.points, odom.pose.pose);
+  // Connect ego after smoothing: the smoother moves each point by up to clearance_for_smooth and
+  // would flatten a connection of a few centimeters (Phase3 step A).
+  base_traj = trajectory_planner_->connect_to_ego(base_traj, odom);
   trajectory_modifier_.set_objects(objects_latcher_.objects_for_planning(live_objects));
   trajectory_modifier_.set_lanelet_map(path_planner_->route_context().lanelet_map_ptr);
   trajectory_modifier_.apply(base_traj.points, odom, accel);
@@ -407,6 +410,7 @@ void InLaneMrmPlannerNode::update_params()
 {
   params_ = param_listener_->get_params();
   path_planner_->update_params(params_);
+  trajectory_planner_->update_params(params_);
   trajectory_modifier_.update_params(params_);
   velocity_planner_.update_params(params_);
   trajectory_validator_.update_params(params_);

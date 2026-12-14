@@ -960,6 +960,50 @@ double evaluate_quintic_derivative(const QuinticShiftCoeffs & c, const double s)
   return c.a1 + 2.0 * c.a2 * s + 3.0 * c.a3 * s2 + 4.0 * c.a4 * s3 + 5.0 * c.a5 * s3 * s;
 }
 
+double evaluate_quintic_second_derivative(const QuinticShiftCoeffs & c, const double s)
+{
+  const double s2 = s * s;
+  return 2.0 * c.a2 + 6.0 * c.a3 * s + 12.0 * c.a4 * s2 + 20.0 * c.a5 * s2 * s;
+}
+
+double evaluate_quintic_third_derivative(const QuinticShiftCoeffs & c, const double s)
+{
+  return 6.0 * c.a3 + 24.0 * c.a4 * s + 60.0 * c.a5 * s * s;
+}
+
+// Peaks of |y''| and |y'''| over [0, L]. y''' is quadratic, so both peaks are at an end of the
+// section or at a stationary point (roots of y''' for y'', the vertex of y''' for y''').
+std::pair<double, double> quintic_peak_second_third_derivative(
+  const QuinticShiftCoeffs & c, const double L)
+{
+  std::vector<double> candidates{0.0, L};
+  // y''' = 6 a3 + 24 a4 s + 60 a5 s^2
+  const double qa = 60.0 * c.a5;
+  const double qb = 24.0 * c.a4;
+  const double qc = 6.0 * c.a3;
+  if (std::abs(qa) > 1e-12) {
+    candidates.push_back(-qb / (2.0 * qa));  // vertex of y'''
+    const double disc = qb * qb - 4.0 * qa * qc;
+    if (disc >= 0.0) {
+      const double sq = std::sqrt(disc);
+      candidates.push_back((-qb + sq) / (2.0 * qa));
+      candidates.push_back((-qb - sq) / (2.0 * qa));
+    }
+  } else if (std::abs(qb) > 1e-12) {
+    candidates.push_back(-qc / qb);
+  }
+  double peak_y2 = 0.0;
+  double peak_y3 = 0.0;
+  for (const double s : candidates) {
+    if (!std::isfinite(s) || s < 0.0 || s > L) {
+      continue;
+    }
+    peak_y2 = std::max(peak_y2, std::abs(evaluate_quintic_second_derivative(c, s)));
+    peak_y3 = std::max(peak_y3, std::abs(evaluate_quintic_third_derivative(c, s)));
+  }
+  return {peak_y2, peak_y3};
+}
+
 double compute_shift_length_from_lateral_accel(
   const double abs_d, const double velocity, const double lateral_accel_limit,
   const double min_length)
@@ -1178,7 +1222,83 @@ void splice_shift_points(
   path_points.insert(path_points.begin() + erase_begin, interp_points.begin(), interp_points.end());
 }
 
+// [m] step to extend the connection length until the limits are met (provisional in the design)
+constexpr double connection_length_step = 0.5;
+// [m] half-baseline of the 3-point reference curvature estimate. Shorter baselines are dominated by
+// the point spacing and the smoother's residual noise.
+constexpr double curvature_baseline_length = 2.0;
+// Peak |y''| of the yaw-only quintic is yaw_only_accel_coeff * tan|psi| / L.
+constexpr double yaw_only_accel_coeff = 3.94;
+// |y'''(0)| of the offset-only quintic is 60 |d| / L^3, of the yaw-only quintic 36 tan|psi| / L^2.
+constexpr double offset_only_jerk_coeff = 60.0;
+constexpr double yaw_only_jerk_coeff = 36.0;
+
+double reference_curvature_at(const Trajectory & trajectory, const size_t idx)
+{
+  const auto & points = trajectory.points;
+  if (points.size() < 3) {
+    return 0.0;
+  }
+  const auto to_2d = [&](const size_t i) {
+    return lanelet::BasicPoint2d(points.at(i).pose.position.x, points.at(i).pose.position.y);
+  };
+  // Walk out by arc length so that the baseline does not depend on the point spacing, which is
+  // 1.0 m after the EB smoother and delta_arc_length before it.
+  size_t i0 = idx;
+  for (double back = 0.0; i0 > 0 && back < curvature_baseline_length; --i0) {
+    back += autoware_utils::calc_distance2d(points.at(i0).pose, points.at(i0 - 1).pose);
+  }
+  size_t i2 = idx;
+  for (double fwd = 0.0; i2 + 1 < points.size() && fwd < curvature_baseline_length; ++i2) {
+    fwd += autoware_utils::calc_distance2d(points.at(i2).pose, points.at(i2 + 1).pose);
+  }
+  if (i0 == idx || i2 == idx) {
+    // At an end of the trajectory: use a one-sided baseline.
+    if (i2 - i0 < 2) {
+      return 0.0;
+    }
+    return signed_curvature_3pt(to_2d(i0), to_2d((i0 + i2) / 2), to_2d(i2));
+  }
+  return signed_curvature_3pt(to_2d(i0), to_2d(idx), to_2d(i2));
+}
+
 }  // namespace
+
+double compute_connection_length(
+  const ConnectionStart & start, const double velocity, const TrajectoryShiftParams & params)
+{
+  const double v = std::max(velocity, 1e-3);
+  const double v2 = v * v;
+  const double v3 = v2 * v;
+  const double abs_d = std::abs(start.lateral_offset);
+  const double tan_psi = std::tan(std::min(std::abs(start.yaw_deviation), yaw_diff_clamp_rad));
+  const double a_lim = params.lateral_accel_limit;
+  const double j_lim = params.lateral_jerk_limit;
+  const double max_length = std::max(params.maximum_shift_distance, params.minimum_shift_distance);
+
+  // Lower bounds from each deviation alone (the peak equals the limit at these lengths).
+  const double L_d = v * std::sqrt(quintic_kappa_coeff * abs_d / a_lim);
+  const double L_psi = yaw_only_accel_coeff * tan_psi * v2 / a_lim;
+  const double L_jd = std::cbrt(offset_only_jerk_coeff * abs_d * v3 / j_lim);
+  const double L_jpsi = std::sqrt(yaw_only_jerk_coeff * tan_psi * v3 / j_lim);
+  double L = std::max({params.minimum_shift_distance, L_d, L_psi, L_jd, L_jpsi});
+  if (L >= max_length) {
+    return max_length;
+  }
+
+  // The start curvature adds v^2 |kappa0| that no length can remove; do not fail on it.
+  const double accel_limit = std::max(a_lim, v2 * std::abs(start.relative_curvature));
+  constexpr double tolerance = 1e-6;
+  for (; L < max_length; L += connection_length_step) {
+    const auto coeffs = compute_quintic_shift_coeffs(
+      start.lateral_offset, start.yaw_deviation, start.relative_curvature, L);
+    const auto [peak_y2, peak_y3] = quintic_peak_second_third_derivative(coeffs, L);
+    if (v2 * peak_y2 <= accel_limit + tolerance && v3 * peak_y3 <= j_lim + tolerance) {
+      return L;
+    }
+  }
+  return max_length;
+}
 
 // ===========================================================================
 // PathPlanner member functions
@@ -1621,7 +1741,10 @@ void PathPlanner::interpolate_lane_change_sections(
   const auto & shift_params = params_.path_planning.path_shift;
   const auto & lanelets = lanelet_sequence.lanelets();
 
-  const auto boundary_idx = find_lane_change_boundary(lanelets, shift_params.minimum_shift_length);
+  // Lane change detection has its own threshold: minimum_shift_length is 0 for the connection to
+  // ego (Phase3), and 0 here would treat every lanelet boundary as a lane change.
+  const double lane_change_min_shift = shift_params.lane_change_minimum_shift_length;
+  const auto boundary_idx = find_lane_change_boundary(lanelets, lane_change_min_shift);
   if (!boundary_idx) {
     return;
   }
@@ -1632,7 +1755,7 @@ void PathPlanner::interpolate_lane_change_sections(
   // Project the previous lanelet's end onto the next centerline to obtain
   // lateral offset, yaw diff, initial curvature, and arc-length projection.
   const auto info = compute_lane_change_boundary_info(lanelet_prev, lanelet_next);
-  if (info.abs_lateral_offset < shift_params.minimum_shift_length) {
+  if (info.abs_lateral_offset < lane_change_min_shift) {
     return;
   }
 
@@ -1712,9 +1835,18 @@ Trajectory PathPlanner::shift_trajectory_to_ego(
 
   const double clamped_velocity =
     std::max(std::max(0.0, ego_velocity), params.min_speed_for_curvature);
-  const double abs_d = std::abs(lateral_offset);
-  double L = compute_shift_length_from_lateral_accel(
-    abs_d, clamped_velocity, params.lateral_accel_limit, params.minimum_shift_distance);
+
+  // y is a Frenet offset from the trajectory, so y''(0) must be the ego curvature relative to the
+  // trajectory. Passing the absolute value counts the curvature of a bend twice.
+  // yaw_rate / v is unusable below min_speed_for_curvature, so fade the whole relative term out.
+  // Fading only the measured term would leave -kappa_ref: a straight start in the middle of a bend.
+  const double kappa_ref = reference_curvature_at(trajectory, nearest_idx);
+  const double curvature_confidence =
+    std::clamp(ego_velocity / params.min_speed_for_curvature, 0.0, 1.0);
+  const double kappa0 = curvature_confidence * (ego_yaw_rate / clamped_velocity - kappa_ref);
+
+  double L = compute_connection_length(
+    ConnectionStart{lateral_offset, signed_yaw_dev, kappa0}, clamped_velocity, params);
 
   double accumulated_length = 0.0;
   size_t merge_idx = nearest_idx;
@@ -1737,7 +1869,6 @@ Trajectory PathPlanner::shift_trajectory_to_ego(
     merge_idx = trajectory.points.size() - 2;
   }
 
-  const double kappa0 = ego_yaw_rate / clamped_velocity;
   const auto coeffs = compute_quintic_shift_coeffs(lateral_offset, signed_yaw_dev, kappa0, L);
 
   const double ref_velocity = trajectory.points.at(nearest_idx).longitudinal_velocity_mps;

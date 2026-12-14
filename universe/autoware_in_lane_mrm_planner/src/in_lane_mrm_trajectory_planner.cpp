@@ -56,6 +56,9 @@ TrajectoryShiftParams InLaneMrmTrajectoryPlanner::make_shift_params() const
   shift_params.minimum_shift_distance = path_shift.minimum_shift_distance;
   shift_params.min_speed_for_curvature = path_shift.min_speed_for_curvature;
   shift_params.lateral_accel_limit = path_shift.lateral_accel_limit;
+  shift_params.lateral_jerk_limit = path_shift.lateral_jerk_limit;
+  shift_params.maximum_shift_distance = path_shift.maximum_shift_distance;
+  shift_params.lane_change_minimum_shift_length = path_shift.lane_change_minimum_shift_length;
   return shift_params;
 }
 
@@ -63,7 +66,6 @@ std::optional<Trajectory> InLaneMrmTrajectoryPlanner::plan(const Odometry & odom
 {
   const auto & pose = odom.pose.pose;
   const double ego_velocity = odom.twist.twist.linear.x;
-  const double ego_yaw_rate = odom.twist.twist.angular.z;
 
   const auto centerline_opt = path_planner_.plan_path(pose, ego_velocity);
   if (!centerline_opt) {
@@ -76,14 +78,23 @@ std::optional<Trajectory> InLaneMrmTrajectoryPlanner::plan(const Odometry & odom
   auto trajectory = path_planner_.convert_path_to_trajectory(
     offset_path, params_.path_planning.output.delta_arc_length);
   trajectory.header = centerline_opt->header;
-
-  if (params_.path_planning.path_shift.enable) {
-    trajectory = path_planner_.shift_trajectory_to_ego(
-      trajectory, pose, ego_velocity, ego_yaw_rate, make_shift_params(),
-      params_.path_planning.output.delta_arc_length);
-  }
-
   return trajectory;
+}
+
+Trajectory InLaneMrmTrajectoryPlanner::connect_to_ego(
+  const Trajectory & trajectory, const Odometry & odom) const
+{
+  if (!params_.path_planning.path_shift.enable) {
+    return trajectory;
+  }
+  return PathPlanner::shift_trajectory_to_ego(
+    trajectory, odom.pose.pose, odom.twist.twist.linear.x, odom.twist.twist.angular.z,
+    make_shift_params(), params_.path_planning.output.delta_arc_length);
+}
+
+void InLaneMrmTrajectoryPlanner::update_params(const Params & params)
+{
+  params_ = params;
 }
 
 }  // namespace autoware::in_lane_mrm_planner
