@@ -51,6 +51,7 @@ set(ML_PLANNER_SOURCES
   src/postprocessing/road_border_avoidance.cpp
   src/preprocessing/input_builder.cpp
   src/preprocessing/items/agent.cpp
+  src/preprocessing/items/current_lane_path.cpp
   src/preprocessing/items/ego_history.cpp
   src/preprocessing/items/ego_shape.cpp
   src/preprocessing/items/goal_pose.cpp
@@ -138,6 +139,7 @@ autoware_agnocast_wrapper_register_node(autoware_ml_planner_component
 
 if(BUILD_TESTING)
   set(ML_PLANNER_TEST_SOURCES
+    test/current_lane_path_test.cpp
     test/lane_segment_split_test.cpp
     test/lanelet_edge_case_test.cpp
     test/lanelet_integration_test.cpp

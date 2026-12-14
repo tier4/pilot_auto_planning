@@ -17,6 +17,7 @@
 #include "autoware/ml_planner/constants.hpp"
 #include "autoware/ml_planner/dimensions.hpp"
 #include "autoware/ml_planner/preprocessing/items/agent.hpp"
+#include "autoware/ml_planner/preprocessing/items/current_lane_path.hpp"
 #include "autoware/ml_planner/preprocessing/items/ego_history.hpp"
 #include "autoware/ml_planner/preprocessing/items/ego_shape.hpp"
 #include "autoware/ml_planner/preprocessing/items/goal_pose.hpp"
@@ -27,6 +28,7 @@
 #include <Eigen/Dense>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -42,7 +44,8 @@ std::unique_ptr<LaneSegmentContext> build_map_context(
 
 InputBuilderResult create_input_data_map(
   const FrameInputs & frame_inputs, const LaneSegmentContext & map_context,
-  const VehicleSpec & vehicle_spec, const InputBuilderParams & params)
+  const LaneTracks & lane_tracks, const VehicleSpec & vehicle_spec,
+  const InputBuilderParams & params)
 {
   if (frame_inputs.ego_history.empty()) {
     return tl::unexpected(std::string{"Ego history is empty"});
@@ -108,9 +111,19 @@ InputBuilderResult create_input_data_map(
       map_to_ego_transform, segment_indices, NUM_ROUTE_WAYPOINTS, ROUTE_WAYPOINT_SPACING_M,
       params.route_type);
   }
-  // Route subgoal, the route input of the model. The route waypoints stay in the map for the
-  // debug marker and the diagnostics.
-  input_data_map["route_subgoal"] = create_route_subgoal(input_data_map.at("route_waypoints"));
+  // Route subgoal, the route input of the model: from the path of the earlier drives in the
+  // ego's lane, or without such drives from the route waypoints. The route waypoints stay in the
+  // map for the debug marker and the diagnostics.
+  {
+    const geometry_msgs::msg::Point & goal = frame_inputs.route.goal_pose.position;
+    const std::optional<xt::xarray<float>> lane_waypoints =
+      create_route_waypoints_on_current_lane_path(
+        lane_tracks.create_path(
+          pose_center.position.x, pose_center.position.y, center_yaw, goal.x, goal.y),
+        pose_center.position.x, pose_center.position.y, center_yaw);
+    input_data_map["route_subgoal"] =
+      create_route_subgoal(lane_waypoints ? *lane_waypoints : input_data_map.at("route_waypoints"));
+  }
 
   // Intersection areas, stop lines, and road borders
   input_data_map["intersection_area"] =

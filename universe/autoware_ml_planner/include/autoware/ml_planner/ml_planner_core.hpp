@@ -115,6 +115,7 @@ struct MLPlannerParams
   double planning_frequency_hz;
   double traffic_light_group_msg_timeout_seconds;
   preprocess::RouteType route_type{preprocess::RouteType::EgoStart};
+  std::string current_lane_tracks_file;
   int batch_size;
   std::vector<double> noise_scale_list;
   optimization::TrajectoryOptimizationParams trajectory_optimization;
@@ -313,6 +314,8 @@ private:
   std::shared_ptr<const lanelet::LaneletMap> lanelet_map_ptr_;
   LaneletRoute::ConstSharedPtr route_ptr_;
   std::unique_ptr<preprocess::LaneSegmentContext> lane_segment_context_;
+  // Stored tracks of earlier drives, read once at start
+  preprocess::LaneTracks lane_tracks_;
 };
 
 }  // namespace autoware::ml_planner

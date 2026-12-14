@@ -16,6 +16,7 @@
 #define AUTOWARE__ML_PLANNER__PREPROCESSING__INPUT_BUILDER_HPP_
 
 #include "autoware/ml_planner/preprocessing/items/agent.hpp"
+#include "autoware/ml_planner/preprocessing/items/current_lane_path.hpp"
 #include "autoware/ml_planner/preprocessing/items/map.hpp"
 #include "autoware/ml_planner/preprocessing/message_view.hpp"
 #include "autoware/ml_planner/preprocessing/preprocessing_utils.hpp"
@@ -122,10 +123,13 @@ std::unique_ptr<LaneSegmentContext> build_map_context(
  * "initial_noise" (inference-only random noise). No normalization and
  * no batch replication is applied; callers layer those on top as needed.
  * All features are expressed in the ego frame at frame_inputs.frame_time.
+ * The route subgoal comes from the current-lane path of lane_tracks where the stored drives give
+ * one, and from the route waypoints elsewhere.
  */
 InputBuilderResult create_input_data_map(
   const FrameInputs & frame_inputs, const LaneSegmentContext & map_context,
-  const VehicleSpec & vehicle_spec, const InputBuilderParams & params);
+  const LaneTracks & lane_tracks, const VehicleSpec & vehicle_spec,
+  const InputBuilderParams & params);
 
 }  // namespace preprocess
 }  // namespace autoware::ml_planner

@@ -183,6 +183,8 @@ void MLPlanner::set_up_params()
     }
     params_.route_type = *route_type;
   }
+  params_.current_lane_tracks_file =
+    this->declare_parameter<std::string>("current_lane_tracks_file", "");
   params_.batch_size = this->declare_parameter<int>("batch_size", 1);
   params_.noise_scale_list = this->declare_parameter<std::vector<double>>("noise_scale", {1.0});
 
@@ -344,6 +346,7 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   MLPlannerDebugParams new_debug_params = debug_params_;
   bool new_remap_unsupported_objects_to_pedestrian = remap_unsupported_objects_to_pedestrian_;
   bool requested_build_only = params_.build_only;
+  std::string requested_current_lane_tracks_file = params_.current_lane_tracks_file;
 
   update_param<std::string>(
     parameters, "model.base_model_directory", new_params.base_model_directory);
@@ -354,6 +357,8 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   update_param<bool>(parameters, "model.use_cuda_graph", new_params.use_cuda_graph);
   update_param<std::string>(parameters, "plugins_path", new_params.plugins_path);
   update_param<bool>(parameters, "build_only", requested_build_only);
+  update_param<std::string>(
+    parameters, "current_lane_tracks_file", requested_current_lane_tracks_file);
   update_param<double>(parameters, "planning_frequency_hz", new_params.planning_frequency_hz);
   update_param<bool>(
     parameters, "remap_unsupported_objects_to_pedestrian",
@@ -493,6 +498,10 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   };
   if (requested_build_only != params_.build_only) {
     return failure("build_only is a startup-only parameter and cannot be changed at runtime");
+  }
+  if (requested_current_lane_tracks_file != params_.current_lane_tracks_file) {
+    return failure(
+      "current_lane_tracks_file is a startup-only parameter and cannot be changed at runtime");
   }
   if (new_params.trt_precision != "fp32" && new_params.trt_precision != "fp16") {
     return failure("model.precision must be either 'fp32' or 'fp16'");

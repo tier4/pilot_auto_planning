@@ -130,6 +130,7 @@ MLPlannerCore::MLPlannerCore(const MLPlannerParams & params, const VehicleInfo &
     throw std::invalid_argument(
       "batch_size must be 1 or 2 and noise_scale must contain exactly batch_size values");
   }
+  lane_tracks_ = preprocess::LaneTracks(params_.current_lane_tracks_file);
 #ifdef AUTOWARE_ML_PLANNER_USE_ACADOS
   if (params_.trajectory_optimization.enable) {
     trajectory_optimizer_ = std::make_unique<optimization::TrajectoryOptimizer>(
@@ -306,7 +307,7 @@ preprocess::TensorMapResult MLPlannerCore::create_input_data(
   const preprocess::InputBuilderParams builder_params{
     params_.traffic_light_group_msg_timeout_seconds, params_.route_type};
   auto single_input_result = preprocess::create_input_data_map(
-    frame_inputs, *lane_segment_context_, vehicle_spec_, builder_params);
+    frame_inputs, *lane_segment_context_, lane_tracks_, vehicle_spec_, builder_params);
   if (!single_input_result) {
     return tl::unexpected(single_input_result.error());
   }
