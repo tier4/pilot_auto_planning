@@ -77,7 +77,7 @@ double compute_longitudinal_velocity(const PosePoints & points, const Object & o
   return object_velocity_in_points_frame.x();
 }
 
-std::optional<double> compute_distance_to_collision(
+std::optional<RssCollision> compute_distance_to_collision(
   const TrajectoryData & ego_trajectory,
   const autoware_perception_msgs::msg::PredictedObject & object);
 

@@ -19,8 +19,6 @@
 #include "autoware_utils_math/normalization.hpp"
 #include "autoware_utils_math/unit_conversion.hpp"
 
-#include <autoware_lanelet2_extension/regulatory_elements/Forward.hpp>
-#include <autoware_lanelet2_extension/regulatory_elements/road_marking.hpp>  // for lanelet::autoware::RoadMarking
 #include <xtensor/xbuilder.hpp>
 
 #include <geometry_msgs/msg/detail/point__struct.hpp>
@@ -30,6 +28,7 @@
 #include <lanelet2_core/geometry/LineString.h>
 #include <lanelet2_core/geometry/Point.h>
 #include <lanelet2_core/geometry/Polygon.h>
+#include <lanelet2_core/primitives/BasicRegulatoryElements.h>
 
 #include <algorithm>
 #include <cmath>
@@ -421,7 +420,7 @@ LaneletMap convert_to_internal_lanelet_map(const lanelet::LaneletMapConstPtr lan
       }
     }
 
-    const std::vector<lanelet::format_v2::TrafficLightConstPtr> traffic_light_list =
+    const std::vector<std::shared_ptr<const lanelet::TrafficLight>> traffic_light_list =
       lanelet.regulatoryElementsAs<const lanelet::TrafficLight>();
 
     // According to the definition, the number of elements in the traffic_light_list should be
