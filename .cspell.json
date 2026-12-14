@@ -62,6 +62,8 @@
     "xtensor",
     "Δpos",
     "broadphase",
+    "footpoint",
+    "fmul",
     "rngs"
   ]
 }

@@ -13,14 +13,14 @@
 // limitations under the License.
 
 // The GPU fast paths (mppi/core/gpu_optimizations.cuh, the register-resident dynamics, the split
-// obstacle map and the road-border broad phase) against the reference kernels they replace. The
-// reference is the original code path, selected with mppi::kernels::setGpuOptimizations(0) and the
-// interface's set*Enabled(false) switches; the fast configuration is the default (every path on).
-// Both run the same scenes with the same sampler seed, and every optimizer output is compared:
-// optimized controls, output trajectory, baseline cost and the per-iteration rollout population
-// diagnostics (weight sum, effective sample size, violation counts). They must be bitwise
-// identical, except with kWideMinMaxWeight, which changes the rounding of the weight sums: then
-// they must agree within a tolerance.
+// obstacle map, the road-border / obstacle broad phases and the projection candidate ranges)
+// against the reference kernels they replace. The reference is the original code path, selected
+// with mppi::kernels::setGpuOptimizations(0) and the interface's set*Enabled(false) switches; the
+// fast configuration is the default (every path on). Both run the same scenes with the same sampler
+// seed, and every optimizer output is compared: optimized controls, output trajectory, baseline
+// cost and the per-iteration rollout population diagnostics (weight sum, effective sample size,
+// violation counts). They must be bitwise identical, except with kWideMinMaxWeight, which changes
+// the rounding of the weight sums: then they must agree within a tolerance.
 
 #include "autoware/mppi_optimizer/first_order_dubins_mppi_interface.hpp"
 
@@ -106,6 +106,34 @@ TrackedObjects makeParkedObstacles(const std::size_t count, const double clearan
   return objects;
 }
 
+/** Constant-velocity traffic on both sides of the path, at headings that differ from the path's,
+ * so that the obstacles vary over the horizon and their boxes are rotated. */
+TrackedObjects makeMovingObstacles(const std::size_t count)
+{
+  constexpr double pi = 3.14159265358979323846;
+  TrackedObjects objects;
+  objects.header.frame_id = "map";
+  objects.objects.resize(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    auto & object = objects.objects[i];
+    object.object_id.uuid[0] = static_cast<std::uint8_t>(i + 1);
+    object.existence_probability = 1.0F;
+    const bool oncoming = i % 2 != 0;
+    auto & pose = object.kinematics.pose_with_covariance.pose;
+    pose.position.x = -10.0 + 5.0 * static_cast<double>(i / 2);
+    pose.position.y = oncoming ? -5.5 : 5.5;
+    const double yaw = (oncoming ? pi : 0.0) + 0.25 * (static_cast<double>(i % 5) - 2.0);
+    pose.orientation.z = std::sin(0.5 * yaw);
+    pose.orientation.w = std::cos(0.5 * yaw);
+    object.kinematics.twist_with_covariance.twist.linear.x = 0.5 + 0.1 * static_cast<double>(i % 4);
+    object.shape.type = autoware_perception_msgs::msg::Shape::BOUNDING_BOX;
+    object.shape.dimensions.x = 4.0;
+    object.shape.dimensions.y = 1.7;
+    object.shape.dimensions.z = 1.5;
+  }
+  return objects;
+}
+
 std::vector<Segment> makeCorridor(const double half_width, const std::size_t per_side)
 {
   std::vector<Segment> borders;
@@ -134,6 +162,7 @@ std::vector<Scene> scenes()
   s.push_back(
     {"curve_obstacles_corridor", makeTrajectory(0.001), makeParkedObstacles(12, 2.0),
      makeCorridor(3.5, 32)});
+  s.push_back({"moving_traffic", makeTrajectory(0.0), makeMovingObstacles(24), {}});
   return s;
 }
 
@@ -159,6 +188,8 @@ struct FastPaths
   unsigned vendor = mppi::kernels::kAllGpuOptimizations;
   bool split_obstacle_map = true;
   bool road_border_broadphase = true;
+  bool obstacle_mask = true;
+  bool projection_range = true;
 };
 
 /** The reference kernels: every fast path off. */
@@ -168,6 +199,8 @@ FastPaths referencePaths()
   paths.vendor = 0U;
   paths.split_obstacle_map = false;
   paths.road_border_broadphase = false;
+  paths.obstacle_mask = false;
+  paths.projection_range = false;
   return paths;
 }
 
@@ -178,6 +211,8 @@ std::vector<Outputs> run(const Scene & scene, const FastPaths & paths, const int
   FirstOrderDubinsMppiInterface interface;
   interface.setSplitObstacleMapEnabled(paths.split_obstacle_map);
   interface.setRoadBorderBroadphaseEnabled(paths.road_border_broadphase);
+  interface.setObstacleMaskEnabled(paths.obstacle_mask);
+  interface.setProjectionRangeEnabled(paths.projection_range);
   // A car-sized vehicle: with the default small one, nearly every rollout leaves the lateral
   // boundary at this speed and the weights are computed from a handful of rollouts.
   FirstOrderDubinsMppiVehicleParams vehicle;
@@ -323,6 +358,8 @@ TEST_F(GpuFastPaths, EachPathAloneMatchesReferenceKernels)
     {"dense terminal cost", vendorOnly(opt::kFlatCost | opt::kDenseTerminalCost)},
     {"split obstacle map", only(&FastPaths::split_obstacle_map)},
     {"road-border broad phase", only(&FastPaths::road_border_broadphase)},
+    {"obstacle masks", only(&FastPaths::obstacle_mask)},
+    {"projection ranges", only(&FastPaths::projection_range)},
   };
   for (const auto & scene : scenes()) {
     SCOPED_TRACE(scene.name);
