@@ -30,6 +30,7 @@
 #include <gtest/gtest.h>
 #include <lanelet2_core/LaneletMap.h>
 #include <lanelet2_core/primitives/Lanelet.h>
+#include <lanelet2_core/primitives/Polygon.h>
 
 #include <algorithm>
 #include <cmath>
@@ -85,6 +86,20 @@ public:
     return add_lanelet(
       id, {{x_start, y + k_half_width}, {x_end, y + k_half_width}},
       {{x_start, y - k_half_width}, {x_end, y - k_half_width}});
+  }
+
+  // Adds an intersection area polygon that spans the road (4.5 m to each side of y = 0) from
+  // `x_start` to `x_end`.
+  lanelet::Polygon3d add_intersection_area(
+    const lanelet::Id id, const double x_start, const double x_end)
+  {
+    const double half_road_width = 3.0 * k_half_width;
+    lanelet::Polygon3d polygon(
+      id, {point({x_start, -half_road_width}), point({x_end, -half_road_width}),
+           point({x_end, half_road_width}), point({x_start, half_road_width})});
+    polygon.attributes()[lanelet::AttributeNamesString::Type] = "intersection_area";
+    map_->add(polygon);
+    return polygon;
   }
 
   [[nodiscard]] const lanelet::LaneletMap & map() const { return *map_; }
@@ -177,6 +192,25 @@ TestMap make_lane_shift_map()
   return test_map;
 }
 
+// Lanelets 1, 2, and 3 run along the x axis, 10 m each, from x = 0 m to x = 30 m. Lanelet 2 turns
+// left. Polygon 100 is an intersection area from `area_x_start` to `area_x_end`. With
+// `turn_has_area_attribute`, lanelet 2 has the intersection_area attribute of polygon 100.
+TestMap make_turn_map_with_area(
+  const double area_x_start, const double area_x_end, const bool turn_has_area_attribute)
+{
+  TestMap test_map;
+  test_map.add_straight_lanelet(1, 0.0, 10.0);
+  auto turn_lanelet = test_map.add_lanelet(
+    2, {{10.0, k_half_width}, {20.0, k_half_width}}, {{10.0, -k_half_width}, {20.0, -k_half_width}},
+    "left");
+  test_map.add_straight_lanelet(3, 20.0, 30.0);
+  const auto area = test_map.add_intersection_area(100, area_x_start, area_x_end);
+  if (turn_has_area_attribute) {
+    turn_lanelet.attributes()["intersection_area"] = std::to_string(area.id());
+  }
+  return test_map;
+}
+
 // Returns the lanelet ids of each chain, with the chains sorted, so a test does not depend on
 // the order of the chains.
 IdLists to_sorted_ids(const std::vector<lanelet::ConstLanelets> & chains)
@@ -211,7 +245,8 @@ std::string error_of(const tl::expected<T, std::string> & result)
 
 TEST(BuildLaneletChains, NewChainAfterTurnOrLaneChange)
 {
-  // A turn lanelet ends a chain and is in no chain. Lanelet 2 turns right.
+  // The map has no intersection area, so a turn lanelet ends a chain and is in no chain. Lanelet 2
+  // turns right.
   TestMap turn_map;
   turn_map.add_straight_lanelet(1, 0.0, 10.0);
   turn_map.add_lanelet(
@@ -285,6 +320,36 @@ TEST(BuildLaneletChains, GraphOfMapCopyGivesSameChains)
   const auto chains = road_following::build_lanelet_chains(
     make_route({{1}, {2}, {4}}), shift_map.map(), shift_map_copy.routing_graph());
   EXPECT_EQ(chain_ids(chains), (IdLists{{1}, {1, 2, 4}})) << error_of(chains);
+}
+
+TEST(BuildLaneletChains, TurnLaneletOutsideIntersectionAreaJoinsChain)
+{
+  // A turn pocket before an intersection: the area starts where turn lanelet 2 ends.
+  const auto pocket_map = make_turn_map_with_area(20.0, 30.0, false);
+  const auto pocket_chains = road_following::build_lanelet_chains(
+    make_route({{1}, {2}, {3}}), pocket_map.map(), pocket_map.routing_graph());
+  EXPECT_EQ(chain_ids(pocket_chains), (IdLists{{1, 2, 3}})) << error_of(pocket_chains);
+
+  // The area edge is 0.1 m inside turn lanelet 2, so only 0.3 m2 of the lanelet is in the area.
+  const auto edge_map = make_turn_map_with_area(19.9, 30.0, false);
+  const auto edge_chains = road_following::build_lanelet_chains(
+    make_route({{1}, {2}, {3}}), edge_map.map(), edge_map.routing_graph());
+  EXPECT_EQ(chain_ids(edge_chains), (IdLists{{1, 2, 3}})) << error_of(edge_chains);
+}
+
+TEST(BuildLaneletChains, TurnLaneletInIntersectionAreaEndsChain)
+{
+  // Turn lanelet 2 has no intersection_area attribute, but 15 m2 of it is in the area.
+  const auto overlap_map = make_turn_map_with_area(15.0, 25.0, false);
+  const auto overlap_chains = road_following::build_lanelet_chains(
+    make_route({{1}, {2}, {3}}), overlap_map.map(), overlap_map.routing_graph());
+  EXPECT_EQ(chain_ids(overlap_chains), (IdLists{{1}, {3}})) << error_of(overlap_chains);
+
+  // Turn lanelet 2 has the intersection_area attribute. The area only touches its end.
+  const auto attribute_map = make_turn_map_with_area(20.0, 30.0, true);
+  const auto attribute_chains = road_following::build_lanelet_chains(
+    make_route({{1}, {2}, {3}}), attribute_map.map(), attribute_map.routing_graph());
+  EXPECT_EQ(chain_ids(attribute_chains), (IdLists{{1}, {3}})) << error_of(attribute_chains);
 }
 
 using XyPoints = std::vector<std::pair<double, double>>;
