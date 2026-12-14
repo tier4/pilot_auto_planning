@@ -12,9 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The GPU fast paths (mppi/core/gpu_optimizations.cuh and the register-resident dynamics) against
-// the reference kernels they replace. The reference is the original code path, selected with
-// mppi::kernels::setGpuOptimizations(0); the fast configuration is the default (every path on).
+// The GPU fast paths (mppi/core/gpu_optimizations.cuh, the register-resident dynamics, the split
+// obstacle map and the road-border broad phase) against the reference kernels they replace. The
+// reference is the original code path, selected with mppi::kernels::setGpuOptimizations(0) and the
+// interface's set*Enabled(false) switches; the fast configuration is the default (every path on).
 // Both run the same scenes with the same sampler seed, and every optimizer output is compared:
 // optimized controls, output trajectory, baseline cost and the per-iteration rollout population
 // diagnostics (weight sum, effective sample size, violation counts). They must be bitwise
@@ -156,6 +157,8 @@ struct Outputs
 struct FastPaths
 {
   unsigned vendor = mppi::kernels::kAllGpuOptimizations;
+  bool split_obstacle_map = true;
+  bool road_border_broadphase = true;
 };
 
 /** The reference kernels: every fast path off. */
@@ -163,6 +166,8 @@ FastPaths referencePaths()
 {
   FastPaths paths;
   paths.vendor = 0U;
+  paths.split_obstacle_map = false;
+  paths.road_border_broadphase = false;
   return paths;
 }
 
@@ -171,6 +176,8 @@ std::vector<Outputs> run(const Scene & scene, const FastPaths & paths, const int
 {
   mppi::kernels::setGpuOptimizations(paths.vendor);
   FirstOrderDubinsMppiInterface interface;
+  interface.setSplitObstacleMapEnabled(paths.split_obstacle_map);
+  interface.setRoadBorderBroadphaseEnabled(paths.road_border_broadphase);
   // A car-sized vehicle: with the default small one, nearly every rollout leaves the lateral
   // boundary at this speed and the weights are computed from a handful of rollouts.
   FirstOrderDubinsMppiVehicleParams vehicle;
@@ -286,6 +293,14 @@ TEST_F(GpuFastPaths, DefaultPathsMatchReferenceKernels)
   }
 }
 
+/** The reference kernels with one model-side fast path on. */
+FastPaths only(bool FastPaths::* path)
+{
+  FastPaths paths = referencePaths();
+  paths.*path = true;
+  return paths;
+}
+
 /** The reference kernels with the given vendor fast paths on. */
 FastPaths vendorOnly(const unsigned mask)
 {
@@ -306,6 +321,8 @@ TEST_F(GpuFastPaths, EachPathAloneMatchesReferenceKernels)
     {"fused noise and controls", vendorOnly(opt::kFusedNoiseControls)},
     {"wide min/max weight", vendorOnly(opt::kWideMinMaxWeight)},
     {"dense terminal cost", vendorOnly(opt::kFlatCost | opt::kDenseTerminalCost)},
+    {"split obstacle map", only(&FastPaths::split_obstacle_map)},
+    {"road-border broad phase", only(&FastPaths::road_border_broadphase)},
   };
   for (const auto & scene : scenes()) {
     SCOPED_TRACE(scene.name);
