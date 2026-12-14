@@ -87,23 +87,6 @@ private:
     INVALID_END_LINE = 6,
   };
 
-  struct PlannerParam
-  {
-    double max_delay_sec{3.0};
-    double near_line_distance{1.0};
-    double dead_line_margin{1.0};
-    double max_yaw_deviation_rad{1.5707963267948966};
-    bool check_timeout_after_stop_line{true};
-    double min_hold_trajectory_length{5.0};
-    //! [m] pass a stop line ego cannot stop for when its front is closer than this; 0 disables
-    double allow_if_cannot_stop_distance{0.0};
-    //! [m] stopping distance margin for the cannot-stop check
-    double overshoot_tolerance{0.5};
-    bool hold_position_when_stopped{true};
-    //! [m] hold in place when stopped and the stop-line stop is within this distance
-    double hold_position_distance_threshold{2.0};
-  };
-
   struct DebugData
   {
     Decision decision{Decision::NONE};
@@ -158,7 +141,7 @@ private:
   using Trajectory =
     autoware::experimental::trajectory::Trajectory<autoware_planning_msgs::msg::TrajectoryPoint>;
 
-  PlannerParam planner_param_;
+  TrajectoryModifierParams::VirtualTrafficLightStop params_;
   TrajectoryModifierParams::StoppingConstraints stopping_params_;
   std::vector<lanelet::Id> route_lanelet_ids_;
   lanelet::ConstLanelets route_lanelets_;

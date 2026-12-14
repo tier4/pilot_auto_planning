@@ -210,22 +210,7 @@ void VirtualTrafficLightStop::on_initialize(const TrajectoryModifierParams & par
 void VirtualTrafficLightStop::update_params(const TrajectoryModifierParams & params)
 {
   enabled_ = params.use_virtual_traffic_light_stop;
-  planner_param_.max_delay_sec = params.virtual_traffic_light_stop.max_delay_sec;
-  planner_param_.near_line_distance = params.virtual_traffic_light_stop.near_line_distance;
-  planner_param_.dead_line_margin = params.virtual_traffic_light_stop.dead_line_margin;
-  planner_param_.max_yaw_deviation_rad =
-    autoware_utils::deg2rad(params.virtual_traffic_light_stop.max_yaw_deviation_deg);
-  planner_param_.check_timeout_after_stop_line =
-    params.virtual_traffic_light_stop.check_timeout_after_stop_line;
-  planner_param_.min_hold_trajectory_length =
-    params.virtual_traffic_light_stop.min_hold_trajectory_length;
-  planner_param_.allow_if_cannot_stop_distance =
-    params.virtual_traffic_light_stop.allow_if_cannot_stop_distance;
-  planner_param_.overshoot_tolerance = params.virtual_traffic_light_stop.overshoot_tolerance;
-  planner_param_.hold_position_when_stopped =
-    params.virtual_traffic_light_stop.hold_position_when_stopped;
-  planner_param_.hold_position_distance_threshold =
-    params.virtual_traffic_light_stop.hold_position_distance_threshold;
+  params_ = params.virtual_traffic_light_stop;
   stopping_params_ = params.stopping_constraints;
   trajectory_time_step_ = params.trajectory_time_step;
 }
@@ -664,14 +649,14 @@ void VirtualTrafficLightStop::update_module_lifecycle()
       update_command(module);
       continue;
     }
-    if (*end_arc < -planner_param_.dead_line_margin) {
+    if (*end_arc < -params_.dead_line_margin) {
       module.end_hold_active = true;
       set_state(module, ModuleState::FINALIZED, module.active_end_line->id);
       update_command(module);
       continue;
     }
 
-    const bool before_stop_line = *stop_arc > -planner_param_.dead_line_margin;
+    const bool before_stop_line = *stop_arc > -params_.dead_line_margin;
     const bool timeout = is_state_timeout(module);
     const bool approved = has_right_of_way(module);
     if (!approved || (before_stop_line && timeout)) {
@@ -686,15 +671,13 @@ void VirtualTrafficLightStop::update_module_lifecycle()
       continue;
     }
 
-    if (
-      *end_arc >= -planner_param_.dead_line_margin &&
-      *end_arc < planner_param_.min_hold_trajectory_length) {
+    if (*end_arc >= -params_.dead_line_margin && *end_arc < params_.min_hold_trajectory_length) {
       module.end_hold_active = true;
     }
     const bool externally_finalized =
       module.virtual_traffic_light_state && module.virtual_traffic_light_state->is_finalized;
     const bool enter_finalizing =
-      !externally_finalized && std::abs(*end_arc) < planner_param_.near_line_distance && stopped;
+      !externally_finalized && std::abs(*end_arc) < params_.near_line_distance && stopped;
     if (module.state == ModuleState::FINALIZING || enter_finalizing) {
       set_state(module, ModuleState::FINALIZING, module.active_end_line->id);
     } else {
@@ -713,8 +696,8 @@ bool VirtualTrafficLightStop::process_trajectory(TrajectoryPoints & traj_points)
     skip_reason_ = "trajectory build failed (" + std::to_string(traj_points.size()) + " points)";
     return false;
   }
-  const auto ego_s =
-    find_ego_arc_length(*path, cycle_odometry_->pose.pose, planner_param_.max_yaw_deviation_rad);
+  const auto ego_s = find_ego_arc_length(
+    *path, cycle_odometry_->pose.pose, autoware_utils::deg2rad(params_.max_yaw_deviation_deg));
   if (!ego_s) {
     skip_reason_ = "ego not near the trajectory";
     return false;
@@ -785,9 +768,9 @@ bool VirtualTrafficLightStop::process_module(
   }
 
   const bool before_stop_line_by_map =
-    stop_route_arc && *stop_route_arc > -planner_param_.dead_line_margin;
-  const bool before_stop_line = (stop_arc && *stop_arc > -planner_param_.dead_line_margin) ||
-                                (!stop_arc && before_stop_line_by_map);
+    stop_route_arc && *stop_route_arc > -params_.dead_line_margin;
+  const bool before_stop_line =
+    (stop_arc && *stop_arc > -params_.dead_line_margin) || (!stop_arc && before_stop_line_by_map);
   const bool still_approaching_stopline = (stop_arc && *stop_arc > 0.0) ||
                                           (!stop_arc && stop_route_arc && *stop_route_arc > 0.0) ||
                                           (!stop_arc && !stop_route_arc);
@@ -850,8 +833,8 @@ bool VirtualTrafficLightStop::process_module(
   }
 
   const bool near_or_past_end_line =
-    module.end_hold_active || (end_arc && *end_arc < planner_param_.min_hold_trajectory_length);
-  if (planner_param_.check_timeout_after_stop_line && timeout && !near_or_past_end_line) {
+    module.end_hold_active || (end_arc && *end_arc < params_.min_hold_trajectory_length);
+  if (params_.check_timeout_after_stop_line && timeout && !near_or_past_end_line) {
     return stop_at_stop_line(StopReason::STATE_TIMEOUT_AFTER_STOP_LINE);
   }
 
@@ -921,9 +904,9 @@ bool VirtualTrafficLightStop::insert_stop_velocity(
   const auto remaining = stop_s - ego_s;
   geometry_msgs::msg::Pose stop_pose;
   // The end line keeps its stop so that a short stop still moves up into FINALIZING.
-  const bool hold_in_place = planner_param_.hold_position_when_stopped && stopped &&
+  const bool hold_in_place = params_.hold_position_when_stopped && stopped &&
                              target == StopTarget::STOP_LINE &&
-                             remaining <= planner_param_.hold_position_distance_threshold;
+                             remaining <= params_.hold_position_distance_threshold;
   if (
     hold_in_place || (stopped && remaining < stopping_params_.arrived_distance_threshold) ||
     !utils::insert_stop_point(traj_points, stop_s, trajectory_time_step_)) {
@@ -1001,7 +984,7 @@ std::optional<double> VirtualTrafficLightStop::calc_state_age_sec(const Module &
 bool VirtualTrafficLightStop::is_state_timeout(const Module & module) const
 {
   const auto age_sec = calc_state_age_sec(module);
-  return age_sec && *age_sec > planner_param_.max_delay_sec;
+  return age_sec && *age_sec > params_.max_delay_sec;
 }
 
 bool VirtualTrafficLightStop::cannot_stop_before(
@@ -1009,15 +992,14 @@ bool VirtualTrafficLightStop::cannot_stop_before(
 {
   if (
     !front_to_line_m || *front_to_line_m < 0.0 ||
-    *front_to_line_m >= planner_param_.allow_if_cannot_stop_distance) {
+    *front_to_line_m >= params_.allow_if_cannot_stop_distance) {
     return false;
   }
   const auto stopping_distance = autoware::motion_utils::calculate_stop_distance(
     cycle_odometry_->twist.twist.linear.x, cycle_acceleration_->accel.accel.linear.x,
     stopping_params_.nominal_deceleration, stopping_params_.jerk_limit,
     stopping_params_.delay_response_time);
-  return stopping_distance &&
-         *front_to_line_m < *stopping_distance - planner_param_.overshoot_tolerance;
+  return stopping_distance && *front_to_line_m < *stopping_distance - params_.overshoot_tolerance;
 }
 
 bool VirtualTrafficLightStop::has_right_of_way(const Module & module) const
