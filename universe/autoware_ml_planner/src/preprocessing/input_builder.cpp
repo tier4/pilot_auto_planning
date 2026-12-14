@@ -20,6 +20,7 @@
 #include "autoware/ml_planner/preprocessing/items/ego_history.hpp"
 #include "autoware/ml_planner/preprocessing/items/ego_shape.hpp"
 #include "autoware/ml_planner/preprocessing/items/goal_pose.hpp"
+#include "autoware/ml_planner/preprocessing/items/traffic_signals.hpp"
 #include "autoware/ml_planner/preprocessing/items/turn_indicators.hpp"
 #include "autoware/ml_planner/utils/utils.hpp"
 
@@ -79,8 +80,7 @@ InputBuilderResult create_input_data_map(
     input_data_map["agent_label"] = create_agent_label(selected_agents, MAX_NUM_NEIGHBORS);
   }
 
-  // Map data on ego reference frame, with the traffic light state history of
-  // each selected lane segment
+  // Map data on ego reference frame
   {
     const std::vector<int64_t> segment_indices =
       map_context.select_lane_segment_indices(map_to_ego_transform, NUM_SEGMENTS_IN_LANE);
@@ -89,13 +89,18 @@ InputBuilderResult create_input_data_map(
     input_data_map["lanes"] = std::move(lanes);
     input_data_map["lane_types"] = std::move(lane_types);
     input_data_map["lanes_speed_limit"] = std::move(lanes_speed_limit);
+  }
 
-    input_data_map["lane_traffic_light_past"] = create_traffic_light_past(
-      frame_inputs.traffic_signals_history, map_context.get_traffic_light_ids(segment_indices),
-      NUM_SEGMENTS_IN_LANE, frame_inputs.frame_time, INPUT_T_WITH_CURRENT,
+  // Traffic lights: one token per physical light in the map box, the past states and the
+  // future the car can know (held states, amber turning red after 3 s)
+  {
+    TrafficLightTokens tokens = create_traffic_light_tokens(
+      map_context.traffic_light_token_table(), frame_inputs.traffic_signals_history,
+      map_to_ego_transform, frame_inputs.frame_time, INPUT_T_WITH_CURRENT, OUTPUT_T,
       constants::PREDICTION_TIME_STEP_S, params.traffic_light_group_msg_timeout_seconds);
-    input_data_map["lane_traffic_light_future"] =
-      infer_traffic_light_future(input_data_map.at("lane_traffic_light_past"));
+    input_data_map["traffic_lights"] = std::move(tokens.lights);
+    input_data_map["traffic_light_past"] = std::move(tokens.past);
+    input_data_map["traffic_light_future"] = std::move(tokens.future);
   }
 
   // Route waypoints on ego reference frame, along the centerlines of the route segments

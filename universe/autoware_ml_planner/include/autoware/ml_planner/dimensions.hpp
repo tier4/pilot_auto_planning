@@ -37,11 +37,13 @@ inline constexpr int64_t POINTS_PER_SEGMENT = 20;
 inline constexpr int64_t POINTS_PER_INTERSECTION_AREA = 40;
 inline constexpr int64_t POINTS_PER_STOP_LINE = 2;
 inline constexpr int64_t POINTS_PER_ROAD_BORDER = 20;
-// Traffic light state encoding:
-// [GREEN, AMBER, RED, UNKNOWN/no-data, WHITE or no light, is-arrow flag]
-// The first five slots are a one-hot color encoding; the last slot is set
-// when the decisive element is an arrow (e.g. green arrow vs. green circle).
-inline constexpr int64_t TRAFFIC_LIGHT_ONE_HOT_DIM = 6;
+// Traffic-light tokens: one per physical light in the map box, nearest first.
+inline constexpr int64_t NUM_TRAFFIC_LIGHT_TOKENS = 64;
+// Token: x, y in the ego frame [m], cos, sin of the direction the light faces, pedestrian flag.
+inline constexpr int64_t TRAFFIC_LIGHT_TOKEN_DIM = 5;
+// State: green, amber, red or unknown circle (exactly one is set), then the green left, up and
+// right arrows.
+inline constexpr int64_t TRAFFIC_LIGHT_STATE_DIM = 7;
 
 inline constexpr int64_t EGO_AGENT_PAST_IDX_X = 0;
 inline constexpr int64_t EGO_AGENT_PAST_IDX_Y = 1;
@@ -109,11 +111,12 @@ inline constexpr std::array<int64_t, 2> GOAL_POSE_SHAPE = {1, POSE_DIM};
 inline constexpr int64_t EGO_SHAPE_DIM = 4;
 inline constexpr std::array<int64_t, 2> EGO_SHAPE_SHAPE = {1, EGO_SHAPE_DIM};
 inline constexpr std::array<int64_t, 2> TURN_INDICATORS_SHAPE = {1, INPUT_T + 1};
-// Per-segment history of the associated traffic light state
-inline constexpr std::array<int64_t, 4> LANE_TRAFFIC_LIGHT_PAST_SHAPE = {
-  1, NUM_SEGMENTS_IN_LANE, INPUT_T + 1, TRAFFIC_LIGHT_ONE_HOT_DIM};
-inline constexpr std::array<int64_t, 4> LANE_TRAFFIC_LIGHT_FUTURE_SHAPE = {
-  1, NUM_SEGMENTS_IN_LANE, OUTPUT_T, TRAFFIC_LIGHT_ONE_HOT_DIM};
+inline constexpr std::array<int64_t, 3> TRAFFIC_LIGHTS_SHAPE = {
+  1, NUM_TRAFFIC_LIGHT_TOKENS, TRAFFIC_LIGHT_TOKEN_DIM};
+inline constexpr std::array<int64_t, 4> TRAFFIC_LIGHT_PAST_SHAPE = {
+  1, NUM_TRAFFIC_LIGHT_TOKENS, INPUT_T + 1, TRAFFIC_LIGHT_STATE_DIM};
+inline constexpr std::array<int64_t, 4> TRAFFIC_LIGHT_FUTURE_SHAPE = {
+  1, NUM_TRAFFIC_LIGHT_TOKENS, OUTPUT_T, TRAFFIC_LIGHT_STATE_DIM};
 
 inline constexpr float POSITION_SCALE = 50.0F;
 inline constexpr float SPEED_SCALE = 15.0F;
