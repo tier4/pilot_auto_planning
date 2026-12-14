@@ -109,7 +109,7 @@ and JSON `measurements_valid` before using measurements as a baseline.
 | `MPPI_BENCHMARK_WARMUP`                    | `10`                                               | Unmeasured stabilization calls, including the separately recorded first call; minimum 1                                 |
 | `MPPI_BENCHMARK_SAMPLES`                   | `100`                                              | Warm measured calls; minimum 1                                                                                          |
 | `MPPI_BENCHMARK_PHASE_TIMING`              | `0`                                                | `1` enables optional host ranges, CUDA events, and rebuild assertions                                                   |
-| `MPPI_BENCHMARK_PARITY`                    | `0`                                                | `1` records exact control, trajectory, cost and population bits after each timed call; diagnostic runs only              |
+| `MPPI_BENCHMARK_PARITY`                    | `0`                                                | `1` records exact control, trajectory, cost and population bits after each timed call; diagnostic runs only             |
 | `MPPI_BENCHMARK_PROJECTION_PRUNING`        | `1`                                                | `0` selects the prepared exhaustive GPU projector; `1` enables conservative group pruning                               |
 | `MPPI_BENCHMARK_COOPERATIVE_OUTPUT_STORES` | `1`                                                | `0` selects legacy dynamics output stores; `1` selects cooperative stores; both benchmark variants force split rollouts |
 | `MPPI_BENCHMARK_ITERATIONS`                | `0`                                                | `0` uses the YAML value; otherwise 1–100 optimizer iterations                                                           |
@@ -672,12 +672,13 @@ bitwise equality of every complete output trajectory.
 
 ## Scenarios and workload checks
 
-The current executable defines 16 scenarios (the earliest measured matrix had 13).
+The current executable defines 18 scenarios (the earliest measured matrix had 13).
 
 | Scenario                                                             | Workload                                                                                     |
 | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `FreeSpaceCached`                                                    | Straight reference, no obstacles or borders                                                  |
 | `StaticObstacles16Cached`, `StaticObstacles64Cached`                 | Parked objects outside the clear reference corridor                                          |
+| `MovingObstacles16`, `MovingObstacles64`                             | Constant-velocity traffic in two lanes each side; every object advances 0/0.5 m per call     |
 | `StaticObstacleReferenceCollision`                                   | Shallow hard-margin overlap with one stationary object, leaving room for avoidance           |
 | `RoadBorderReferenceNearCollision`                                   | Reference within the soft border margin but outside the hard margin                          |
 | `TightCorridor256Cached`                                             | Maximum-capacity road-border geometry                                                        |
@@ -693,9 +694,11 @@ The current executable defines 16 scenarios (the earliest measured matrix had 13
 
 The bounded grid offsets cross snapped grid boundaries without triggering local-frame recentering.
 They preserve relative scene geometry. Object-update cases change geometry rather than merely
-timestamps; all objects remain stationary within each prediction horizon. One tracked object
-produces one hypothesis here. Tied predicted paths, moving objects, vegetation, and production
-closed-loop history are not covered by this initial matrix.
+timestamps. Outside the moving-object scenes, all objects remain stationary within each prediction
+horizon. The moving-object scenes use tracked objects without predicted paths, so each is
+extrapolated at constant velocity, and they rebuild the obstacle maps on every call. One tracked
+object produces one hypothesis here. Tied predicted paths, vegetation, and production closed-loop
+history are not covered.
 
 Before timing, the reference-collision cases check their stated hard/soft input condition. Every
 optimization must process the full horizon and requested iteration count. Successful cases must
