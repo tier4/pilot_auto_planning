@@ -34,10 +34,22 @@ if(BUILD_TESTING)
   set_target_properties(test_path_tracking_geometry PROPERTIES CXX_STANDARD 17)
   set_tests_properties(test_path_tracking_geometry PROPERTIES LABELS "cost;unit" TIMEOUT 30)
 
+  ament_add_gtest(test_obstacle_margin_profile
+    test/test_obstacle_margin_profile.cpp
+  )
+  target_include_directories(test_obstacle_margin_profile PRIVATE include)
+  set_target_properties(test_obstacle_margin_profile PROPERTIES CXX_STANDARD 17)
+  set_tests_properties(test_obstacle_margin_profile PROPERTIES LABELS "cost;unit" TIMEOUT 30)
+
   ament_add_gtest(test_preferred_lane_centerline test/test_preferred_lane_centerline.cpp)
   target_link_libraries(test_preferred_lane_centerline mppi_trajectory_utils)
   set_target_properties(test_preferred_lane_centerline PROPERTIES CXX_STANDARD 17)
   set_tests_properties(test_preferred_lane_centerline PROPERTIES LABELS "cost;unit" TIMEOUT 30)
+
+  ament_add_gtest(test_mppi_costmap_grid test/test_mppi_costmap_grid.cpp)
+  target_link_libraries(test_mppi_costmap_grid mppi_trajectory_utils)
+  set_target_properties(test_mppi_costmap_grid PROPERTIES CXX_STANDARD 17)
+  set_tests_properties(test_mppi_costmap_grid PROPERTIES LABELS "cpu;unit" TIMEOUT 30)
 
   ament_add_gtest(test_mppi_trajectory_utils
     test/test_trajectory_utils.cpp
@@ -173,6 +185,9 @@ if(CUDA_AVAIL)
     set_property(TARGET ${target} APPEND PROPERTY
       INSTALL_RPATH "${_mppi_acados_lib_dir}")
   endfunction()
+
+  find_package(OpenGL REQUIRED)
+  find_package(glfw3 REQUIRED)
 
   set(CUDA_PROPAGATE_HOST_FLAGS OFF)
   list(APPEND CUDA_NVCC_FLAGS "--expt-relaxed-constexpr -diag-suppress 20012")
@@ -337,6 +352,7 @@ if(CUDA_AVAIL)
     geometry_msgs::geometry_msgs__rosidl_generator_cpp
     nav_msgs::nav_msgs__rosidl_generator_cpp
   )
+  mppi_link_acados_runtime(mppi_open_loop_line_sim)
   set_target_properties(mppi_open_loop_line_sim PROPERTIES
     CXX_STANDARD 17
     POSITION_INDEPENDENT_CODE ON
