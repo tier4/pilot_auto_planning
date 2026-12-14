@@ -21,6 +21,7 @@
 
 #include <autoware_utils_debug/time_keeper.hpp>
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -42,6 +43,8 @@ struct TrajectoryPlannerDebug
 {
   std::map<std::string, Trajectory> trajectories;
   std::map<std::string, MarkerArray> markers;
+  //! Status codes of the optimizations the planner runs, by name (layout defined by the planner)
+  std::map<std::string, std::vector<std::int32_t>> solver_statuses;
 };
 
 struct PlannedTrajectory
