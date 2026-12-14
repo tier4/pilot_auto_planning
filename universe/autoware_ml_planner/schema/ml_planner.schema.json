@@ -76,7 +76,7 @@
         "current_lane_tracks_file": {
           "type": "string",
           "default": "",
-          "description": "File with the stored tracks of earlier drives on this map (.npy, (P, 7) float64: x, y, heading, drive, part, goal x, goal y). Where at least three of them passed through the ego's position on the way to the same goal, the route subgoal is taken from their median path. Empty: no stored drives, the route subgoal always comes from the route waypoints. Read at start only."
+          "description": "Absolute path of the stored tracks of earlier drives on this map (.npy float64 table, layout in current_lane_path.hpp). Where at least three of them passed through the ego's position on the way to the same goal, the route subgoal is taken from their median path. Empty: no stored drives, the route subgoal always comes from the route waypoints. Read at start only."
         },
         "build_only": {
           "type": "boolean",

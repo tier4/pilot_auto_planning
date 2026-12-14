@@ -47,7 +47,7 @@ public:
 
   /**
    * @brief Load the tracks from a .npy file.
-   * @param file Path of a (P, 7) float64 array, see the other constructor. An empty path gives no
+   * @param file Path of a float64 track table, see unpack_lane_track_table. An empty path gives no
    * stored drives.
    */
   explicit LaneTracks(const std::string & file);
@@ -100,6 +100,25 @@ private:
   std::vector<uint32_t> cell_start_;
   std::vector<uint32_t> cell_points_;
 };
+
+/**
+ * @brief The track points of a stored track table, as LaneTracks takes them.
+ *
+ * The table has two float64 columns, in the map frame in meters. Row 0 holds the number of points
+ * P and of parts K, row 1 the number of goal runs R and of goals G. Then come P point rows (x, y)
+ * in the order of the parts, K part rows (first point row, drive number), R goal-run rows (first
+ * point row, goal row or -1 for an unknown goal; a run is a stretch of points with one goal) and G
+ * goal rows (x, y). The table has no heading: the heading of a point is the direction from the
+ * point before to the point after it in its part, one-sided at the two ends and NaN for a part of
+ * one point, which is how the dataset builder makes it. Drive and goal are stored once per part and
+ * once per goal run, so the table is about a third of the (P, 7) points.
+ *
+ * @param table The (2 + P + K + R + G, 2) table.
+ * @return (P, 7) points as LaneTracks(const xt::xarray<double> &) takes them; the part number of a
+ * point is the row of its part.
+ * @throws std::invalid_argument when the table does not have this layout.
+ */
+xt::xarray<double> unpack_lane_track_table(const xt::xarray<double> & table);
 
 /**
  * @brief Turn a current-lane path into route waypoints in the ego frame.

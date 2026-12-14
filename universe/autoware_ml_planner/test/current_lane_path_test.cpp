@@ -24,7 +24,9 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
+#include <stdexcept>
 #include <vector>
 
 namespace autoware::ml_planner::test
@@ -35,6 +37,7 @@ using autoware::ml_planner::constants::CURRENT_LANE_PATH_STEP_M;
 using autoware::ml_planner::preprocess::create_route_waypoints_on_current_lane_path;
 using autoware::ml_planner::preprocess::LaneTracks;
 using autoware::ml_planner::preprocess::PathPoint;
+using autoware::ml_planner::preprocess::unpack_lane_track_table;
 
 namespace
 {
@@ -86,6 +89,58 @@ TrackRows three_drives(const double start = -20.0, const double end = 120.0)
   return rows;
 }
 }  // namespace
+
+TEST(CurrentLanePathTest, TrackTableGivesThePointsWithTheirHeading)
+{
+  // Drive 7: a part of three points that turns left, then a part of one point; drive 9: one point.
+  // Goal runs: points 0-1 goal row 1, points 2-3 no goal, point 4 goal row 0
+  const xt::xarray<double> table = {{5.0, 3.0}, {3.0, 2.0},    {0.0, 0.0},   {2.0, 0.0},
+                                    {2.0, 2.0}, {10.0, 10.0},  {20.0, 20.0}, {0.0, 7.0},
+                                    {3.0, 7.0}, {4.0, 9.0},    {0.0, 1.0},   {2.0, -1.0},
+                                    {4.0, 0.0}, {500.0, 0.25}, {-1.0, 2.0}};
+  const auto points = unpack_lane_track_table(table);
+  ASSERT_EQ(points.shape()[0], 5u);
+  ASSERT_EQ(points.shape()[1], 7u);
+  EXPECT_NEAR(points(2, 0), 2.0, tolerance);
+  EXPECT_NEAR(points(2, 1), 2.0, tolerance);
+  EXPECT_NEAR(points(0, 2), 0.0, tolerance);
+  EXPECT_NEAR(points(1, 2), M_PI / 4.0, tolerance);
+  EXPECT_NEAR(points(2, 2), M_PI / 2.0, tolerance);
+  EXPECT_TRUE(std::isnan(points(3, 2)));
+  EXPECT_TRUE(std::isnan(points(4, 2)));
+  EXPECT_NEAR(points(2, 3), 7.0, tolerance);
+  EXPECT_NEAR(points(3, 3), 7.0, tolerance);
+  EXPECT_NEAR(points(4, 3), 9.0, tolerance);
+  EXPECT_NEAR(points(2, 4), 0.0, tolerance);
+  EXPECT_NEAR(points(3, 4), 1.0, tolerance);
+  EXPECT_NEAR(points(4, 4), 2.0, tolerance);
+  EXPECT_NEAR(points(1, 5), -1.0, tolerance);
+  EXPECT_NEAR(points(1, 6), 2.0, tolerance);
+  EXPECT_TRUE(std::isnan(points(2, 5)));
+  EXPECT_TRUE(std::isnan(points(3, 6)));
+  EXPECT_NEAR(points(4, 5), 500.0, tolerance);
+  EXPECT_NEAR(points(4, 6), 0.25, tolerance);
+}
+
+TEST(CurrentLanePathTest, TrackTableWithWrongRowsIsRefused)
+{
+  // Two points announced, one present
+  const xt::xarray<double> missing_point = {
+    {2.0, 1.0}, {1.0, 0.0}, {0.0, 0.0}, {0.0, 7.0}, {0.0, -1.0}};
+  EXPECT_THROW(unpack_lane_track_table(missing_point), std::invalid_argument);
+  // The first part does not start at point 0
+  const xt::xarray<double> late_part = {{2.0, 1.0}, {1.0, 0.0}, {0.0, 0.0},
+                                        {2.0, 0.0}, {1.0, 7.0}, {0.0, -1.0}};
+  EXPECT_THROW(unpack_lane_track_table(late_part), std::invalid_argument);
+  // A goal row that does not exist
+  const xt::xarray<double> missing_goal = {
+    {1.0, 1.0}, {1.0, 0.0}, {0.0, 0.0}, {0.0, 7.0}, {0.0, 3.0}};
+  EXPECT_THROW(unpack_lane_track_table(missing_goal), std::invalid_argument);
+  // A count that is not a whole number
+  const xt::xarray<double> broken_count = {
+    {1.5, 1.0}, {1.0, 0.0}, {0.0, 0.0}, {0.0, 7.0}, {0.0, -1.0}};
+  EXPECT_THROW(unpack_lane_track_table(broken_count), std::invalid_argument);
+}
 
 TEST(CurrentLanePathTest, TrackPointWithoutAPositionOrWholeDriveIsRefused)
 {

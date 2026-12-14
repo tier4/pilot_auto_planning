@@ -34,6 +34,8 @@ namespace autoware::ml_planner::preprocess
 namespace
 {
 constexpr size_t track_columns = 7;
+constexpr size_t table_columns = 2;
+constexpr size_t table_header_rows = 2;
 constexpr double min_length_m = 1e-6;
 constexpr double not_a_number = std::numeric_limits<double>::quiet_NaN();
 
@@ -61,9 +63,98 @@ xt::xarray<double> load_track_file(const std::string & file)
   if (file.empty()) {
     return xt::zeros<double>({size_t{0}, track_columns});
   }
-  return xt::load_npy<double>(file);
+  return unpack_lane_track_table(xt::load_npy<double>(file));
+}
+
+// A count or row number of the track table: a whole number from low to below high
+int64_t table_number(const double value, const int64_t low, const int64_t high)
+{
+  if (!(value >= static_cast<double>(low) && value < static_cast<double>(high) &&
+        value == std::floor(value))) {
+    throw std::invalid_argument("unpack_lane_track_table: a count or row number is out of range");
+  }
+  return static_cast<int64_t>(value);
+}
+
+// The first point rows of the parts or goal runs: the first is 0, each is above the one before
+std::vector<int64_t> section_starts(
+  const xt::xarray<double> & table, const size_t first_row, const int64_t count,
+  const int64_t num_points)
+{
+  std::vector<int64_t> starts;
+  for (int64_t i = 0; i < count; ++i) {
+    const int64_t low = starts.empty() ? 0 : starts.back() + 1;
+    const int64_t start =
+      table_number(table(first_row + static_cast<size_t>(i), 0), low, num_points);
+    if (starts.empty() && start != 0) {
+      throw std::invalid_argument(
+        "unpack_lane_track_table: the first part or goal run must start at point 0");
+    }
+    starts.push_back(start);
+  }
+  return starts;
 }
 }  // namespace
+
+xt::xarray<double> unpack_lane_track_table(const xt::xarray<double> & table)
+{
+  if (
+    table.dimension() != 2 || table.shape()[0] < table_header_rows ||
+    table.shape()[1] != table_columns) {
+    throw std::invalid_argument(
+      "unpack_lane_track_table: the table must be a (2 + P + K + R + G, 2) array");
+  }
+  constexpr int64_t most_rows = int64_t{1} << 31;
+  const int64_t num_points = table_number(table(0, 0), 0, most_rows);
+  const int64_t num_parts = table_number(table(0, 1), 0, most_rows);
+  const int64_t num_runs = table_number(table(1, 0), 0, most_rows);
+  const int64_t num_goals = table_number(table(1, 1), 0, most_rows);
+  const size_t first_part_row = table_header_rows + static_cast<size_t>(num_points);
+  const size_t first_run_row = first_part_row + static_cast<size_t>(num_parts);
+  const size_t first_goal_row = first_run_row + static_cast<size_t>(num_runs);
+  if (
+    table.shape()[0] != first_goal_row + static_cast<size_t>(num_goals) ||
+    (num_points > 0 && (num_parts == 0 || num_runs == 0))) {
+    throw std::invalid_argument("unpack_lane_track_table: the row counts do not match the table");
+  }
+  const auto part_starts = section_starts(table, first_part_row, num_parts, num_points);
+  const auto run_starts = section_starts(table, first_run_row, num_runs, num_points);
+
+  const auto num_rows = static_cast<size_t>(num_points);
+  xt::xarray<double> points = xt::zeros<double>({num_rows, track_columns});
+  size_t part = 0;
+  size_t run = 0;
+  for (size_t point = 0; point < num_rows; ++point) {
+    const auto at = static_cast<int64_t>(point);
+    while (part + 1 < part_starts.size() && part_starts[part + 1] <= at) {
+      ++part;
+    }
+    while (run + 1 < run_starts.size() && run_starts[run + 1] <= at) {
+      ++run;
+    }
+    const int64_t goal = table_number(table(first_run_row + run, 1), -1, num_goals);
+    points(point, 0) = table(table_header_rows + point, 0);
+    points(point, 1) = table(table_header_rows + point, 1);
+    points(point, 3) = table(first_part_row + part, 1);
+    points(point, 4) = static_cast<double>(part);
+    points(point, 5) =
+      goal < 0 ? not_a_number : table(first_goal_row + static_cast<size_t>(goal), 0);
+    points(point, 6) =
+      goal < 0 ? not_a_number : table(first_goal_row + static_cast<size_t>(goal), 1);
+  }
+  // The heading: from the point before to the point after in the same part
+  for (size_t point = 0; point < num_rows; ++point) {
+    const bool has_before = point > 0 && points(point - 1, 4) == points(point, 4);
+    const bool has_after = point + 1 < num_rows && points(point + 1, 4) == points(point, 4);
+    const size_t before = has_before ? point - 1 : point;
+    const size_t after = has_after ? point + 1 : point;
+    points(point, 2) =
+      before == after
+        ? not_a_number
+        : std::atan2(points(after, 1) - points(before, 1), points(after, 0) - points(before, 0));
+  }
+  return points;
+}
 
 LaneTracks::LaneTracks(const std::string & file) : LaneTracks(load_track_file(file))
 {
