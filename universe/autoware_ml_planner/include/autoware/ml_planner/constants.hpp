@@ -50,6 +50,9 @@ constexpr double LANE_SEGMENT_MAX_LENGTH_M = 40.0;
 // linear interpolation. Original points are always kept. A road border piece of
 // POINTS_PER_ROAD_BORDER points is at most (POINTS_PER_ROAD_BORDER - 1) * this long.
 constexpr double ROAD_BORDER_MAX_STEP_M = 2.5;
+// Route subgoal (preprocessing/items/route_subgoal.hpp): the route input of the model is the point
+// this far along the route ahead of the ego. It must equal the value the model was trained with.
+constexpr double ROUTE_SUBGOAL_DISTANCE_M = 50.0;
 
 }  // namespace autoware::ml_planner::constants
 

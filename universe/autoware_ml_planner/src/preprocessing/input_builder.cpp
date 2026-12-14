@@ -20,6 +20,7 @@
 #include "autoware/ml_planner/preprocessing/items/ego_history.hpp"
 #include "autoware/ml_planner/preprocessing/items/ego_shape.hpp"
 #include "autoware/ml_planner/preprocessing/items/goal_pose.hpp"
+#include "autoware/ml_planner/preprocessing/items/route_subgoal.hpp"
 #include "autoware/ml_planner/preprocessing/items/turn_indicators.hpp"
 #include "autoware/ml_planner/utils/utils.hpp"
 
@@ -107,6 +108,9 @@ InputBuilderResult create_input_data_map(
       map_to_ego_transform, segment_indices, NUM_ROUTE_WAYPOINTS, ROUTE_WAYPOINT_SPACING_M,
       params.route_type);
   }
+  // Route subgoal, the route input of the model. The route waypoints stay in the map for the
+  // debug marker and the diagnostics.
+  input_data_map["route_subgoal"] = create_route_subgoal(input_data_map.at("route_waypoints"));
 
   // Intersection areas, stop lines, and road borders
   input_data_map["intersection_area"] =

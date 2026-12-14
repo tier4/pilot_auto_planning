@@ -669,6 +669,21 @@ void MLPlanner::publish_debug_markers(
       ego_to_map_transform, input_data_map.at("route_waypoints"),
       {1, 1, NUM_ROUTE_WAYPOINTS, ROUTE_WAYPOINTS_SHAPE[2]}, timestamp, lifetime,
       {0.8f, 0.8f, 0.8f, 0.8f}, "route_waypoints", "map");
+    // The route subgoal as a cross of two 2 m lines; nothing without a route
+    const xt::xarray<float> & subgoal = input_data_map.at("route_subgoal");
+    const float subgoal_x = subgoal[X];
+    const float subgoal_y = subgoal[Y];
+    if (subgoal_x != 0.0F || subgoal_y != 0.0F) {
+      const xt::xarray<float> cross = {
+        {{subgoal_x - 1.0F, subgoal_y}, {subgoal_x + 1.0F, subgoal_y}},
+        {{subgoal_x, subgoal_y - 1.0F}, {subgoal_x, subgoal_y + 1.0F}}};
+      const auto subgoal_markers = utils::create_map_polyline_marker(
+        ego_to_map_transform, cross, {1, 2, 2, 2}, timestamp, lifetime, {0.1f, 0.6f, 0.55f, 0.9f},
+        "route_subgoal", "map");
+      route_markers.markers.insert(
+        route_markers.markers.end(), subgoal_markers.markers.begin(),
+        subgoal_markers.markers.end());
+    }
     pub_route_marker_->publish(route_markers);
   }
 
@@ -804,6 +819,8 @@ void MLPlanner::on_timer()
     "valid_lane_count", core_->count_valid_elements(input_data_map, "lanes"));
   diagnostics_inference_->add_key_value(
     "valid_route_count", core_->count_valid_elements(input_data_map, "route_waypoints"));
+  diagnostics_inference_->add_key_value(
+    "valid_route_subgoal_count", core_->count_valid_elements(input_data_map, "route_subgoal"));
   diagnostics_inference_->add_key_value(
     "valid_intersection_area_count",
     core_->count_valid_elements(input_data_map, "intersection_area"));

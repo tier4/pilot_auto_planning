@@ -71,7 +71,7 @@
           "type": "string",
           "default": "ego_start",
           "enum": ["ego_start", "segment_start"],
-          "description": "Start of route_waypoints: the ego projection on the route (ego_start) or the start of the ego's route segment (segment_start). Must match the model."
+          "description": "Start of the route waypoints that the route subgoal is measured along: the ego projection on the route (ego_start) or the start of the ego's route segment (segment_start)."
         },
         "build_only": {
           "type": "boolean",

@@ -94,10 +94,17 @@ inline constexpr std::array<int64_t, 3> LANE_TYPES_SHAPE = {1, NUM_SEGMENTS_IN_L
 inline constexpr std::array<int64_t, 3> LANES_HAS_SPEED_LIMIT_SHAPE = {1, NUM_SEGMENTS_IN_LANE, 1};
 inline constexpr std::array<int64_t, 3> LANES_SPEED_LIMIT_SHAPE = {1, NUM_SEGMENTS_IN_LANE, 1};
 // Route waypoints: x, y, cos, sin of the route direction at points ROUTE_WAYPOINT_SPACING_M apart
-// along the route from the start given by route_type. Points past the route end are zero.
+// along the route from the start given by route_type. Points past the route end are zero. They
+// are not a model input: the route subgoal is built from them.
 inline constexpr int64_t NUM_ROUTE_WAYPOINTS = 25;
 inline constexpr double ROUTE_WAYPOINT_SPACING_M = 5.0;
 inline constexpr std::array<int64_t, 3> ROUTE_WAYPOINTS_SHAPE = {1, NUM_ROUTE_WAYPOINTS, POSE_DIM};
+// Route subgoal, the route input of the model: x, y of the point ROUTE_SUBGOAL_DISTANCE_M along
+// the route ahead of the ego (see preprocessing/items/route_subgoal.hpp). Zero without a route.
+inline constexpr int64_t NUM_ROUTE_SUBGOALS = 1;
+inline constexpr int64_t ROUTE_SUBGOAL_DIM = 2;
+inline constexpr std::array<int64_t, 3> ROUTE_SUBGOAL_SHAPE = {
+  1, NUM_ROUTE_SUBGOALS, ROUTE_SUBGOAL_DIM};
 inline constexpr std::array<int64_t, 4> INTERSECTION_AREA_SHAPE = {
   1, NUM_INTERSECTION_AREAS, POINTS_PER_INTERSECTION_AREA, 2};
 inline constexpr std::array<int64_t, 4> STOP_LINES_SHAPE = {

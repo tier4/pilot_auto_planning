@@ -51,7 +51,7 @@ SingleStepInference::SingleStepInference(
     autoware::cuda_utils::make_unique<float[]>(allocate(LANE_TRAFFIC_LIGHT_PAST_SHAPE));
   lane_traffic_light_future_d_ =
     autoware::cuda_utils::make_unique<float[]>(allocate(LANE_TRAFFIC_LIGHT_FUTURE_SHAPE));
-  route_waypoints_d_ = autoware::cuda_utils::make_unique<float[]>(allocate(ROUTE_WAYPOINTS_SHAPE));
+  route_subgoal_d_ = autoware::cuda_utils::make_unique<float[]>(allocate(ROUTE_SUBGOAL_SHAPE));
   intersection_area_d_ =
     autoware::cuda_utils::make_unique<float[]>(allocate(INTERSECTION_AREA_SHAPE));
   stop_lines_d_ = autoware::cuda_utils::make_unique<float[]>(allocate(STOP_LINES_SHAPE));
@@ -100,7 +100,7 @@ void SingleStepInference::load_engine(const std::string & model_path)
   add_input("lanes_speed_limit", LANES_SPEED_LIMIT_SHAPE);
   add_input("lane_traffic_light_past", LANE_TRAFFIC_LIGHT_PAST_SHAPE);
   add_input("lane_traffic_light_future", LANE_TRAFFIC_LIGHT_FUTURE_SHAPE);
-  add_input("route_waypoints", ROUTE_WAYPOINTS_SHAPE);
+  add_input("route_subgoal", ROUTE_SUBGOAL_SHAPE);
   add_input("intersection_area", INTERSECTION_AREA_SHAPE);
   add_input("stop_lines", STOP_LINES_SHAPE);
   add_input("road_borders", ROAD_BORDERS_SHAPE);
@@ -134,7 +134,7 @@ void SingleStepInference::bind_buffers()
   bind_input(
     "lane_traffic_light_future", LANE_TRAFFIC_LIGHT_FUTURE_SHAPE,
     lane_traffic_light_future_d_.get());
-  bind_input("route_waypoints", ROUTE_WAYPOINTS_SHAPE, route_waypoints_d_.get());
+  bind_input("route_subgoal", ROUTE_SUBGOAL_SHAPE, route_subgoal_d_.get());
   bind_input("intersection_area", INTERSECTION_AREA_SHAPE, intersection_area_d_.get());
   bind_input("stop_lines", STOP_LINES_SHAPE, stop_lines_d_.get());
   bind_input("road_borders", ROAD_BORDERS_SHAPE, road_borders_d_.get());
@@ -160,7 +160,7 @@ void SingleStepInference::transfer_inputs_to_device(const preprocess::TensorMap 
   transfer("lanes_speed_limit", lanes_speed_limit_d_);
   transfer("lane_traffic_light_past", lane_traffic_light_past_d_);
   transfer("lane_traffic_light_future", lane_traffic_light_future_d_);
-  transfer("route_waypoints", route_waypoints_d_);
+  transfer("route_subgoal", route_subgoal_d_);
   transfer("intersection_area", intersection_area_d_);
   transfer("stop_lines", stop_lines_d_);
   transfer("road_borders", road_borders_d_);

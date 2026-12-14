@@ -55,6 +55,7 @@ set(ML_PLANNER_SOURCES
   src/preprocessing/items/ego_shape.cpp
   src/preprocessing/items/goal_pose.cpp
   src/preprocessing/items/map.cpp
+  src/preprocessing/items/route_subgoal.cpp
   src/preprocessing/items/traffic_signals.cpp
   src/preprocessing/items/turn_indicators.cpp
   src/preprocessing/preprocessing_utils.cpp
@@ -150,6 +151,7 @@ if(BUILD_TESTING)
     test/map_level_selection_test.cpp
     test/road_border_avoidance_test.cpp
     test/road_border_split_test.cpp
+    test/route_subgoal_test.cpp
     test/route_segment_selection_test.cpp
     test/route_waypoints_test.cpp
     test/turn_indicator_hold_test.cpp

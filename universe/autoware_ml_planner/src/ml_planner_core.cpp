@@ -522,6 +522,10 @@ int64_t MLPlannerCore::count_valid_elements(
     return postprocess::count_valid_elements(
       input_data_map.at("route_waypoints"), ROUTE_WAYPOINTS_SHAPE[1], 1, ROUTE_WAYPOINTS_SHAPE[2],
       batch_idx);
+  } else if (data_key == "route_subgoal") {
+    return postprocess::count_valid_elements(
+      input_data_map.at("route_subgoal"), ROUTE_SUBGOAL_SHAPE[1], 1, ROUTE_SUBGOAL_SHAPE[2],
+      batch_idx);
   } else if (data_key == "intersection_area") {
     return postprocess::count_valid_elements(
       input_data_map.at("intersection_area"), INTERSECTION_AREA_SHAPE[1],

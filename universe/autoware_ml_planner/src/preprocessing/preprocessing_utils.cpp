@@ -45,7 +45,8 @@ void normalize_input_data(TensorMap & input_data_map)
   scale_pose_xy(input_data_map.at("goal_pose"));
   scale_pose_xy(input_data_map.at("route_waypoints"));
 
-  for (const char * key : {"lanes", "intersection_area", "stop_lines", "road_borders"}) {
+  for (const char * key :
+       {"lanes", "route_subgoal", "intersection_area", "stop_lines", "road_borders"}) {
     divide_all(input_data_map.at(key), POSITION_SCALE);
   }
   divide_all(input_data_map.at("lanes_speed_limit"), SPEED_SCALE);
