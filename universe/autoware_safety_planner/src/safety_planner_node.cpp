@@ -357,6 +357,16 @@ void SafetyPlannerNode::publish_planner_debug_trajectories(
     }
     pub->publish(trajectory);
   }
+  for (const auto & [name, status] : debug.solver_statuses) {
+    auto & pub = planner_debug_status_pubs_[side + "/" + name];
+    if (!pub) {
+      pub = this->create_publisher<Int32MultiArrayStamped>("~/debug/" + side + "/" + name, 1);
+    }
+    Int32MultiArrayStamped msg;
+    msg.stamp = now();
+    msg.data = status;
+    pub->publish(msg);
+  }
 }
 
 void SafetyPlannerNode::publish_debug_markers(const SafetyPlannerResult::Debug & debug) const

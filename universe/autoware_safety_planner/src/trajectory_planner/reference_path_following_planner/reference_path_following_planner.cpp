@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <limits>
 #include <memory>
@@ -506,6 +507,11 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
            a;
   }();
 
+  LateralOptimizationReport report;
+  const auto adopt = [&](const LateralAttempt attempt) {
+    report.adopted = attempt;
+    debug.solver_statuses[LATERAL_STATUS_NAME] = to_status_array(report);
+  };
   std::optional<std::vector<double>> offsets;
   if (ss.size() < 4) {
     // Too short for the end conditions of the QP (the ego within ~3 m of the path end): the path
@@ -514,6 +520,7 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
     for (const double s : ss) {
       offsets->push_back(ego.l + (s - ego.s) * ego_slope);
     }
+    adopt(LateralAttempt::SHORT_STRAIGHT);
   } else {
     std::vector<double> nominal(ss.size(), 0.0);
     nominal[0] = ego.l;
@@ -554,25 +561,35 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
     // curvature everywhere; a per sample limit is not worth the change to the QP. Last, the end
     // is left free: a path from the ego that does not reach the goal is taken over none
     const double relaxed_curvature = std::max(steerable_curvature, curvature_max * 1.001);
-    const auto solve =
-      [&](const double max_curvature, const bool hold_end, const bool continuous_steer) {
-        return optimize_goal_shift(
-          nominal, curvature, SAMPLE_INTERVAL_M, max_curvature, lower, upper, p.deviation_weight,
-          hold_end, previous, p.stability_weight,
-          continuous_steer ? std::make_optional(ego_curvature) : std::nullopt,
-          continuous_steer ? max_curvature_rate : INF);
-      };
-    offsets = solve(steerable_curvature, true, true);
+    const auto solve = [&](
+                         const LateralAttempt attempt, const double max_curvature,
+                         const bool hold_end, const bool continuous_steer) {
+      LateralOptimizationDiagnostics diagnostics;
+      auto solved = optimize_goal_shift(
+        nominal, curvature, SAMPLE_INTERVAL_M, max_curvature, lower, upper, p.deviation_weight,
+        hold_end, previous, p.stability_weight,
+        continuous_steer ? std::make_optional(ego_curvature) : std::nullopt,
+        continuous_steer ? max_curvature_rate : INF, &diagnostics);
+      report.attempts[static_cast<std::size_t>(attempt)] = {true, diagnostics};
+      if (solved) {
+        adopt(attempt);
+      }
+      return solved;
+    };
+    offsets = solve(LateralAttempt::STEERABLE, steerable_curvature, true, true);
     if (!offsets && curvature_max > steerable_curvature) {
-      offsets = solve(relaxed_curvature, true, true);
+      offsets = solve(LateralAttempt::RELAXED_CURVATURE, relaxed_curvature, true, true);
     }
     if (!offsets) {
-      offsets = solve(relaxed_curvature, false, true);
+      offsets = solve(LateralAttempt::END_FREE, relaxed_curvature, false, true);
     }
     // The steer continuity is given up last: the steer rate at speed can leave no room between
     // the bounds (the wheels turned towards a curb close ahead)
     if (!offsets) {
-      offsets = solve(relaxed_curvature, false, false);
+      offsets = solve(LateralAttempt::NO_STEER_CONTINUITY, relaxed_curvature, false, false);
+    }
+    if (!offsets) {
+      adopt(LateralAttempt::FAILED);
     }
   }
   std::optional<PathPointTrajectory> shifted;
@@ -618,6 +635,20 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
   }
   debug.markers["reference_path_following_shifted_path"].markers.push_back(std::move(marker));
   return shifted;
+}
+
+std::vector<std::int32_t> to_status_array(const LateralOptimizationReport & report)
+{
+  constexpr std::int32_t NOT_TRIED = -1;
+  std::vector<std::int32_t> status;
+  status.reserve(1 + 2 * NUM_LATERAL_ATTEMPTS);
+  status.push_back(static_cast<std::int32_t>(report.adopted));
+  for (const auto & attempt : report.attempts) {
+    status.push_back(
+      attempt.tried ? static_cast<std::int32_t>(attempt.diagnostics.status) : NOT_TRIED);
+    status.push_back(attempt.diagnostics.osqp_status);
+  }
+  return status;
 }
 
 }  // namespace autoware::safety_planner::experimental

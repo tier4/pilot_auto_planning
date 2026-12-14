@@ -18,6 +18,8 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace autoware::safety_planner
@@ -96,6 +98,46 @@ TEST(OptimizeGoalShift, ReportsCrossedBoundsWithoutSolving)
   lo[5] = 0.9;
   hi[5] = 0.8;
   EXPECT_FALSE(optimize_goal_shift(nominal, straight, 1.0, 0.13, lo, hi).has_value());
+}
+
+TEST(OptimizeGoalShift, ReportsHowItEnded)
+{
+  constexpr double ds = 1.0;
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  struct Case
+  {
+    const char * name;
+    std::size_t n;
+    double max_curvature;
+    bool crossed_bounds;
+    LateralOptimizationStatus status;
+    std::int32_t osqp_status;
+  };
+  // The setups of the tests above: a ramp the bound admits, one it does not (OSQP primal
+  // infeasible), crossed bounds and too few samples
+  const std::vector<Case> cases{
+    {"solved", 10, 0.13, false, LateralOptimizationStatus::SOLVED, 1},
+    {"infeasible", 10, 0.05, false, LateralOptimizationStatus::OSQP_FAILED, -3},
+    {"crossed bounds", 10, 0.13, true, LateralOptimizationStatus::BOUNDS_INVERTED, 0},
+    {"too short", 2, 0.13, false, LateralOptimizationStatus::TOO_SHORT, 0},
+  };
+  for (const auto & c : cases) {
+    const auto nominal = quintic_ramp(c.n, 3.0);
+    const std::vector<double> straight(nominal.size(), 0.0);
+    std::vector<double> lo(nominal.size(), -10.0);
+    std::vector<double> hi(nominal.size(), 10.0);
+    if (c.crossed_bounds) {
+      lo[5] = 0.9;
+      hi[5] = 0.8;
+    }
+    LateralOptimizationDiagnostics diagnostics;
+    const auto shifted = optimize_goal_shift(
+      nominal, straight, ds, c.max_curvature, lo, hi, 1.0e-6, true, {}, 0.0, std::nullopt, inf,
+      &diagnostics);
+    EXPECT_EQ(shifted.has_value(), c.status == LateralOptimizationStatus::SOLVED) << c.name;
+    EXPECT_EQ(diagnostics.status, c.status) << c.name;
+    EXPECT_EQ(diagnostics.osqp_status, c.osqp_status) << c.name;
+  }
 }
 
 }  // namespace autoware::safety_planner

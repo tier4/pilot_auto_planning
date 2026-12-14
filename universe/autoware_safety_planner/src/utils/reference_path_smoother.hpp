@@ -19,6 +19,7 @@
 
 #include <lanelet2_core/primitives/Lanelet.h>
 
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <utility>
@@ -43,6 +44,21 @@ std::optional<PathPointTrajectory> smooth_reference_path(
   const PathPointTrajectory & path, const lanelet::ConstLanelets & lanelets,
   double vehicle_half_width_m, double clearance_m);
 
+//! How optimize_goal_shift ended. The values are published as they are: new ones are appended only
+enum class LateralOptimizationStatus : std::int32_t {
+  SOLVED = 0,
+  BOUNDS_INVERTED = 1,  //!< a lower bound above its upper bound; OSQP is not run
+  OSQP_FAILED = 2,      //!< OSQP did not report solved
+  NON_FINITE = 3,       //!< OSQP reported solved with a non-finite offset
+  TOO_SHORT = 4,        //!< fewer samples than the end conditions take
+};
+
+struct LateralOptimizationDiagnostics
+{
+  LateralOptimizationStatus status{LateralOptimizationStatus::SOLVED};
+  std::int32_t osqp_status{0};  //!< OSQP status code of the last pass; 0 when OSQP was not run
+};
+
 //! Refines a lateral offset profile l_i (spacing ds) laid over a centerline of the given
 //! curvature: minimizes the sum of squared second differences plus deviation_weight times the sum
 //! of squared offsets, keeps the value and the slope at both ends of `nominal` (so the goal pose
@@ -52,14 +68,16 @@ std::optional<PathPointTrajectory> smooth_reference_path(
 //! previous (empty: none). With start_curvature the curvature of the resulting path at the second
 //! sample is held at it (clamped to max_curvature), and the change of the curvature between
 //! consecutive samples within max_curvature_rate [1/m per m]. Returns nullopt when the QP does not
-//! solve, which is also how an infeasible problem reports itself.
+//! solve, which is also how an infeasible problem reports itself. How it ended is written to
+//! diagnostics unless null
 std::optional<std::vector<double>> optimize_goal_shift(
   const std::vector<double> & nominal, const std::vector<double> & centerline_curvature, double ds,
   double max_curvature, const std::vector<double> & lower_bound,
   const std::vector<double> & upper_bound, double deviation_weight = 1.0e-6, bool hold_end = true,
   const std::vector<double> & previous = {}, double previous_weight = 0.0,
   std::optional<double> start_curvature = std::nullopt,
-  double max_curvature_rate = std::numeric_limits<double>::infinity());
+  double max_curvature_rate = std::numeric_limits<double>::infinity(),
+  LateralOptimizationDiagnostics * diagnostics = nullptr);
 
 //! The points of path with the stretch from arc_lengths.front() on replaced by the samples at
 //! arc_lengths, each moved by its offset along the left normal of the centerline, their headings
