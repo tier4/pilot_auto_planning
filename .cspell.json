@@ -60,6 +60,7 @@
     "tvmgen",
     "valinit",
     "xtensor",
-    "Δpos"
+    "Δpos",
+    "rngs"
   ]
 }
