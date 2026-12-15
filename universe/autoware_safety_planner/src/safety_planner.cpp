@@ -32,11 +32,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace autoware::safety_planner
@@ -263,6 +265,161 @@ std::optional<PathPointTrajectory> blend_reference_path_to_ego(
 
   return experimental::trajectory::pretty_build(blended);
 }
+
+//! [m/s^2] The magnitude of the deceleration of the cautious trajectory: base_decel_mps2, or the
+//! harder one that stops the ego at the stop point s_stop (base_link arc length) when the gentle
+//! one would run past it, but not harder than max_decel_mps2. A stop point already behind or at
+//! the ego asks for the hardest
+double calc_cautious_deceleration(
+  const double v0, const double s_ego, const double s_stop, const double base_decel_mps2,
+  const double max_decel_mps2)
+{
+  const double base = std::abs(base_decel_mps2);
+  const double max_decel = std::max(base, std::abs(max_decel_mps2));
+  //! [m] below this the stop point counts as the ego position
+  constexpr double MIN_STOP_DISTANCE_M = 1e-3;
+  if (!(v0 > 0.0)) {
+    return base;
+  }
+  const double distance = s_stop - s_ego;
+  if (distance < MIN_STOP_DISTANCE_M) {
+    return max_decel;
+  }
+  const double required = v0 * v0 / (2.0 * distance);
+  return std::clamp(required, base, max_decel);
+}
+
+//! The trajectory that starts braking at the ego at a constant deceleration (or harder to stop
+//! before the nearest Gate) and follows the geometry of the normal trajectory, until it stops
+//! (and holds there for the rest of the horizon). Returns nullopt when the normal trajectory has
+//! no usable length (e.g. planner failed or ego is stopped with all points coincident)
+std::optional<Trajectory> make_deceleration_trajectory_from_normal(
+  const Trajectory & normal, const PlannerContext & context, const std::vector<Constraint> & gates,
+  const double base_decel_mps2, const double max_decel_mps2, const double horizon_s,
+  const double time_step_s)
+{
+  if (normal.points.size() < 2) {
+    return std::nullopt;
+  }
+
+  // Deduplicate coincident points so arc-length interpolation never divides by zero
+  std::vector<const TrajectoryPoint *> poly;
+  std::vector<double> s_arr;
+  poly.reserve(normal.points.size());
+  s_arr.reserve(normal.points.size());
+  poly.push_back(&normal.points.front());
+  s_arr.push_back(0.0);
+  for (std::size_t i = 1; i < normal.points.size(); ++i) {
+    const double ds = autoware_utils_geometry::calc_distance2d(
+      poly.back()->pose.position, normal.points[i].pose.position);
+    if (ds < 1e-6) {
+      continue;
+    }
+    poly.push_back(&normal.points[i]);
+    s_arr.push_back(s_arr.back() + ds);
+  }
+  if (poly.size() < 2 || s_arr.back() < 1e-3) {
+    return std::nullopt;
+  }
+
+  // Nearest Gate crossing along the normal trajectory polyline (same rule as calc_gate_stop_s)
+  const auto cross2d = [](const double ax, const double ay, const double bx, const double by) {
+    return ax * by - ay * bx;
+  };
+  double s_stop = s_arr.back();
+  for (const auto & constraint : gates) {
+    const auto & gate = std::get<Gate>(constraint.payload);
+    if (gate.time.t1 < 0.0 || gate.time.t0 > horizon_s) {
+      continue;
+    }
+    const double gx = gate.line.second.x() - gate.line.first.x();
+    const double gy = gate.line.second.y() - gate.line.first.y();
+    std::optional<double> crossing;
+    for (std::size_t i = 0; i + 1 < poly.size(); ++i) {
+      const auto & p0 = poly[i]->pose.position;
+      const auto & p1 = poly[i + 1]->pose.position;
+      const double cx = p1.x - p0.x;
+      const double cy = p1.y - p0.y;
+      const double denom = cross2d(cx, cy, gx, gy);
+      if (std::abs(denom) < 1e-12) {
+        continue;
+      }
+      const double ox = gate.line.first.x() - p0.x;
+      const double oy = gate.line.first.y() - p0.y;
+      const double t = cross2d(ox, oy, gx, gy) / denom;
+      const double u = cross2d(ox, oy, cx, cy) / denom;
+      if (t < 0.0 || t > 1.0 || u < 0.0 || u > 1.0) {
+        continue;
+      }
+      const double s_cross = s_arr[i] + t * (s_arr[i + 1] - s_arr[i]);
+      if (!crossing || s_cross < *crossing) {
+        crossing = s_cross;
+      }
+    }
+    if (crossing) {
+      s_stop = std::min(s_stop, *crossing - context.vehicle_info.max_longitudinal_offset_m);
+    }
+  }
+  s_stop = std::max(s_stop, 0.0);
+
+  const double v0 = std::max(0.0, context.odometry.twist.twist.linear.x);
+  const double decel = calc_cautious_deceleration(v0, 0.0, s_stop, base_decel_mps2, max_decel_mps2);
+  const double wheel_base_m = context.vehicle_info.wheel_base_m;
+  const double t_stop = decel > 0.0 ? v0 / decel : std::numeric_limits<double>::infinity();
+
+  Trajectory trajectory;
+  trajectory.header.frame_id = "map";
+  trajectory.header.stamp = context.odometry.header.stamp;
+  const auto num_points = static_cast<std::size_t>(std::round(horizon_s / time_step_s)) + 1;
+  trajectory.points.reserve(num_points);
+  constexpr double MIN_TRAJECTORY_LENGTH_M = 0.1;
+  for (std::size_t k = 0; k < num_points; ++k) {
+    const double t = static_cast<double>(k) * time_step_s;
+    const double t_eff = std::min(t, t_stop);
+    double distance = v0 * t_eff - 0.5 * decel * t_eff * t_eff;
+    if (k + 1 == num_points) {
+      distance = std::max(distance, MIN_TRAJECTORY_LENGTH_M);
+    }
+
+    TrajectoryPoint point;
+    point.time_from_start = rclcpp::Duration::from_seconds(t);
+    double steer = 0.0;
+    if (distance <= s_arr.back()) {
+      const auto it = std::upper_bound(s_arr.begin(), s_arr.end(), distance);
+      const std::size_t idx =
+        (it == s_arr.begin()) ? 0 : std::min<std::size_t>(it - s_arr.begin() - 1, poly.size() - 2);
+      const double ds = s_arr[idx + 1] - s_arr[idx];
+      const double ratio = ds > 0.0 ? std::clamp((distance - s_arr[idx]) / ds, 0.0, 1.0) : 0.0;
+      const auto & a = poly[idx]->pose;
+      const auto & b = poly[idx + 1]->pose;
+      point.pose.position.x = a.position.x + ratio * (b.position.x - a.position.x);
+      point.pose.position.y = a.position.y + ratio * (b.position.y - a.position.y);
+      point.pose.position.z = a.position.z + ratio * (b.position.z - a.position.z);
+      const double yaw_a = autoware_utils_geometry::get_rpy(a).z;
+      const double yaw_b = autoware_utils_geometry::get_rpy(b).z;
+      const double yaw = autoware_utils_math::normalize_radian(
+        yaw_a + ratio * autoware_utils_math::normalize_radian(yaw_b - yaw_a));
+      point.pose.orientation = autoware_utils_geometry::create_quaternion_from_yaw(yaw);
+      steer = poly[idx]->front_wheel_angle_rad +
+              ratio * (poly[idx + 1]->front_wheel_angle_rad - poly[idx]->front_wheel_angle_rad);
+    } else {
+      point.pose = poly.back()->pose;
+      const double yaw = autoware_utils_geometry::get_rpy(point.pose).z;
+      const double extra = distance - s_arr.back();
+      point.pose.position.x += std::cos(yaw) * extra;
+      point.pose.position.y += std::sin(yaw) * extra;
+    }
+
+    const double v = t < t_stop ? v0 - decel * t : 0.0;
+    const double curvature = std::tan(steer) / wheel_base_m;
+    point.longitudinal_velocity_mps = static_cast<float>(v);
+    point.acceleration_mps2 = static_cast<float>(t < t_stop ? -decel : 0.0);
+    point.heading_rate_rps = static_cast<float>(v * curvature);
+    point.front_wheel_angle_rad = static_cast<float>(steer);
+    trajectory.points.push_back(point);
+  }
+  return trajectory;
+}
 }  // namespace
 
 SafetyPlanner::SafetyPlanner(const Params & params, std::shared_ptr<TimeKeeper> time_keeper)
@@ -485,17 +642,31 @@ tl::expected<SafetyPlannerResult, std::string> SafetyPlanner::plan(const SafetyP
         auto & trajectory = planner_result.normal_trajectory->trajectory;
         trajectory = set_engage_speed(trajectory, params_.engage_velocity.velocity_hard_mps);
       }
-      if (planner_result.cautious_trajectory) {
-        auto & trajectory = planner_result.cautious_trajectory->trajectory;
-        trajectory = set_engage_speed(trajectory, params_.engage_velocity.velocity_hard_mps);
-      }
     }
     result.normal_trajectory = std::move(planner_result.normal_trajectory);
-    result.cautious_trajectory = std::move(planner_result.cautious_trajectory);
     result.normal_planning_factor_data = std::move(planner_result.normal_planning_factor_data);
-    result.cautious_planning_factor_data = std::move(planner_result.cautious_planning_factor_data);
     result.debug.normal = std::move(planner_result.normal_debug);
-    result.debug.cautious = std::move(planner_result.cautious_debug);
+  }
+
+  // The cautious trajectory follows the geometry of the normal trajectory while braking from where
+  // the ego is at a constant deceleration, or at the harder one that stops it before the nearest
+  // stop bar (Gate, DEFINITE or POSSIBLE, e.g. a map based stop) when the gentle one would run past
+  // it. Left empty when the normal trajectory is absent or has no usable length
+  if (result.normal_trajectory) {
+    std::vector<Constraint> gates;
+    for (const auto & constraint : cautious_list) {
+      if (std::holds_alternative<Gate>(constraint.payload)) {
+        gates.push_back(constraint);
+      }
+    }
+    if (
+      auto cautious = make_deceleration_trajectory_from_normal(
+        result.normal_trajectory->trajectory, context, gates,
+        params_.cautious_trajectory.deceleration_mps2,
+        params_.vehicle_kinematics.max.lon_accel_min_mps2, params_.trajectory_horizon_s,
+        params_.cautious_trajectory.time_step_s)) {
+      result.cautious_trajectory = PlannedTrajectory{std::move(*cautious), TurnIndicatorsCommand{}};
+    }
   }
 
   result.debug.constraint_generator_outputs = std::move(constraints);
