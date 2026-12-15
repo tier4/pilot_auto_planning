@@ -245,7 +245,6 @@ bool is_following_lane(
       autoware::experimental::lanelet2_utils::get_lanelet_angle(chain.shape, position);
     const double heading_deviation =
       autoware_utils_math::normalize_radian(tf2::getYaw(pose.orientation) - centerline_angle);
-    // Both terms are positive to the left, so a heading back to the centerline reduces the sum.
     const double front_lateral_deviation =
       lateral_distance + heading_deviation * vehicle_info.max_longitudinal_offset_m;
     if (std::abs(front_lateral_deviation) > params.max_front_lateral_deviation) {

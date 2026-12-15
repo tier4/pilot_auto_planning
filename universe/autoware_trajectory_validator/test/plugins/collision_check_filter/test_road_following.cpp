@@ -375,7 +375,7 @@ XyPoints to_xy(const lanelet::CompoundPolygon2d & polygon)
 TEST(BuildLaneChain, LaneShiftChainShape)
 {
   // The chain {1, 2, 4} of the lane shift map. is_following_lane reads the centerline of the chain
-  // shape for the lateral and heading tests, and the polygon for the containment test.
+  // shape for the front lateral deviation test, and the polygon for the containment test.
   const auto test_map = make_lane_shift_map();
   const auto & layer = test_map.map().laneletLayer;
   const lanelet::ConstLanelets lanelets{layer.get(1), layer.get(2), layer.get(4)};
@@ -424,6 +424,15 @@ trajectory::footprint::EgoDimensions make_ego_dimensions()
   return {
     wheel_base + front_overhang + margin.front, rear_overhang + margin.rear,
     vehicle_width + 2.0 * margin.lateral};
+}
+
+// is_following_lane reads only max_longitudinal_offset_m, the front of make_ego_dimensions.
+VehicleInfo make_vehicle_info()
+{
+  VehicleInfo vehicle_info;
+  vehicle_info.max_longitudinal_offset_m =
+    make_ego_dimensions().front_offset - RoadFollowingParams{}.ego_footprint_margin.front;
+  return vehicle_info;
 }
 
 // Returns a TrajectoryData with one sample for each pose and the ego footprint on each sample.
@@ -556,22 +565,30 @@ TEST(IsFollowingLane, OnlyFootprintInChainGivesTrue)
      make_pose(40.0, -3.0, 0.0)});
   EXPECT_TRUE(
     road_following::is_following_lane(
-      chain, on_centerline, on_centerline.size(), RoadFollowingParams{}));
+      chain, on_centerline, on_centerline.size(), make_vehicle_info(), RoadFollowingParams{}));
 
-  // An offset of 0.45 m puts one side of the footprint 0.06 m outside the chain polygon. The
-  // lateral distance stays under 0.5 m and the heading is 0, so only the containment test fails.
+  // An offset of 0.45 m puts one side of the footprint 0.06 m outside the chain polygon. The front
+  // lateral deviation stays under 0.8 m, so only the containment test fails.
   const auto over_left = make_ego_trajectory({make_pose(10.0, 0.45, 0.0)});
   const auto over_right = make_ego_trajectory({make_pose(10.0, -0.45, 0.0)});
-  EXPECT_FALSE(road_following::is_following_lane(chain, over_left, 1U, RoadFollowingParams{}));
-  EXPECT_FALSE(road_following::is_following_lane(chain, over_right, 1U, RoadFollowingParams{}));
+  EXPECT_FALSE(
+    road_following::is_following_lane(
+      chain, over_left, 1U, make_vehicle_info(), RoadFollowingParams{}));
+  EXPECT_FALSE(
+    road_following::is_following_lane(
+      chain, over_right, 1U, make_vehicle_info(), RoadFollowingParams{}));
 
   // The chain ends at x = 50 m. The front of the footprint is 5.71 m ahead of the base link: at
   // x = 49.71 m for a base link at x = 44 m, and at x = 50.21 m for a base link at x = 44.5 m.
   // Both base links are on the centerline, so only the containment test fails.
   const auto front_inside = make_ego_trajectory({make_pose(44.0, -3.0, 0.0)});
   const auto front_past_end = make_ego_trajectory({make_pose(44.5, -3.0, 0.0)});
-  EXPECT_TRUE(road_following::is_following_lane(chain, front_inside, 1U, RoadFollowingParams{}));
-  EXPECT_FALSE(road_following::is_following_lane(chain, front_past_end, 1U, RoadFollowingParams{}));
+  EXPECT_TRUE(
+    road_following::is_following_lane(
+      chain, front_inside, 1U, make_vehicle_info(), RoadFollowingParams{}));
+  EXPECT_FALSE(
+    road_following::is_following_lane(
+      chain, front_past_end, 1U, make_vehicle_info(), RoadFollowingParams{}));
 
   // The chain {3} of the intersection map starts at x = 40 m, after the turn lanelet 2. The rear of
   // the footprint is 1.53 m behind the base link: at x = 40.47 m for a base link at x = 42 m, and
@@ -581,44 +598,58 @@ TEST(IsFollowingLane, OnlyFootprintInChainGivesTrue)
   const auto rear_inside = make_ego_trajectory({make_pose(42.0, 0.0, 0.0)});
   const auto rear_in_turn = make_ego_trajectory({make_pose(41.0, 0.0, 0.0)});
   EXPECT_TRUE(
-    road_following::is_following_lane(after_turn_chain, rear_inside, 1U, RoadFollowingParams{}));
+    road_following::is_following_lane(
+      after_turn_chain, rear_inside, 1U, make_vehicle_info(), RoadFollowingParams{}));
   EXPECT_FALSE(
-    road_following::is_following_lane(after_turn_chain, rear_in_turn, 1U, RoadFollowingParams{}));
+    road_following::is_following_lane(
+      after_turn_chain, rear_in_turn, 1U, make_vehicle_info(), RoadFollowingParams{}));
 }
 
-TEST(IsFollowingLane, DeviationOverLimitGivesFalse)
+TEST(IsFollowingLane, FrontLateralDeviationOverLimitGivesFalse)
 {
-  // In the 5 m lane, the footprint stays inside the chain polygon in each case below.
+  // In the 5 m lane, the footprint stays inside the chain polygon in each case below. The front
+  // lateral deviation is lateral_distance + heading_deviation * L, with the front of the footprint
+  // L = 5.711 m ahead of the base link. Its limit is 0.8 m.
   const auto test_map = make_wide_lane_map();
   const auto chain = make_one_lanelet_chain(test_map, 1);
+  const auto vehicle_info = make_vehicle_info();
+  const RoadFollowingParams params{};
 
-  // The lateral distance 0.4 m is under the 0.5 m limit, and 0.6 m is over it. Right of the
-  // centerline, the distance is negative, so only its size counts.
-  const auto under_limit = make_ego_trajectory({make_pose(10.0, 0.4, 0.0)});
-  const auto over_limit = make_ego_trajectory({make_pose(10.0, 0.6, 0.0)});
-  const auto right_under_limit = make_ego_trajectory({make_pose(10.0, -0.4, 0.0)});
-  const auto right_over_limit = make_ego_trajectory({make_pose(10.0, -0.6, 0.0)});
-  EXPECT_TRUE(road_following::is_following_lane(chain, under_limit, 1U, RoadFollowingParams{}));
-  EXPECT_FALSE(road_following::is_following_lane(chain, over_limit, 1U, RoadFollowingParams{}));
+  // With the heading 0, the front lateral deviation is the lateral distance: 0.7 m is under the
+  // limit, and 0.9 m is over it. Right of the centerline, the distance is negative, so only the
+  // size of the sum counts.
+  const auto under_limit = make_ego_trajectory({make_pose(10.0, 0.7, 0.0)});
+  const auto over_limit = make_ego_trajectory({make_pose(10.0, 0.9, 0.0)});
+  const auto right_under_limit = make_ego_trajectory({make_pose(10.0, -0.7, 0.0)});
+  const auto right_over_limit = make_ego_trajectory({make_pose(10.0, -0.9, 0.0)});
+  EXPECT_TRUE(road_following::is_following_lane(chain, under_limit, 1U, vehicle_info, params));
+  EXPECT_FALSE(road_following::is_following_lane(chain, over_limit, 1U, vehicle_info, params));
   EXPECT_TRUE(
-    road_following::is_following_lane(chain, right_under_limit, 1U, RoadFollowingParams{}));
+    road_following::is_following_lane(chain, right_under_limit, 1U, vehicle_info, params));
   EXPECT_FALSE(
-    road_following::is_following_lane(chain, right_over_limit, 1U, RoadFollowingParams{}));
+    road_following::is_following_lane(chain, right_over_limit, 1U, vehicle_info, params));
 
-  // On the centerline, the heading deviation 0.05 rad is under the 0.1 rad limit, and 0.15 rad is
-  // over it. To the right, the deviation is negative, so only its size counts.
+  // On the centerline, the heading deviation 0.05 rad gives 0.29 m at the front, and 0.15 rad gives
+  // 0.86 m. To the right, the deviation is negative, so only the size of the sum counts.
   const auto heading_under_limit = make_ego_trajectory({make_pose(10.0, 0.0, 0.05)});
   const auto heading_over_limit = make_ego_trajectory({make_pose(10.0, 0.0, 0.15)});
   const auto heading_right_under_limit = make_ego_trajectory({make_pose(10.0, 0.0, -0.05)});
   const auto heading_right_over_limit = make_ego_trajectory({make_pose(10.0, 0.0, -0.15)});
   EXPECT_TRUE(
-    road_following::is_following_lane(chain, heading_under_limit, 1U, RoadFollowingParams{}));
+    road_following::is_following_lane(chain, heading_under_limit, 1U, vehicle_info, params));
   EXPECT_FALSE(
-    road_following::is_following_lane(chain, heading_over_limit, 1U, RoadFollowingParams{}));
+    road_following::is_following_lane(chain, heading_over_limit, 1U, vehicle_info, params));
   EXPECT_TRUE(
-    road_following::is_following_lane(chain, heading_right_under_limit, 1U, RoadFollowingParams{}));
+    road_following::is_following_lane(chain, heading_right_under_limit, 1U, vehicle_info, params));
   EXPECT_FALSE(
-    road_following::is_following_lane(chain, heading_right_over_limit, 1U, RoadFollowingParams{}));
+    road_following::is_following_lane(chain, heading_right_over_limit, 1U, vehicle_info, params));
+
+  // 1.0 m left of the centerline, the heading -0.12 rad turns back to it: 1.0 - 0.12 * L = 0.31 m.
+  // 0.5 m left of the centerline, the heading 0.06 rad turns away from it: 0.5 + 0.06 * L = 0.84 m.
+  const auto turning_back = make_ego_trajectory({make_pose(10.0, 1.0, -0.12)});
+  const auto turning_away = make_ego_trajectory({make_pose(10.0, 0.5, 0.06)});
+  EXPECT_TRUE(road_following::is_following_lane(chain, turning_back, 1U, vehicle_info, params));
+  EXPECT_FALSE(road_following::is_following_lane(chain, turning_away, 1U, vehicle_info, params));
 
   // The 5 m lane of west_map goes west, from x = 40 m to 0, so its centerline angle is pi. The
   // heading -pi + 0.05 rad is 0.05 rad from pi, and -pi + 0.15 rad is 0.15 rad from pi. Without
@@ -631,9 +662,9 @@ TEST(IsFollowingLane, DeviationOverLimitGivesFalse)
   const auto west_under_limit = make_ego_trajectory({make_pose(20.0, 0.0, -M_PI + 0.05)});
   const auto west_over_limit = make_ego_trajectory({make_pose(20.0, 0.0, -M_PI + 0.15)});
   EXPECT_TRUE(
-    road_following::is_following_lane(west_chain, west_under_limit, 1U, RoadFollowingParams{}));
+    road_following::is_following_lane(west_chain, west_under_limit, 1U, vehicle_info, params));
   EXPECT_FALSE(
-    road_following::is_following_lane(west_chain, west_over_limit, 1U, RoadFollowingParams{}));
+    road_following::is_following_lane(west_chain, west_over_limit, 1U, vehicle_info, params));
 }
 
 TEST(IsFollowingLane, TestsOnlyWindowSamples)
@@ -644,15 +675,23 @@ TEST(IsFollowingLane, TestsOnlyWindowSamples)
   // The footprint of the only sample leaves the chain polygon on the left. A window of one sample
   // tests it. An empty window tests nothing.
   const auto one_sample = make_ego_trajectory({make_pose(10.0, 0.45, 0.0)});
-  EXPECT_FALSE(road_following::is_following_lane(chain, one_sample, 1U, RoadFollowingParams{}));
-  EXPECT_TRUE(road_following::is_following_lane(chain, one_sample, 0U, RoadFollowingParams{}));
+  EXPECT_FALSE(
+    road_following::is_following_lane(
+      chain, one_sample, 1U, make_vehicle_info(), RoadFollowingParams{}));
+  EXPECT_TRUE(
+    road_following::is_following_lane(
+      chain, one_sample, 0U, make_vehicle_info(), RoadFollowingParams{}));
 
   // Sample 0 is on the centerline of lanelet 1. The footprint of sample 1 leaves the chain polygon
   // on the left. A window that ends at sample 1 does not test it.
   const auto two_samples =
     make_ego_trajectory({make_pose(3.0, 0.0, 0.0), make_pose(10.0, 0.45, 0.0)});
-  EXPECT_TRUE(road_following::is_following_lane(chain, two_samples, 1U, RoadFollowingParams{}));
-  EXPECT_FALSE(road_following::is_following_lane(chain, two_samples, 2U, RoadFollowingParams{}));
+  EXPECT_TRUE(
+    road_following::is_following_lane(
+      chain, two_samples, 1U, make_vehicle_info(), RoadFollowingParams{}));
+  EXPECT_FALSE(
+    road_following::is_following_lane(
+      chain, two_samples, 2U, make_vehicle_info(), RoadFollowingParams{}));
 }
 
 // Returns `count` samples every 1 m along y = `y` from x = `x_start`, with yaw 0 and 0.1 s apart,
@@ -694,11 +733,12 @@ TEST(IsRoadFollowing, OnlyTheRouteLaneGivesTrue)
   const auto checker = make_checker(test_map, {{1}, {2}});
 
   // Ego drives on the centerline of the left lane. The window ends at x = 36 m, inside lanelet 2.
-  EXPECT_TRUE(checker.is_road_following(make_straight_path(5.0, 0.0, 40), RoadFollowingParams{}));
+  EXPECT_TRUE(checker.is_road_following(
+    make_straight_path(5.0, 0.0, 40), make_vehicle_info(), RoadFollowingParams{}));
 
   // Ego drives on the centerline of the right lane, so its footprint is outside the chain polygon.
   EXPECT_FALSE(checker.is_road_following(
-    make_straight_path(5.0, -2.0 * k_half_width, 40), RoadFollowingParams{}));
+    make_straight_path(5.0, -2.0 * k_half_width, 40), make_vehicle_info(), RoadFollowingParams{}));
 
   // Ego changes from the left lane (route) to the right lane between x = 15 m and 35 m. The
   // footprint leaves the polygon of the left lane.
@@ -710,7 +750,8 @@ TEST(IsRoadFollowing, OnlyTheRouteLaneGivesTrue)
     const double yaw = std::atan(-1.5 * M_PI / 20.0 * std::sin(M_PI * u));
     poses.push_back(make_pose(x, y, yaw));
   }
-  EXPECT_FALSE(checker.is_road_following(make_ego_trajectory(poses), RoadFollowingParams{}));
+  EXPECT_FALSE(checker.is_road_following(
+    make_ego_trajectory(poses), make_vehicle_info(), RoadFollowingParams{}));
 }
 
 TEST(IsRoadFollowing, TurnLaneletBreaksTheChain)
@@ -720,20 +761,20 @@ TEST(IsRoadFollowing, TurnLaneletBreaksTheChain)
   const auto turn_checker = make_checker(turn_map, {{1}, {2}, {3}});
 
   // The first footprint is in lanelet 2, so it is outside the polygons of both chains.
-  EXPECT_FALSE(
-    turn_checker.is_road_following(make_straight_path(25.0, 0.0, 40), RoadFollowingParams{}));
+  EXPECT_FALSE(turn_checker.is_road_following(
+    make_straight_path(25.0, 0.0, 40), make_vehicle_info(), RoadFollowingParams{}));
 
   // The chain {1} ends at x = 20 m, before the turn lanelet 2. The front of the footprint passes
   // the end at sample 10 (base link at x = 15 m), so the footprint leaves the chain polygon.
-  EXPECT_FALSE(
-    turn_checker.is_road_following(make_straight_path(5.0, 0.0, 40), RoadFollowingParams{}));
+  EXPECT_FALSE(turn_checker.is_road_following(
+    make_straight_path(5.0, 0.0, 40), make_vehicle_info(), RoadFollowingParams{}));
 
   // Lanelet 2 has turn_direction straight, as a lanelet that goes straight through an
   // intersection. It is not a turn lanelet, so the chain {1, 2, 3} continues.
   const auto straight_map = make_intersection_map("straight");
   const auto straight_checker = make_checker(straight_map, {{1}, {2}, {3}});
-  EXPECT_TRUE(
-    straight_checker.is_road_following(make_straight_path(5.0, 0.0, 40), RoadFollowingParams{}));
+  EXPECT_TRUE(straight_checker.is_road_following(
+    make_straight_path(5.0, 0.0, 40), make_vehicle_info(), RoadFollowingParams{}));
 
   // A route of turn lanelets only gives no chain. This route is valid, so it is not an error. With
   // no chain, no chain can pass, so the result is false.
@@ -748,7 +789,7 @@ TEST(IsRoadFollowing, TurnLaneletBreaksTheChain)
     "no error");
   EXPECT_TRUE(turn_only_checker.chains().empty());
   EXPECT_FALSE(turn_only_checker.is_road_following(
-    make_ego_trajectory({make_pose(5.0, 0.0, 0.0)}), RoadFollowingParams{}));
+    make_ego_trajectory({make_pose(5.0, 0.0, 0.0)}), make_vehicle_info(), RoadFollowingParams{}));
 }
 
 TEST(IsRoadFollowing, FollowsOneBranchGivesTrue)
@@ -765,7 +806,7 @@ TEST(IsRoadFollowing, FollowsOneBranchGivesTrue)
   const auto checker = make_checker(test_map, {{1}, {2}});
   const auto trajectory = make_straight_path(5.0, 0.0, 40);
 
-  EXPECT_TRUE(checker.is_road_following(trajectory, RoadFollowingParams{}));
+  EXPECT_TRUE(checker.is_road_following(trajectory, make_vehicle_info(), RoadFollowingParams{}));
 }
 
 TEST(CheckerUpdate, BuildsOnlyForNewRouteOrMap)
@@ -774,7 +815,7 @@ TEST(CheckerUpdate, BuildsOnlyForNewRouteOrMap)
   const road_following::RoadFollowingChecker new_checker{};
   EXPECT_TRUE(new_checker.chains().empty());
   EXPECT_FALSE(new_checker.is_road_following(
-    make_ego_trajectory({make_pose(5.0, 0.0, 0.0)}), RoadFollowingParams{}));
+    make_ego_trajectory({make_pose(5.0, 0.0, 0.0)}), make_vehicle_info(), RoadFollowingParams{}));
 
   // Each case below builds once, then calls update with a null routing graph. A build gives the
   // error "the routing graph is missing", so the result shows whether update builds.
