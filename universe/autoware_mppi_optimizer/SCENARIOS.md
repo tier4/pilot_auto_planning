@@ -118,7 +118,8 @@ vegetation. The ROS publisher sends a stamped map-frame PointCloud2 with float32
 uint8 `class_id` set to VEGETATION and Z one meter above the initial ego elevation.
 The scenario modifier enables the plugin's cloud filter. To check the input collision gate,
 run the launch check below from the package source directory in a sourced workspace.
-It toggles cloud processing for the single return with soft activation margins enabled.
+It checks activation for a single return, excludes it with a short age limit and restores it
+when the age limit is disabled.
 
 ```bash
 python3 test/check_scenario_launch.py --vegetation
@@ -147,6 +148,26 @@ The summary reports `vegetation_points` and groups all point clearances under
 `objects.vegetation`, reserving that ID when vegetation is present. The minimum physical
 distance from the vehicle rectangle to any return participates in the same collision
 and clearance checks as tracked objects. The plots and videos show the returns in green.
+
+### Vegetation timing comparison
+
+The table shows median solver time in milliseconds after dropping the initialization cycle.
+Both runs used the seven fixtures above with the package parameters and scene overrides on
+an RTX 4090 and i9-14900K in Release mode. The baseline is `31657e337`. The indexed version
+also enables the vegetation soft cost, so the optimizer can choose different trajectories.
+The simulator excludes ROS filtering, TF and the conditional gate.
+
+| Scene | Warm samples | Baseline (ms) | Indexed (ms) |
+| --- | ---: | ---: | ---: |
+| Corridor | 9 | 45.17 | 5.42 |
+| Guided | 69 | 43.16 | 4.08 |
+| Hedge | 69 | 43.22 | 4.14 |
+| Dense | 4 | 88.22 | 22.70 |
+
+For a longer density sweep add `--sweep duration_s=3.0` to the dense command above.
+At 10, 100, 1,000 and 10,000 points the indexed version took 4.07, 4.18, 5.75 and
+18.68 ms respectively (median of 29 warm cycles per setting). These synthetic results
+do not establish latency on a vehicle.
 
 ## Regression and tuning
 

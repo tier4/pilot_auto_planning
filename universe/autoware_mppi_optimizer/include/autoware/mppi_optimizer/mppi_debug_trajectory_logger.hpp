@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -87,6 +88,7 @@ struct MppiDebugEgoState
  *   <log_dir>/000000_ego.csv
  *   <log_dir>/000000_nominal.csv          (u_nom warm-start accel/steer cmds)
  *   <log_dir>/000000_nominal_traj.csv     (open-loop XY of u_nom = RViz mppi_nominal)
+ *   <log_dir>/000000_vegetation.csv (selected XY in the reference frame)
  *   <log_dir>/000000_road_borders.csv
  *   <log_dir>/000000_drivable.csv
  *   <log_dir>/000000_objects.csv
@@ -207,6 +209,8 @@ public:
             << cost.obstacle_collision_margin_lateral_dynamic << "\n";
         out << "obstacle_collision_margin_longitudinal_dynamic,"
             << cost.obstacle_collision_margin_longitudinal_dynamic << "\n";
+        out << "vegetation_collision_margin," << cost.vegetation_collision_margin << "\n";
+        out << "vegetation_safe_margin," << cost.vegetation_safe_margin << "\n";
         out << "road_border_collision_margin," << cost.road_border_collision_margin << "\n";
         out << "obstacle_safe_margin_lateral_static," << cost.obstacle_safe_margin_lateral_static
             << "\n";
@@ -325,7 +329,7 @@ public:
     const float applied_steer_cmd, const FirstOrderDubinsMppiKinematicLimits & kinematic_limits,
     const PreferredLaneCenterlineInput & preferred_lane_centerline = {},
     const std::vector<FirstOrderDubinsMppiRolloutDiagnostics> & rollout_diagnostics = {},
-    const int failed_iteration = -1)
+    const int failed_iteration = -1, const std::vector<VegetationPoint> & vegetation = {})
   {
     if (!enabled_) {
       return;
@@ -355,6 +359,19 @@ public:
     }
     if (!nominal_accel_cmd.empty() || !nominal_steer_cmd.empty()) {
       if (!writeNominalCsv(nominal_path, nominal_accel_cmd, nominal_steer_cmd)) {
+        return;
+      }
+    }
+    {
+      // A header-only file distinguishes an empty scene from an older recording.
+      std::ofstream out(directory_ + "/" + frame_tag + "_vegetation.csv");
+      out << "x,y\n" << std::setprecision(std::numeric_limits<double>::max_digits10);
+      for (const auto & p : vegetation) out << p.x << ',' << p.y << '\n';
+      out.close();
+      if (!out) {
+        RCLCPP_ERROR(
+          rclcpp::get_logger("mppi_debug_trajectory_logger"),
+          "Failed to write vegetation for frame %s", frame_tag.c_str());
         return;
       }
     }

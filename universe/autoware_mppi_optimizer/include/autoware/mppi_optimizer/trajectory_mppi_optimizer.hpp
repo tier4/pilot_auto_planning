@@ -245,6 +245,13 @@ private:
   PreferredLaneCenterlineSelector preferred_lane_selector_;
   double preferred_lane_max_acceleration_{0.0};
   double object_filter_margin_m_{0.0};
+  struct VegetationStats
+  {
+    std::string status{"disabled"};
+    std::size_t raw{}, classified{}, selected{};
+    double age_ms{}, processing_ms{};
+  };
+  VegetationStats vegetation_stats_;
   double vegetation_filter_margin_m_{0.0};
   double object_filter_prediction_extension_s_{0.0};
   autoware::avoidance_target_detector::ExtendedRouteHandler::VelocityLimitOverrides

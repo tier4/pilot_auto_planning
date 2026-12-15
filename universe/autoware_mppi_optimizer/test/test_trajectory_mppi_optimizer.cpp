@@ -12,12 +12,93 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "autoware/mppi_optimizer/detail/vegetation_filter.hpp"
+#include "autoware/mppi_optimizer/mppi_debug_trajectory_io.hpp"
 #include "autoware/mppi_optimizer/trajectory_mppi_optimizer.hpp"
 
 #include <gtest/gtest.h>
 
 namespace autoware::mppi_optimizer::plugin
 {
+TEST(TrajectoryMppiOptimizer, VegetationFiltering)
+{
+  sensor_msgs::msg::PointCloud2 cloud;
+  sensor_msgs::PointCloud2Modifier fields(cloud);
+  using Field = sensor_msgs::msg::PointField;
+  fields.setPointCloud2Fields(
+    4, "x", 1, Field::FLOAT32, "y", 1, Field::FLOAT32, "z", 1, Field::FLOAT32, "class_id", 1,
+    Field::UINT8);
+  cloud.height = 1;
+  cloud.point_step = 16;
+  fields.resize(7);
+  ASSERT_TRUE(detail::supportedVegetationLayout(cloud));
+  sensor_msgs::PointCloud2Iterator<float> x(cloud, "x"), y(cloud, "y"), z(cloud, "z");
+  sensor_msgs::PointCloud2Iterator<uint8_t> id(cloud, "class_id");
+  const auto vegetation =
+    static_cast<uint8_t>(autoware::point_types::PointCloudClassification::VEGETATION);
+  auto add = [&](float px, float py, float pz, uint8_t label) {
+    *x = px;
+    *y = py;
+    *z = pz;
+    *id = label;
+    ++x;
+    ++y;
+    ++z;
+    ++id;
+  };
+  add(5, 1, 0.25, vegetation);
+  add(5, 0, 2, vegetation);
+  add(5, 0, 1, 0);
+  add(5, 0, 0, vegetation);
+  add(5, 0, 3, vegetation);
+  add(10.9, 0.9, 1, vegetation);
+  add(NAN, 0, 1, vegetation);
+  Trajectory ref;
+  ref.points.resize(2);
+  ref.points[0].pose.position.x = 100;
+  ref.points[1].pose.position.x = 110;
+  Eigen::Affine3d tf = Eigen::Affine3d::Identity();
+  tf.translation() = Eigen::Vector3d(100, 0, 5);
+  std::size_t classified{};
+  const auto selected = detail::selectVegetationPoints(cloud, ref, tf, 5.25, 7, 1, classified);
+  ASSERT_EQ(selected.size(), 2U);
+  EXPECT_EQ(classified, 5U);
+  EXPECT_DOUBLE_EQ(selected[0].x, 105);
+  EXPECT_DOUBLE_EQ(selected[0].y, 1);
+  cloud.fields.back().offset = cloud.point_step;
+  EXPECT_FALSE(detail::supportedVegetationLayout(cloud));
+  cloud.fields.pop_back();
+  EXPECT_FALSE(detail::supportedVegetationLayout(cloud));
+}
+
+TEST(TrajectoryMppiOptimizer, VegetationLogRoundTrip)
+{
+  const auto dir = std::filesystem::temp_directory_path() /
+                   ("mppi_vegetation_" +
+                    std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  ASSERT_TRUE(std::filesystem::create_directory(dir));
+  MppiDebugTrajectoryLogger logger;
+  logger.configure(true, dir.string());
+  const std::vector<VegetationPoint> points{{88800.123456789, -123.456789012}, {2, 3}};
+  auto log = [&](const std::vector<VegetationPoint> & cloud) {
+    logger.logFrame(
+      Trajectory{}, Trajectory{}, Trajectory{}, {}, 0, {}, {}, {}, {}, TrackedObjects{}, 0, 0, 0, 0,
+      {}, {}, 0, 0, {}, {}, {}, -1, cloud);
+  };
+  log(points);
+  log({});
+  const auto path = (dir / "000000_vegetation.csv").string();
+  const auto loaded = loadMppiDebugVegetationCsv(path);
+  ASSERT_EQ(loaded.size(), points.size());
+  EXPECT_EQ(loaded.front().x, points.front().x);
+  EXPECT_EQ(loaded.front().y, points.front().y);
+  EXPECT_TRUE(loadMppiDebugVegetationCsv((dir / "000001_vegetation.csv").string()).empty());
+  EXPECT_TRUE(loadMppiDebugVegetationCsv((dir / "older_log.csv").string()).empty());
+  std::ofstream(path) << "x,y\n1,2,3\n";
+  EXPECT_THROW(loadMppiDebugVegetationCsv(path), std::runtime_error);
+  std::filesystem::remove_all(dir);
+}
+
 TEST(TrajectoryMppiOptimizer, SecondaryCandidateBypassesInitializationAndPreservesPoints)
 {
   TrajectoryMppiOptimizer optimizer;

@@ -103,6 +103,9 @@ def check(node, namespace, launch, vegetation):
             trigger_on_road_border_collision=False, trigger_on_static_object_collision=True,
         )
         verify("vegetation activation", True, True, use_vegetation_pointcloud=True)
+        # One nanosecond is shorter than the publisher-to-modifier trip.
+        verify("stale vegetation ignored", False, vegetation_max_cloud_age_s=1e-9)
+        verify("vegetation restored", True, True, vegetation_max_cloud_age_s=0.0)
         return
     verify("primary application", True, True)
     verify("shadow preserves input", False, True, shadow_mode=True)

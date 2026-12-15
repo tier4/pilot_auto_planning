@@ -279,6 +279,29 @@ inline bool loadMppiDebugKeyValueCsv(
   return !out.empty();
 }
 
+inline std::vector<VegetationPoint> loadMppiDebugVegetationCsv(const std::string & path)
+{
+  // Older logs did not capture vegetation.
+  if (!std::filesystem::exists(path)) return {};
+  std::ifstream in(path);
+  std::string line;
+  if (!std::getline(in, line) || line != "x,y")
+    throw std::runtime_error("Invalid vegetation header in " + path);
+  std::vector<VegetationPoint> points;
+  while (std::getline(in, line)) {
+    std::istringstream row(line);
+    VegetationPoint p;
+    char comma, extra;
+    if (
+      !(row >> p.x >> comma >> p.y) || comma != ',' || row >> extra || !std::isfinite(p.x) ||
+      !std::isfinite(p.y))
+      throw std::runtime_error("Invalid vegetation point in " + path);
+    points.push_back(p);
+  }
+  if (in.bad()) throw std::runtime_error("Failed to read " + path);
+  return points;
+}
+
 inline bool loadMppiDebugSegmentsCsv(const std::string & path, std::vector<Segment> & segments)
 {
   std::ifstream in(path);
