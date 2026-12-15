@@ -38,6 +38,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -999,11 +1000,13 @@ std::optional<double> MapBasedStopConstraintGenerator::select_road_shoulder_stop
 void MapBasedStopConstraintGenerator::update_stop_lines(const RouteManager & route_manager)
 {
   const auto lanelets =
-    route_manager.get_lanelet_sequence_on_route(params_.reference_path.forward_length_m, 0.0)
+    route_manager
+      .get_lanelet_sequence_on_route(
+        params_.reference_path.forward_length_m, std::numeric_limits<double>::infinity())
       .as_lanelets();
 
-  // The collection depends only on the map and the lanelets of the route ahead, so it is re-run
-  // only when either changes
+  // The collection depends only on the map and the lanelets of the route up to the look-ahead,
+  // so it is re-run only when either changes
   std::vector<lanelet::Id> lanelet_ids;
   lanelet_ids.reserve(lanelets.size());
   for (const auto & lanelet : lanelets) {

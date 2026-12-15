@@ -990,6 +990,40 @@ TEST(MapBasedStopConstraintGeneratorTest, GenerateEmitsBothCertainties)
   EXPECT_NEAR(gate_mid_x(*possible), 11.0, 1e-2);
 }
 
+TEST(MapBasedStopConstraintGeneratorTest, GenerateKeepsPrivateEntryStopInsideConnector)
+{
+  // Route: public road x[0,10], then a private lanelet x[10,50] connected to it by shared points.
+  auto public_lanelet = make_routable_lanelet(1, 0.0, 10.0);
+  lanelet::LineString3d private_left(
+    201, {public_lanelet.leftBound().back(), lanelet::Point3d(202, 50.0, 2.0, 0.0)});
+  lanelet::LineString3d private_right(
+    211, {public_lanelet.rightBound().back(), lanelet::Point3d(212, 50.0, -2.0, 0.0)});
+  lanelet::Lanelet private_lanelet(2, private_left, private_right);
+  private_lanelet.attributes()[lanelet::AttributeNamesString::Subtype] =
+    lanelet::AttributeValueString::Road;
+  private_lanelet.attributes()[lanelet::AttributeNamesString::Location] =
+    lanelet::AttributeValueString::Private;
+  private_lanelet.attributes()["one_way"] = "yes";
+
+  // The public road continues (map only, not on the route) over x[10,30] of the private lanelet,
+  // so the route leaves the public road at x = 30.
+  auto straight_road = make_routable_lanelet(9, 10.0, 20.0);
+  auto map =
+    to_const_shared(lanelet::utils::createMap({public_lanelet, private_lanelet, straight_road}));
+
+  // base_link is already inside the private lanelet, with the stop position still ahead.
+  Scene scene(map, {public_lanelet.id(), private_lanelet.id()}, /*ego_x=*/12.0);
+  ASSERT_EQ(scene.input.route_manager->current_lanelet().id(), private_lanelet.id());
+  auto generator = make_generator();
+  const auto output = generator.generate_constraints(scene.context());
+
+  const auto * possible = find_constraint(output.constraints, Certainty::POSSIBLE);
+  ASSERT_NE(possible, nullptr);
+  EXPECT_EQ(possible->source.detail, "private_area");
+  // crossing (30) - (stop_margin (1) + stop_distance_from_private_area (3)) = 26
+  EXPECT_NEAR(gate_mid_x(*possible), 26.0, 0.2);
+}
+
 TEST(MapBasedStopConstraintGeneratorTest, GenerateEmitsNothingWithoutRoute)
 {
   auto generator = make_generator();
