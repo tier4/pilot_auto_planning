@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# cspell:ignore expl xdot yref idxbu idxbx idxsbx idxsh
+
 """Generate the acados OCP solver used by the ML planner trajectory optimization.
 
 Invoked by CMake at build time with CWD set to the build directory; the generated C code
