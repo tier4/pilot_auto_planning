@@ -149,8 +149,7 @@ TEST(OptimizeGoalShift, BoundsTheCurvatureOfTheSamplesWithFrames)
   const std::vector<double> lo(nominal.size(), -10.0);
   const std::vector<double> hi(nominal.size(), 10.0);
   const auto with_frames = optimize_goal_shift(
-    nominal, straight, ds, limit, lo, hi, 1.0e-6, true, {}, 0.0, std::nullopt,
-    std::numeric_limits<double>::infinity(), nullptr, frames);
+    nominal, straight, ds, limit, lo, hi, 1.0e-6, true, {}, 0.0, std::nullopt, {}, nullptr, frames);
   ASSERT_TRUE(with_frames.has_value());
   EXPECT_LT(max_polyline_curvature_of(*with_frames, frames), limit + 1.0e-3);
   // On a gentle centerline the two measures of the curvature give about the same path
@@ -185,8 +184,8 @@ TEST(OptimizeGoalShift, HoldsTheStartOnASharplyTurningCenterline)
   const auto previous = optimize_goal_shift(nominal, curvature, ds, limit, lo, hi, 1.0e-3);
   ASSERT_TRUE(previous.has_value());
   const auto shifted = optimize_goal_shift(
-    nominal, curvature, ds, limit, lo, hi, 1.0e-3, true, *previous, 0.0, -limit, 0.06, nullptr,
-    frames);
+    nominal, curvature, ds, limit, lo, hi, 1.0e-3, true, *previous, 0.0, -limit,
+    std::vector<double>(n, 0.06), nullptr, frames);
   ASSERT_TRUE(shifted.has_value());
   EXPECT_LT(max_polyline_curvature_of(*shifted, frames), limit + 1.0e-3);
   EXPECT_NEAR(offset_polyline_curvature_at(*shifted, frames, 1, 0.0), -limit, 1.0e-3);
@@ -204,8 +203,8 @@ TEST(OptimizeGoalShift, KeepsTheSamplesOffTheCenterOfCurvature)
   const std::vector<double> hi(nominal.size(), 10.0);
   const auto solve = [&](const std::vector<double> & lower) {
     return optimize_goal_shift(
-      nominal, curvature, ds, 10.0, lower, hi, 1.0e-6, true, {}, 0.0, std::nullopt,
-      std::numeric_limits<double>::infinity(), nullptr, frames);
+      nominal, curvature, ds, 10.0, lower, hi, 1.0e-6, true, {}, 0.0, std::nullopt, {}, nullptr,
+      frames);
   };
   lo[6] = 1.5;
   const auto within = solve(lo);
@@ -264,7 +263,6 @@ TEST(OptimizeGoalShift, ReportsCrossedBoundsWithoutSolving)
 TEST(OptimizeGoalShift, ReportsHowItEnded)
 {
   constexpr double ds = 1.0;
-  constexpr double inf = std::numeric_limits<double>::infinity();
   struct Case
   {
     const char * name;
@@ -301,7 +299,7 @@ TEST(OptimizeGoalShift, ReportsHowItEnded)
     }
     LateralOptimizationDiagnostics diagnostics;
     const auto shifted = optimize_goal_shift(
-      nominal, straight, ds, c.max_curvature, lo, hi, 1.0e-6, true, {}, 0.0, std::nullopt, inf,
+      nominal, straight, ds, c.max_curvature, lo, hi, 1.0e-6, true, {}, 0.0, std::nullopt, {},
       &diagnostics, frames);
     EXPECT_EQ(shifted.has_value(), c.status == LateralOptimizationStatus::SOLVED) << c.name;
     EXPECT_EQ(diagnostics.status, c.status) << c.name;
