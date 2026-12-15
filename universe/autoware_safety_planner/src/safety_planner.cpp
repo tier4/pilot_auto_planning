@@ -539,6 +539,9 @@ tl::expected<SafetyPlannerResult, std::string> SafetyPlanner::plan(const SafetyP
         path_optimization_debug.markers.begin(), path_optimization_debug.markers.end());
       debug->trajectories.insert(
         path_optimization_debug.trajectories.begin(), path_optimization_debug.trajectories.end());
+      debug->solver_statuses.insert(
+        path_optimization_debug.solver_statuses.begin(),
+        path_optimization_debug.solver_statuses.end());
     }
     if (params_.engage_velocity.enable) {
       if (planner_result.normal_trajectory) {
