@@ -62,7 +62,8 @@ std::vector<CandidateKind> parse_candidate_kinds(const std::vector<std::string> 
 }
 
 std::optional<size_t> TrajectorySelector::select(
-  const std::vector<CandidateEvaluation> & evaluations)
+  const std::vector<CandidateEvaluation> & evaluations,
+  const double required_deceleration_tolerance)
 {
   if (evaluations.empty()) {
     return std::nullopt;
@@ -78,7 +79,7 @@ std::optional<size_t> TrajectorySelector::select(
   for (size_t i = 1; i < evaluations.size(); ++i) {
     if (
       evaluations.at(i).stop.required_deceleration >
-      evaluations.at(best).stop.required_deceleration + kRequiredDecelerationTolerance) {
+      evaluations.at(best).stop.required_deceleration + required_deceleration_tolerance) {
       best = i;
     }
   }

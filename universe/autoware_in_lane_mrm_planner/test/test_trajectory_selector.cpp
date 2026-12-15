@@ -140,6 +140,22 @@ TEST(TrajectorySelectorTest, TieGoesToTheHigherPriority)
     0U);
 }
 
+// The k60_yaw3 Psim case: both meet the parked car and need almost the same deceleration
+// (-4.2600 / -4.2576). The difference is far below the tolerance, so lane_center is kept.
+TEST(TrajectorySelectorTest, AlmostEqualDecelerationsGoToTheHigherPriority)
+{
+  const std::vector<CandidateEvaluation> evaluations{
+    make_evaluation(kLaneCenter, false, -4.2600), make_evaluation(kKeepOffset, false, -4.2576)};
+  EXPECT_EQ(TrajectorySelector::select(evaluations, 0.5), 0U);
+  // With a tiny tolerance the weaker one wins, which is what happened before.
+  EXPECT_EQ(TrajectorySelector::select(evaluations, 1e-3), 1U);
+  // Weaker by more than the tolerance: the lower priority wins.
+  EXPECT_EQ(
+    TrajectorySelector::select(
+      {make_evaluation(kLaneCenter, false, -5.0), make_evaluation(kKeepOffset, false, -4.4)}, 0.5),
+    1U);
+}
+
 TEST(TrajectorySelectorTest, SingleAndNoCandidate)
 {
   EXPECT_EQ(TrajectorySelector::select({make_evaluation(kKeepOffset, false, -9.0)}), 0U);

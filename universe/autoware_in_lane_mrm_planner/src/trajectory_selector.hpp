@@ -75,14 +75,17 @@ struct CandidateEvaluation
 class TrajectorySelector
 {
 public:
-  // Deceleration difference treated as equal when comparing candidates that cannot stop with the
-  // target deceleration [m/s^2].
-  static constexpr double kRequiredDecelerationTolerance = 1e-3;
+  // Default of trajectory_selector.required_deceleration_tolerance [m/s^2].
+  static constexpr double kRequiredDecelerationTolerance = 0.5;
 
   // `evaluations` is in priority order (first is highest). Returns the index of the highest
   // priority candidate that stops with the target deceleration; if none does, the candidate that
-  // needs the weakest deceleration (ties go to the higher priority).
-  static std::optional<size_t> select(const std::vector<CandidateEvaluation> & evaluations);
+  // needs the weakest deceleration. A lower priority candidate wins only when its required
+  // deceleration is weaker by more than `required_deceleration_tolerance` [m/s^2]; within it the
+  // decelerations are treated as equal and the higher priority wins.
+  static std::optional<size_t> select(
+    const std::vector<CandidateEvaluation> & evaluations,
+    double required_deceleration_tolerance = kRequiredDecelerationTolerance);
 };
 
 // Keeps the candidate kind of each stored profile candidate and of the latched trajectory, so that

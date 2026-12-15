@@ -361,7 +361,10 @@ InLaneMrmPlannerNode::ProfileFlags InLaneMrmPlannerNode::plan_candidates(
     shaped.push_back(std::move(traj));
   }
 
-  const size_t selected = TrajectorySelector::select(evaluations).value_or(0);
+  const size_t selected =
+    TrajectorySelector::select(
+      evaluations, params_.trajectory_selector.required_deceleration_tolerance)
+      .value_or(0);
   const auto selected_kind = evaluations.at(selected).kind;
   status.selected_candidate = static_cast<uint8_t>(selected_kind);
   status.planned_points = shaped.at(selected).points.size();

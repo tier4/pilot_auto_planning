@@ -482,6 +482,12 @@ in_lane_mrm_planner:
         size_gt<>: [0]
         unique<>: null
         subset_of<>: [[lane_center, keep_offset]]
+    required_deceleration_tolerance:
+      type: double
+      default_value: 0.5
+      description: when no candidate stops with the moderate target, a lower priority candidate is selected only if its required deceleration is weaker by more than this [m/s^2]; within it the higher priority wins
+      validation:
+        gt_eq<>: [0.0]
 
   latch:
     use_latched_objects:

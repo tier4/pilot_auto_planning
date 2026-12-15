@@ -719,6 +719,12 @@
             "minItems": 1,
             "uniqueItems": true,
             "default": ["lane_center", "keep_offset"]
+          },
+          "required_deceleration_tolerance": {
+            "type": "number",
+            "description": "When no candidate stops with the moderate target, a lower priority candidate is selected only if its required deceleration is weaker by more than this [m/s^2]; within it the higher priority wins",
+            "minimum": 0.0,
+            "default": 0.5
           }
         },
         "required": [],

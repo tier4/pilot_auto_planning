@@ -125,7 +125,9 @@ hysteresis state). `MrmStopVelocityPlanner::evaluate_stop()` then checks whether
 before the first stop point of the candidate with the `moderate` target deceleration and jerk,
 and finds the weakest deceleration that does so with the target jerk (bisection, same stop model
 as `apply()`). The selector picks the highest priority candidate that stops with `moderate`; if
-none does, the one with the weakest required deceleration (a tie goes to the higher priority).
+none does, the one with the weakest required deceleration. A lower priority candidate wins only
+when it is weaker by more than `trajectory_selector.required_deceleration_tolerance`; within it the
+higher priority wins.
 Only the selected candidate gets the `moderate` / `emergency` velocity profiles, validation and
 its planning factors published.
 
@@ -133,9 +135,10 @@ Once latched, the candidate kind is kept: a re-latch on a profile change re-plan
 candidate. `["keep_offset"]` behaves as before the selector. `lane_center` is skipped when
 `path_planning.path_shift.enable` is false, since it would not start at ego.
 
-| Name                             | Default                          | Description                           |
-| -------------------------------- | -------------------------------- | ------------------------------------- |
-| `trajectory_selector.candidates` | `["lane_center", "keep_offset"]` | Candidates to plan, in priority order |
+| Name                                                  | Default                          | Description                                                                                      |
+| ----------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `trajectory_selector.candidates`                      | `["lane_center", "keep_offset"]` | Candidates to plan, in priority order                                                            |
+| `trajectory_selector.required_deceleration_tolerance` | `0.5`                            | When none stops with `moderate`, required decelerations within this [m/s^2] are treated as equal |
 
 `~/debug/candidate_trajectories` (`visualization_msgs/msg/MarkerArray`, node-relative, resolves
 to `/in_lane_mrm_planner/debug/candidate_trajectories` with the default launch) draws every
