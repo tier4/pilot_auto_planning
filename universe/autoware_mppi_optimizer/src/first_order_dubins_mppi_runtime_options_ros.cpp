@@ -99,6 +99,9 @@ void declare_first_order_dubins_mppi_runtime_options(
   node.declare_parameter(
     param_name(prefix, "enable_input_delay_compensation"),
     defaults.enable_input_delay_compensation);
+  node.declare_parameter(
+    param_name(prefix, "enable_plant_prediction_accuracy"),
+    defaults.enable_plant_prediction_accuracy);
 }
 
 FirstOrderDubinsMppiRuntimeOptions get_first_order_dubins_mppi_runtime_options(
@@ -172,6 +175,8 @@ FirstOrderDubinsMppiRuntimeOptions get_first_order_dubins_mppi_runtime_options(
     node.get_parameter(param_name(prefix, "prevent_reverse_velocity")).as_bool();
   options.enable_input_delay_compensation =
     node.get_parameter(param_name(prefix, "enable_input_delay_compensation")).as_bool();
+  options.enable_plant_prediction_accuracy =
+    node.get_parameter(param_name(prefix, "enable_plant_prediction_accuracy")).as_bool();
   return options;
 }
 

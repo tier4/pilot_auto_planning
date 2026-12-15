@@ -410,6 +410,36 @@ struct FirstOrderDubinsMppiTiming
   double total_ms{0.0};
 };
 
+/** Inclusive host ranges and stream elapsed times; nested phases must not be summed. */
+struct FirstOrderDubinsMppiPerformancePhase
+{
+  std::string name;
+  std::size_t calls{0};
+  std::size_t gpu_calls{0};
+  double host_ms{0.0};
+  double gpu_ms{0.0};
+};
+
+struct FirstOrderDubinsMppiPerformanceReport
+{
+  bool instrumented{false};
+  bool initialized{false};
+  bool projection_pruning_enabled{true};
+  bool projection_pruning_math_supported{false};
+  int projection_group_size{0};
+  int projection_points{0};
+  bool projection_bounds_valid{false};
+  std::size_t scene_runtime_bytes{0};
+  int rollouts{0};
+  int horizon{0};
+  int iterations{0};
+  float dt{0.0F};
+  unsigned int seed{0};
+  std::string kernel{"uninitialized"};
+  std::string dynamics_output_store{"uninitialized"};
+  std::vector<FirstOrderDubinsMppiPerformancePhase> phases;
+};
+
 /** Post-step delay-bicycle state after u₀ (internal MPPI plant; for closed-loop sim feedback). */
 struct FirstOrderDubinsMppiAppliedPlantState
 {
@@ -479,7 +509,7 @@ struct FirstOrderDubinsMppiCostmapSnapshot
   double origin_y{0.0};
   int time_step_index{0};
   float time_offset_s{0.0F};
-  /** True when no obstacle was active; clearance is then the "empty" distance everywhere. */
+  /** True when no obstacle was active; obstacle clearance is then 1 (zero heat) everywhere. */
   bool empty{true};
   float footprint_circle_radius_m{0.0F};
   /**
@@ -628,6 +658,30 @@ class FirstOrderDubinsMppiInterface
 public:
   FirstOrderDubinsMppiInterface();
   ~FirstOrderDubinsMppiInterface();
+
+  /** Opt-in profiling. Creates reusable CUDA events; call outside measured regions. */
+  void setPerformanceInstrumentationEnabled(bool enabled);
+
+  /** Benchmark baseline switch. Configure before initialize/optimizeTrajectory. */
+  void setProjectionPruningEnabled(bool enabled);
+
+  /** Exact GPU fast paths, all on by default. Tests switch them off to compare against the
+   * reference kernels. Configure before initialize/optimizeTrajectory. */
+  void setSplitObstacleMapEnabled(bool enabled);
+  void setRoadBorderBroadphaseEnabled(bool enabled);
+  void setObstacleMaskEnabled(bool enabled);
+  void setProjectionRangeEnabled(bool enabled);
+
+  /** Benchmark-only selection: force split rollouts; configure before initialize/optimize. */
+  void setCooperativeDynamicsOutputStoresForBenchmark(bool enabled);
+
+  /**
+   * Collect the last optimizeTrajectory call's ranges and effective workload configuration.
+   * The caller must finish GPU work before collection. Does not synchronize; throws on incomplete
+   * events, instrumentation overflow or CUDA errors. Empty phases when instrumentation is off.
+   * Like optimizeTrajectory, these methods require exclusive access to the interface.
+   */
+  FirstOrderDubinsMppiPerformanceReport performanceReport() const;
 
   FirstOrderDubinsMppiInterface(const FirstOrderDubinsMppiInterface &) = delete;
   FirstOrderDubinsMppiInterface & operator=(const FirstOrderDubinsMppiInterface &) = delete;

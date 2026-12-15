@@ -491,6 +491,8 @@ inline bool loadMppiDebugRuntimeOptionsCsv(
     as_bool("prevent_reverse_velocity", options.prevent_reverse_velocity);
   options.enable_input_delay_compensation =
     as_bool("enable_input_delay_compensation", options.enable_input_delay_compensation);
+  options.enable_plant_prediction_accuracy =
+    as_bool("enable_plant_prediction_accuracy", options.enable_plant_prediction_accuracy);
   options.enable_iteration_rollout_debug =
     as_bool("enable_iteration_rollout_debug", options.enable_iteration_rollout_debug);
   return true;
