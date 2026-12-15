@@ -190,13 +190,12 @@ __global__ void sampleStaticTextureKernel(
   }
 }
 
-__global__ void sampleVegetationTextureKernel(
-  const cudaTextureObject_t texture, const DistanceMapTextureGrid grid, const float world_x,
-  const float world_y, float * output)
+__global__ void sampleVegetationQueries(
+  const TestCost * cost, const float3 * poses, mppi::vegetation::Result * results)
 {
-  const float texture_x = (world_x - grid.origin_x) / grid.resolution;
-  const float texture_y = (world_y - grid.origin_y) / grid.resolution;
-  output[0] = tex2D<float4>(texture, texture_x, texture_y).z;
+  const int i = threadIdx.x;
+  const auto p = poses[i];
+  results[i] = cost->vegetationQuery(p.x, p.y, p.z, 0.6F);
 }
 
 __global__ void sampleVegetationCollisionKernel(
@@ -754,20 +753,6 @@ float2 sampleStaticTexture(
   return result;
 }
 
-float sampleVegetationTexture(
-  const TestCost & cost, const float world_x, const float world_y, const cudaStream_t stream)
-{
-  DeviceBuffer<float> output(1);
-  sampleVegetationTextureKernel<<<1, 1, 0, stream>>>(
-    cost.texture_state_.static_distance_texture_, cost.texture_state_.static_distance_map_grid_,
-    world_x, world_y, output.get());
-  CUDA_CHECK(cudaGetLastError());
-  float result = 0.0F;
-  output.copyToHost(&result, stream);
-  CUDA_CHECK(cudaStreamSynchronize(stream));
-  return result;
-}
-
 bool sampleVegetationCollision(
   const TestCost & cost, const float x, const float y, const cudaStream_t stream)
 {
@@ -1062,18 +1047,15 @@ TEST_F(DistanceMapGpuTest, EmptyStaticEnvironmentFillsBothChannelsWithEmptyDista
   }));
 }
 
-TEST_F(DistanceMapGpuTest, VegetationUsesThirdStaticChannelAndClearsBetweenCycles)
+TEST_F(DistanceMapGpuTest, VegetationSurvivesStaticMapUpdatesAndClearsBetweenCycles)
 {
   const auto road_before = sampleStaticTexture(*cost_, 5.0F, 0.0F, stream());
   cost_->setVegetationPoints({{5.0F, 0.0F}, {5.0F, 2.0F}});
-  ASSERT_TRUE(cost_->texture_state_.vegetation_texture_valid_);
-  EXPECT_LT(sampleVegetationTexture(*cost_, 5.0F, 0.0F, stream()), 0.22F);
-  EXPECT_NEAR(sampleVegetationTexture(*cost_, 5.0F, 1.0F, stream()), 1.0F, 0.22F);
   cost_->beginDataUpdate();
   cost_->setRoadBorderSegments({Segment{-20.0F, 10.0F, 20.0F, 10.0F}});
   cost_->setDrivableAreaSegments({Segment{-20.0F, -10.0F, 20.0F, -10.0F}});
   cost_->commitDataUpdate();
-  EXPECT_LT(sampleVegetationTexture(*cost_, 5.0F, 0.0F, stream()), 0.22F);
+  EXPECT_TRUE(sampleVegetationCollision(*cost_, 5.0F, 0.0F, stream()));
   const auto road_after = sampleStaticTexture(*cost_, 5.0F, 0.0F, stream());
   EXPECT_NE(road_after.x, road_before.x);
   EXPECT_NE(road_after.y, road_before.y);
@@ -1088,7 +1070,6 @@ TEST_F(DistanceMapGpuTest, VegetationUsesThirdStaticChannelAndClearsBetweenCycle
   EXPECT_TRUE(sampleVegetationCollision(*cost_, 5.0F, 0.0F, stream()));
   EXPECT_FALSE(sampleVegetationCollision(*cost_, 5.0F, 4.0F, stream()));
   cost_->setVegetationPoints({});
-  EXPECT_FALSE(cost_->texture_state_.vegetation_texture_valid_);
   EXPECT_FALSE(cost_->egoIntersectsVegetation(5.0F, 0.0F, 0.0F));
   EXPECT_FALSE(sampleVegetationCollision(*cost_, 5.0F, 0.0F, stream()));
 }
@@ -1115,6 +1096,84 @@ TEST_F(DistanceMapGpuTest, VegetationRolloutSafetyMatchesExactFootprintNearClear
   cost_->setVegetationPoints({{8.0, 0.0}});
   EXPECT_FALSE(sampleVegetationCollision(*cost_, 5.0F, 0.0F, stream()));
   EXPECT_TRUE(sampleVegetationRolloutSafety(*cost_, 8.0F, 0.0F, stream()));
+}
+
+TEST_F(DistanceMapGpuTest, VegetationIndexMatchesExhaustiveRotatedFootprints)
+{
+  auto params = distanceOnlyParams();
+  params.ego_length = 4.0F;
+  params.ego_width = 2.0F;
+  params.ego_axle_to_box_center = 1.0F;
+  params.vegetation_collision_margin = 0.25F;
+  cost_->setParams(params);
+  std::mt19937 random(91234U);
+  std::uniform_real_distribution<float> coord(-25, 25);
+  std::vector<autoware::mppi_optimizer::VegetationPoint> points;
+  for (int i = 0; i < 257; ++i) points.push_back({coord(random), coord(random)});
+  cost_->setVegetationPoints(points);
+  std::array<float3, 256> poses;
+  for (auto & pose : poses) pose = make_float3(coord(random), coord(random), coord(random));
+  std::array<mppi::vegetation::Result, 256> gpu;
+  DeviceBuffer<float3> inputs(poses.size());
+  DeviceBuffer<mppi::vegetation::Result> outputs(poses.size());
+  inputs.copyFromHost(poses.data(), stream());
+  sampleVegetationQueries<<<1, 256, 0, stream()>>>(cost_->cost_d_, inputs.get(), outputs.get());
+  CUDA_CHECK(cudaGetLastError());
+  outputs.copyToHost(gpu.data(), stream());
+  CUDA_CHECK(cudaStreamSynchronize(stream()));
+  for (size_t i = 0; i < poses.size(); ++i) {
+    SCOPED_TRACE(i);
+    const auto & pose = poses[i];
+    const double c = std::cos(double(pose.z)), s = std::sin(double(pose.z));
+    double nearest = 0.6;
+    bool collision = false;
+    for (const auto & p : points) {
+      const double dx = p.x - pose.x, dy = p.y - pose.y;
+      const double u = std::abs(dx * c + dy * s - 1) - 2;
+      const double v = std::abs(dy * c - dx * s) - 1;
+      collision |= std::max(u, v) <= 0.25;
+      nearest = std::min(
+        nearest, std::hypot(std::max(0., u), std::max(0., v)) + std::min(0., std::max(u, v)));
+    }
+    const auto cpu = cost_->vegetationQuery(pose.x, pose.y, pose.z, 0.6F);
+    EXPECT_EQ(cost_->egoIntersectsVegetation(pose.x, pose.y, pose.z), collision);
+    for (auto query : {cpu, gpu[i]}) {
+      EXPECT_EQ(query.collision, collision);
+      EXPECT_NEAR(query.distance, nearest, 1e-5);
+    }
+  }
+}
+
+TEST_F(DistanceMapGpuTest, VegetationSoftCostAndCollisionAreIndependent)
+{
+  auto params = distanceOnlyParams();
+  params.ego_length = params.ego_width = 1.0F;
+  params.ego_axle_to_box_center = 0.0F;
+  params.vegetation_collision_margin = 0.25F;
+  params.vegetation_safe_margin = 0.5F;
+  params.vegetation_barrier_weight = 400.0F;
+  cost_->setParams(params);
+  // Include duplicate returns and a point beyond the static texture.
+  cost_->setVegetationPoints({{500, 0}, {3, 0}, {3, 0}, {-8, 3}});
+  DeviceBuffer<GradualSafetySample> buffer(1);
+  for (const float x : {3.0F, 500.0F}) {
+    for (const auto & [y, expected] : std::array<std::pair<float, float>, 4>{
+           {{0.75F, 100.0F}, {1.0F, 25.0F}, {1.25F, 0.0F}, {1.5F, 0.0F}}}) {
+      GradualSafetySample cpu{}, gpu{};
+      cost_->computeGradualCrashCosts(
+        x, y, 0.0F, 7, cpu.drivable, cpu.obstacle, cpu.road, &cpu.unsafe, nullptr);
+      sampleGradualSafetyKernel<<<1, 32, 0, stream()>>>(cost_->cost_d_, x, y, 0, buffer.get());
+      CUDA_CHECK(cudaGetLastError());
+      buffer.copyToHost(&gpu, stream());
+      CUDA_CHECK(cudaStreamSynchronize(stream()));
+      for (const auto & sample : {cpu, gpu}) {
+        EXPECT_FLOAT_EQ(sample.obstacle, expected);
+        EXPECT_EQ(sample.unsafe, y == 0.75F);
+      }
+    }
+  }
+  // The inflated box includes corners beyond the Euclidean collision distance.
+  EXPECT_TRUE(sampleVegetationCollision(*cost_, 3.75F, 0.75F, stream()));
 }
 
 TEST_F(DistanceMapGpuTest, ZeroSoftWeightsPreserveEnvironmentalSafety)

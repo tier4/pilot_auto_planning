@@ -16,6 +16,7 @@
 #include "autoware/mppi_optimizer/input_collision_gate.hpp"
 #include "autoware/mppi_optimizer/predicted_objects_obstacles.hpp"
 
+#include <mppi/cost_functions/dubins/vegetation_index.cuh>
 #include <mppi/cost_functions/path_tracking_geometry.cuh>
 #include <mppi/cost_functions/sat.cuh>
 
@@ -268,33 +269,10 @@ bool intersects_dynamic_object(
   return false;
 }
 
-bool intersects_vegetation(
-  const Pose2d & pose, const std::vector<VegetationPoint> & points,
-  const FirstOrderDubinsMppiVehicleParams & vehicle, const float margin)
-{
-  if (points.empty()) return false;
-  const float cos_yaw = std::cos(pose.yaw);
-  const float sin_yaw = std::sin(pose.yaw);
-  const float center_x = pose.x + vehicle.ego_axle_to_box_center * cos_yaw;
-  const float center_y = pose.y + vehicle.ego_axle_to_box_center * sin_yaw;
-  const float half_length = vehicle.ego_length * 0.5F + margin;
-  const float half_width = vehicle.ego_width * 0.5F + margin;
-  for (const auto & point : points) {
-    const float dx = point.x - center_x;
-    const float dy = point.y - center_y;
-    if (
-      std::abs(dx * cos_yaw + dy * sin_yaw) <= half_length &&
-      std::abs(-dx * sin_yaw + dy * cos_yaw) <= half_width) {
-      return true;
-    }
-  }
-  return false;
-}
-
 void check_pose(
   const Pose2d & pose, const double time_s, const RoadSegments & segments,
   const std::vector<StaticObstacle> & objects, const std::vector<DynamicObstacle> & dynamic_objects,
-  const std::vector<VegetationPoint> & vegetation_points,
+  const std::vector<mppi::vegetation::Node> & vegetation,
   const FirstOrderDubinsMppiVehicleParams & vehicle, const ObstacleMargin & static_obstacle_margin,
   const ObstacleMargin & dynamic_obstacle_margin, const float border_margin,
   const float vegetation_margin, const InputCollisionConditions conditions,
@@ -307,7 +285,10 @@ void check_pose(
     result.static_object = intersects_static_object(pose, objects, vehicle, static_obstacle_margin);
   }
   if (conditions.static_object && !result.vegetation) {
-    result.vegetation = intersects_vegetation(pose, vegetation_points, vehicle, vegetation_margin);
+    result.vegetation = mppi::vegetation::query(
+      vegetation.data(), static_cast<int>(vegetation.size()), pose.x, pose.y, pose.yaw,
+      vehicle.ego_axle_to_box_center, vehicle.ego_length * 0.5F, vehicle.ego_width * 0.5F,
+      vegetation_margin, 0.0F).collision;
   }
   if (conditions.dynamic_object && !result.dynamic_object) {
     result.dynamic_object =
@@ -421,6 +402,7 @@ InputCollisionResult checkInputTrajectoryCollisions(
     segments.x0.empty() && objects.empty() && local_vegetation.empty() && dynamic_objects.empty()) {
     return result;
   }
+  const auto vegetation = mppi::vegetation::build(std::move(local_vegetation));
   const std::size_t count =
     std::min(trajectory.points.size(), static_cast<std::size_t>(detail::kMppiHorizon));
   const double horizon_s = dynamic_obstacle_horizon_s > 0.0F
@@ -428,20 +410,18 @@ InputCollisionResult checkInputTrajectoryCollisions(
                              : static_cast<double>(detail::kMppiHorizon) * detail::kMppiDt;
   auto previous = to_pose2d(trajectory.points.front().pose, frame);
   double previous_time = trajectory_time_s(trajectory, 0U);
-  if (!(conditions.dynamic_object && previous_time > horizon_s)) {
+  auto check = [&](const Pose2d & pose, double time_s) {
+    auto active = conditions;
+    active.dynamic_object = conditions.dynamic_object && time_s <= horizon_s;
     check_pose(
-      previous, previous_time, segments, objects, dynamic_objects, local_vegetation, vehicle,
+      pose, time_s, segments, objects, dynamic_objects, vegetation, vehicle,
       static_obstacle_margin, dynamic_obstacle_margin, road_border_margin, vegetation_margin,
-      conditions, result);
-  }
+      active, result);
+  };
+  check(previous, previous_time);
   for (std::size_t index = 1U; index < count && !result.triggered(); ++index) {
     const auto next = to_pose2d(trajectory.points[index].pose, frame);
     const double next_time = trajectory_time_s(trajectory, index);
-    if (conditions.dynamic_object && next_time > horizon_s && previous_time > horizon_s) {
-      previous = next;
-      previous_time = next_time;
-      continue;
-    }
     const auto steps = interpolation_steps(previous, next, vehicle);
     const float yaw_change = std::remainder(next.yaw - previous.yaw, kTwoPi);
     for (std::size_t step = 1U; step <= steps && !result.triggered(); ++step) {
@@ -451,13 +431,7 @@ InputCollisionResult checkInputTrajectoryCollisions(
         previous.yaw + yaw_change * ratio};
       const double time_s =
         previous_time + (next_time - previous_time) * static_cast<double>(ratio);
-      if (conditions.dynamic_object && time_s > horizon_s) {
-        continue;
-      }
-      check_pose(
-        pose, time_s, segments, objects, dynamic_objects, local_vegetation, vehicle,
-        static_obstacle_margin, dynamic_obstacle_margin, road_border_margin, vegetation_margin,
-        conditions, result);
+      check(pose, time_s);
     }
     previous = next;
     previous_time = next_time;

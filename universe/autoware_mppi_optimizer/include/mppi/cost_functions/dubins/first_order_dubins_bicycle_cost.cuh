@@ -11,6 +11,7 @@
 #include <mppi/cost_functions/dubins/distance_map_texture.cuh>
 #include <mppi/cost_functions/dubins/first_order_dubins_bicycle_kinematic_limits.cuh>
 #include <mppi/cost_functions/obstacle_margin_profile.cuh>
+#include <mppi/cost_functions/dubins/vegetation_index.cuh>
 #include <mppi/cost_functions/path_tracking_geometry.cuh>
 #include <mppi/cost_functions/sat.cuh>
 #include <mppi/dynamics/dubins/first_order_dubins_bicycle.cuh>
@@ -206,10 +207,8 @@ struct alignas(16) FirstOrderDubinsRuntimeData
   bool lateral_corridor_has_s_ = false;
   /** Measured steering state at the start of the current rollout. */
   float initial_steering_angle_ = 0.0F;
-  /** Ego-local vegetation points, sorted by x for exact collision queries after the texture check.
-   */
-  const float2 * vegetation_collision_points_ = nullptr;
-  int num_vegetation_collision_points_ = 0;
+  const mppi::vegetation::Node * vegetation_index_ = nullptr;
+  int vegetation_node_count_ = 0;
   int num_obstacles_ = 0;
   float obs_x_[kMaxObstacles][NUM_TIMESTEPS] = {};
   float obs_y_[kMaxObstacles][NUM_TIMESTEPS] = {};
@@ -460,7 +459,7 @@ public:
   /** Host diagnostic: successful cache-build launches over this object's lifetime. */
   std::uint64_t obstacleAxesBuildCount() const { return obstacle_axes_build_count_; }
 
-  /** Local-frame vegetation points; rebuilt into the third static distance-map channel. */
+  /** Local-frame vegetation points; indexed for exact collision and barrier queries. */
   void setVegetationPoints(const std::vector<autoware::mppi_optimizer::VegetationPoint> & points);
 
   void setRoadBorderSegments(const std::vector<autoware::mppi_optimizer::Segment> & segments);
@@ -580,7 +579,7 @@ public:
     float x, float y, float yaw, float timestep) const;
 
   __host__ __device__ bool egoIntersectsVegetation(float x, float y, float yaw) const;
-  __host__ __device__ float distanceToClosestVegetation(float x, float y, float yaw) const;
+  __host__ __device__ mppi::vegetation::Result vegetationQuery(float x, float y, float yaw, float radius) const;
 
   /**
    * Signed clearance from the ego's four-circle spine approximation to the closest obstacle.
@@ -680,7 +679,7 @@ private:
   __host__ void ensureDistanceMapResources();
   __host__ void ensureNearestSegmentMapResources();
   __host__ void rebuildStaticDistanceTexture(
-    bool update_road_border, bool update_drivable_area, bool update_vegetation);
+    bool update_road_border, bool update_drivable_area);
   __host__ void rebuildObstacleDistanceTexture();
   __host__ void rebuildNearestSegmentTexture();
   __host__ void refreshNearestSegmentTexture(bool geometry_changed);
@@ -690,7 +689,7 @@ private:
     bool drivable_area_geometry_changed);
   __host__ void refreshDistanceMapTexturesNow(
     bool obstacle_geometry_changed, bool road_border_geometry_changed,
-    bool drivable_area_geometry_changed, bool vegetation_geometry_changed);
+    bool drivable_area_geometry_changed);
   __host__ void distanceMapStateToDevice();
   __host__ void uploadVegetationCollisionPoints();
   __host__ void releaseDistanceMapResources();
@@ -707,12 +706,9 @@ private:
   bool obstacle_geometry_dirty_ = false;
   bool road_border_geometry_dirty_ = false;
   bool drivable_area_geometry_dirty_ = false;
-  bool vegetation_geometry_dirty_ = false;
-  std::vector<autoware::mppi_optimizer::VegetationPoint> vegetation_points_;
-  mppi::memory::PinnedHostBuffer<float> vegetation_distance_upload_{};
-  float * vegetation_distance_device_ = nullptr;
-  mppi::memory::PinnedHostBuffer<float2> vegetation_collision_upload_{};
-  float2 * vegetation_collision_device_ = nullptr;
+  std::vector<mppi::vegetation::Node> vegetation_nodes_;
+  mppi::memory::PinnedHostBuffer<mppi::vegetation::Node> vegetation_collision_upload_{};
+  mppi::vegetation::Node * vegetation_collision_device_ = nullptr;
   std::size_t vegetation_collision_capacity_ = 0U;
   cudaEvent_t vegetation_collision_upload_done_ = nullptr;
   bool nearest_segment_refresh_pending_ = false;
