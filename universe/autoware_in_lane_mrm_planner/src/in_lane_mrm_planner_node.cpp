@@ -22,8 +22,10 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -133,6 +135,8 @@ InLaneMrmPlannerNode::InLaneMrmPlannerNode(const rclcpp::NodeOptions & options)
 
   pub_trajectory_ = create_publisher<Trajectory>("~/output/trajectory", 1);
   pub_debug_status_ = create_publisher<Float32MultiArrayStamped>("~/debug/planner_status", 1);
+  pub_debug_candidates_ =
+    create_publisher<visualization_msgs::msg::MarkerArray>("~/debug/candidate_trajectories", 1);
 
   timer_ = autoware::agnocast_wrapper::create_timer(
     this, get_clock(), rclcpp::Rate(params_.planning_frequency_hz).period(),
@@ -362,6 +366,7 @@ InLaneMrmPlannerNode::ProfileFlags InLaneMrmPlannerNode::plan_candidates(
   status.selected_candidate = static_cast<uint8_t>(selected_kind);
   status.planned_points = shaped.at(selected).points.size();
   modifier(selected_kind).publish_planning_factor();
+  publish_candidate_markers(shaped, evaluations, selected);
   if (selected_kind != last_selected_kind_) {
     RCLCPP_INFO(
       get_logger(),
@@ -512,6 +517,68 @@ void InLaneMrmPlannerNode::update_params()
   update_candidate_kinds();
   velocity_planner_.update_params(params_);
   trajectory_validator_.update_params(params_);
+}
+
+// Every candidate as a line: green if it stops before its first stop point with the moderate
+// profile, red if not. The selected one is drawn thicker. Markers stay at the last plan, so after
+// the latch they show the candidates the latch was decided from.
+void InLaneMrmPlannerNode::publish_candidate_markers(
+  const std::vector<Trajectory> & candidates, const std::vector<CandidateEvaluation> & evaluations,
+  const size_t selected)
+{
+  using visualization_msgs::msg::Marker;
+  visualization_msgs::msg::MarkerArray markers;
+  Marker clear;
+  clear.action = Marker::DELETEALL;
+  markers.markers.push_back(clear);
+  const auto stamp = now();
+  for (size_t i = 0; i < candidates.size() && i < evaluations.size(); ++i) {
+    const auto & points = candidates.at(i).points;
+    if (points.empty()) {
+      continue;
+    }
+    const auto & evaluation = evaluations.at(i);
+    const bool ok = evaluation.stop.can_stop_with_target;
+    Marker line;
+    line.header.frame_id = "map";
+    line.header.stamp = stamp;
+    line.ns = std::string{to_string(evaluation.kind)};
+    line.id = 0;
+    line.type = Marker::LINE_STRIP;
+    line.action = Marker::ADD;
+    line.pose.orientation.w = 1.0;
+    line.scale.x = i == selected ? 0.4 : 0.2;
+    line.color.r = ok ? 0.0F : 1.0F;
+    line.color.g = ok ? 1.0F : 0.0F;
+    line.color.b = 0.0F;
+    line.color.a = 0.9F;
+    for (const auto & point : points) {
+      auto p = point.pose.position;
+      p.z += 0.3;
+      line.points.push_back(p);
+    }
+    markers.markers.push_back(line);
+
+    Marker text;
+    text.header = line.header;
+    text.ns = line.ns + "/text";
+    text.id = 0;
+    text.type = Marker::TEXT_VIEW_FACING;
+    text.action = Marker::ADD;
+    text.pose.position = points.back().pose.position;
+    text.pose.position.z += 2.0 + 1.5 * static_cast<double>(i);
+    text.pose.orientation.w = 1.0;
+    text.scale.z = 1.2;
+    text.color = line.color;
+    text.color.a = 1.0F;
+    char buf[96];
+    std::snprintf(
+      buf, sizeof(buf), "%s%s %s %.2f", i == selected ? "* " : "", to_string(evaluation.kind),
+      ok ? "OK" : "NG", evaluation.stop.required_deceleration);
+    text.text = buf;
+    markers.markers.push_back(text);
+  }
+  pub_debug_candidates_->publish(markers);
 }
 
 void InLaneMrmPlannerNode::publish_debug_status(const DebugStatus & status)

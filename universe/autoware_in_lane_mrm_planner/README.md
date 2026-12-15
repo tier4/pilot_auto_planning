@@ -137,6 +137,12 @@ candidate. `["keep_offset"]` behaves as before the selector. `lane_center` is sk
 | -------------------------------- | -------------------------------- | ------------------------------------- |
 | `trajectory_selector.candidates` | `["lane_center", "keep_offset"]` | Candidates to plan, in priority order |
 
+`~/debug/candidate_trajectories` (`visualization_msgs/msg/MarkerArray`, node-relative, resolves
+to `/in_lane_mrm_planner/debug/candidate_trajectories` with the default launch) draws every
+candidate as a line: green if it stops with `moderate`, red if not, the selected one thicker. A
+label at the end shows the candidate, `OK` / `NG` and the required deceleration (`*` marks the
+selected one). After the latch it keeps showing the candidates the latch was decided from.
+
 ## Debug topic: planner status
 
 Published every control cycle to explain why `~/output/trajectory` was or was not published.

@@ -37,12 +37,14 @@
 
 #include <autoware_internal_debug_msgs/msg/float32_multi_array_stamped.hpp>
 #include <tier4_system_msgs/msg/in_lane_stop_trigger.hpp>
+#include <visualization_msgs/msg/marker_array.hpp>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace autoware::in_lane_mrm_planner
@@ -110,6 +112,9 @@ private:
   bool is_data_ready(const InputData & input_data) const;
   void update_params();
   void publish_debug_status(const DebugStatus & status);
+  void publish_candidate_markers(
+    const std::vector<Trajectory> & candidates,
+    const std::vector<CandidateEvaluation> & evaluations, size_t selected);
 
   std::shared_ptr<::in_lane_mrm_planner::ParamListener> param_listener_;
   Params params_;
@@ -153,6 +158,7 @@ private:
 
   AUTOWARE_PUBLISHER_PTR(Trajectory) pub_trajectory_;
   AUTOWARE_PUBLISHER_PTR(Float32MultiArrayStamped) pub_debug_status_;
+  AUTOWARE_PUBLISHER_PTR(visualization_msgs::msg::MarkerArray) pub_debug_candidates_;
   AUTOWARE_TIMER_PTR timer_;
 };
 
