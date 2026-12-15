@@ -4,7 +4,8 @@
   <name>autoware_mppi_optimizer</name>
   <version>0.51.0</version>
   <description>The autoware_mppi_optimizer package for trajectory optimization using Model Predictive Path Integral (MPPI) control</description>
-  <maintainer email="daniel.sanchez@tier4.jp">Daniel Sanchez</maintainer>
+  <maintainer email="maxime.clement@tier4.jp">Maxime CLEMENT</maintainer>
+  <maintainer email="arjun.ram@tier4.jp">Arjun RAM</maintainer>
   <license>Apache License 2.0</license>
 
   <buildtool_depend>ament_cmake_auto</buildtool_depend>
