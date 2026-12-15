@@ -65,12 +65,19 @@ struct Clearance
     const Scene & scene, const FirstOrderDubinsMppiVehicleParams & v, const Pose & pose, double t,
     double ahead = 0)
   {
-    if (scene.obstacles.empty() && scene.borders.empty()) return;
+    if (scene.obstacles.empty() && scene.borders.empty() && scene.vegetation.empty()) return;
     const auto car = footprint(pose, v.ego_length, v.ego_width, v.ego_axle_to_box_center);
     for (const auto & o : scene.obstacles) {
       include(
         o.id, bg::distance(
                 car, footprint(ahead > 0 ? o.forecast(t, ahead) : o.at(t), o.length, o.width)));
+    }
+    if (!scene.vegetation.empty()) {
+      // Measure physical point-to-footprint clearance independently of MPPI's inflated box.
+      double nearest = std::numeric_limits<double>::infinity();
+      for (const auto & p : scene.vegetation)
+        nearest = std::min(nearest, bg::distance(car, Point(p.x, p.y)));
+      include("vegetation", nearest);
     }
     for (const auto & b : scene.borders) {
       border =

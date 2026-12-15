@@ -6,6 +6,7 @@
     mppi_optimizer:
       enabled: true
       shadow_mode: false
+      use_vegetation_pointcloud: true
       optimize_only_on_input_collision: false
       use_mpc_predicted_trajectory_as_nominal_steering: false
       limit_velocity_from_map: false

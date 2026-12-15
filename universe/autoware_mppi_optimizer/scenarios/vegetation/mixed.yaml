@@ -1,0 +1,8 @@
+reference: {type: straight, velocity_mps: 4.0}
+road: {left_border_m: 3.5, right_border_m: -3.5}
+obstacles:
+  - {id: parked, x: 22, y: -2.3, length_m: 4.5, width_m: 1.8}
+vegetation:
+  - {x: 16, y: 1.6, x1: 26, y1: 1.6, count: 101}
+optimizer: {max_iter: 3}
+evaluation: {min_horizon_clearance_m: 0.2, min_horizon_border_m: 0.1, min_progress_m: 0.3}

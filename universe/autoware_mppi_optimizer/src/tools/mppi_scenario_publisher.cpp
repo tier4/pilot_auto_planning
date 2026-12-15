@@ -15,10 +15,12 @@
 #include "scenario/scene.hpp"
 
 #include <autoware/lanelet2_utils/conversion.hpp>
+#include <autoware/point_types/types.hpp>
 #include <rclcpp/rclcpp.hpp>
 
 #include <autoware_internal_planning_msgs/msg/candidate_trajectories.hpp>
 #include <autoware_planning_msgs/msg/lanelet_route.hpp>
+#include <sensor_msgs/point_cloud2_iterator.hpp>
 
 #include <lanelet2_core/LaneletMap.h>
 
@@ -73,6 +75,33 @@ std::pair<Map, Route> fixture(const Path & path)
   return {bin, route};
 }
 
+sensor_msgs::msg::PointCloud2 vegetationCloud(const Scene & scene)
+{
+  sensor_msgs::msg::PointCloud2 cloud;
+  sensor_msgs::PointCloud2Modifier fields(cloud);
+  using Field = sensor_msgs::msg::PointField;
+  fields.setPointCloud2Fields(
+    4, "x", 1, Field::FLOAT32, "y", 1, Field::FLOAT32, "z", 1, Field::FLOAT32, "class_id", 1,
+    Field::UINT8);
+  cloud.point_step = 16;  // Pad each record to keep XYZ aligned.
+  cloud.height = 1;
+  fields.resize(scene.vegetation.size());
+  if (scene.vegetation.empty()) return cloud;
+  sensor_msgs::PointCloud2Iterator<float> x(cloud, "x"), y(cloud, "y"), z(cloud, "z");
+  sensor_msgs::PointCloud2Iterator<uint8_t> id(cloud, "class_id");
+  for (const auto & p : scene.vegetation) {
+    *x = p.x;
+    *y = p.y;
+    *z = scene.initial.pose.z + 1.0;
+    *id = static_cast<uint8_t>(autoware::point_types::PointCloudClassification::VEGETATION);
+    ++x;
+    ++y;
+    ++z;
+    ++id;
+  }
+  return cloud;
+}
+
 void publish()
 {
   auto node = std::make_shared<rclcpp::Node>("mppi_scenario_publisher");
@@ -86,6 +115,9 @@ void publish()
   auto steer = node->create_publisher<Steering>("steering", 1);
   auto tracked = node->create_publisher<TrackedObjects>("tracked_objects", 1);
   auto predictions = node->create_publisher<PredictedObjects>("predictions", 1);
+  auto cloud = vegetationCloud(scene);
+  auto pointcloud = node->create_publisher<sensor_msgs::msg::PointCloud2>(
+    "pointcloud", rclcpp::SensorDataQoS().keep_last(1));
   auto candidates = node->create_publisher<Candidates>("reference_trajectories", 1);
   auto [bin, route_msg] = fixture(path);
   bin.header.stamp = node->now();
@@ -116,6 +148,8 @@ void publish()
     objects.header = state.header;
     tracked->publish(objects);
     predictions->publish(scene.predictions(objects, 0));
+    cloud.header = state.header;
+    pointcloud->publish(cloud);
     Candidates msg;
     auto & candidate = msg.candidate_trajectories.emplace_back();
     candidate.header = ref.header;

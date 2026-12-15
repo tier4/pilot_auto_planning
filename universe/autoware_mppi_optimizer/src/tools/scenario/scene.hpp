@@ -206,6 +206,7 @@ struct Scene
   double speed;
   State initial;
   std::vector<Object> obstacles;
+  std::vector<VegetationPoint> vegetation;
   std::string pass_target;
   bool hold_stopped = false;
   std::optional<Path> bypass;
@@ -216,8 +217,8 @@ struct Scene
   explicit Scene(const YAML::Node & root) : perturbation(root["perturbation"])
   {
     keys(
-      root, {"reference", "ego", "road", "obstacles", "optimizer", "duration_s", "evaluation",
-             "perturbation", "plant", "velocity_limit_mps", "pass_target", "maneuver",
+      root, {"reference", "ego", "road", "obstacles", "vegetation", "optimizer", "duration_s",
+             "evaluation", "perturbation", "plant", "velocity_limit_mps", "pass_target", "maneuver",
              "hold_stopped_on_rejection"});
     const auto ref = root["reference"];
     keys(
@@ -293,12 +294,28 @@ struct Scene
         borders.push_back({v[0], v[1], v[2], v[3]});
       }
     }
+    if (root["vegetation"] && !root["vegetation"].IsSequence())
+      throw std::invalid_argument("Expected a vegetation list");
+    for (const auto & item : root["vegetation"]) {
+      keys(item, {"x", "y", "x1", "y1", "count"});
+      const double x = number(item, "x", NAN), y = number(item, "y", NAN);
+      const bool line = item["x1"] || item["y1"] || item["count"];
+      const double x1 = number(item, "x1", line ? NAN : x);
+      const double y1 = number(item, "y1", line ? NAN : y);
+      const int count = item["count"].as<int>(line ? 0 : 1);
+      if (count < (line ? 2 : 1) || (line && x == x1 && y == y1))
+        throw std::invalid_argument("Vegetation lines need distinct endpoints and count >= 2");
+      for (int i = 0; i < count; ++i) {
+        const double t = line ? static_cast<double>(i) / (count - 1) : 0;
+        vegetation.push_back({(1 - t) * x + t * x1, (1 - t) * y + t * y1});
+      }
+    }
     if (root["obstacles"] && !root["obstacles"].IsSequence())
       throw std::invalid_argument("Expected an obstacle list");
     for (const auto & item : root["obstacles"]) {
       Object o(item, obstacles.size());
       if (
-        o.id.empty() ||
+        o.id.empty() || (!vegetation.empty() && o.id == "vegetation") ||
         o.id.find_first_not_of(
           "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") !=
           std::string::npos ||

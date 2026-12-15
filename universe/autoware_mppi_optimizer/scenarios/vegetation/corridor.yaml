@@ -1,0 +1,7 @@
+duration_s: 1.0
+reference: {type: straight, velocity_mps: 4.0}
+vegetation:
+  - {x: 1, y: 1.5, x1: 20, y1: 1.5, count: 191}
+  - {x: 1, y: -1.5, x1: 20, y1: -1.5, count: 191}
+optimizer: {max_iter: 3}
+evaluation: {min_clearance_m: 0.3, min_horizon_clearance_m: 0.2, min_progress_m: 3.5}

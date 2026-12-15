@@ -406,14 +406,18 @@ if(CUDA_AVAIL)
   if(BUILD_TESTING)
     foreach(scene straight blocked recovery parked
         interactions/shoulder interactions/yield interactions/cut_in interactions/crossing_clear
-        traffic/a8_stream)
+        traffic/a8_stream
+        vegetation/single vegetation/hedge vegetation/corridor vegetation/blocked
+        vegetation/mixed vegetation/dense vegetation/guided)
       string(REPLACE "/" "_" test_name "scenario_${scene}")
       add_test(NAME ${test_name} COMMAND mppi_scenario_sim
         --params-yaml ${CMAKE_CURRENT_SOURCE_DIR}/config/mppi_optimizer.param.yaml
         --scenario ${CMAKE_CURRENT_SOURCE_DIR}/scenarios/${scene}.yaml
         --out-dir ${CMAKE_CURRENT_BINARY_DIR}/scenarios/${scene})
       set_tests_properties(${test_name} PROPERTIES LABELS "gpu;scenario" SKIP_RETURN_CODE 77 TIMEOUT 120)
-      if(scene MATCHES "/")
+      if(scene MATCHES "^vegetation/")
+        set_property(TEST ${test_name} APPEND PROPERTY LABELS vegetation)
+      elseif(scene MATCHES "/")
         set_property(TEST ${test_name} APPEND PROPERTY LABELS moving)
       endif()
     endforeach()

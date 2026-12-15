@@ -48,6 +48,47 @@ obstacles: [{x: 0, y: 4, length_m: 4, width_m: 2, yaw_deg: 90}]
   EXPECT_DOUBLE_EQ(metrics.actual.border, 0);
 }
 
+TEST(Scenario, VegetationPointAndLineClearance)
+{
+  const Scene scene(YAML::Load(R"(
+reference: {type: straight}
+vegetation:
+  - {x: 8, y: 0}
+  - {x: -3, y: 2, x1: 3, y1: 2, count: 3}
+)"));
+  ASSERT_EQ(scene.vegetation.size(), 4U);
+  EXPECT_DOUBLE_EQ(scene.vegetation[1].x, -3);
+  EXPECT_DOUBLE_EQ(scene.vegetation[2].x, 0);
+  EXPECT_DOUBLE_EQ(scene.vegetation[3].x, 3);
+  FirstOrderDubinsMppiVehicleParams v;
+  v.ego_length = 4;
+  v.ego_width = 2;
+  v.ego_axle_to_box_center = 0;
+  Metrics metrics;
+  metrics.observe(scene, v, scene.initial, 0, 0, 0, 0, 5);
+  EXPECT_DOUBLE_EQ(metrics.actual.objects.at("vegetation"), 1);
+  metrics.reference.horizon(scene, v, scene.reference(Path(scene.geometry), 0, 0), 0);
+  EXPECT_DOUBLE_EQ(metrics.reference.clearance, 0);
+  auto rotated = scene.initial;
+  rotated.pose.yaw = M_PI / 2;
+  metrics.observe(scene, v, rotated, dt, 0, 0, 0, 5);
+  EXPECT_EQ(metrics.collisions, 1U);
+  EXPECT_FALSE(metrics.report(YAML::Load("{}"), "accepted", "none")["passed"].as<bool>());
+}
+
+TEST(Scenario, InvalidVegetationFails)
+{
+  for (const auto * cloud :
+       {"{}", "[{x: 2}]", "[{x: .nan, y: 1}]", "[{x: 0, y: 1, count: 4}]",
+        "[{x: 0, y: 1, x1: 2, y1: 1, count: 1}]", "[{x: 0, y: 1, x1: 0, y1: 1, count: 3}]",
+        "[{x: 0, y: 1, z: 2}]", "[{x: 0, y: 1}]\nobstacles: [{id: vegetation, x: 0, y: 0}]"}) {
+    SCOPED_TRACE(cloud);
+    EXPECT_THROW(
+      Scene(YAML::Load(std::string("reference: {type: straight}\nvegetation: ") + cloud)),
+      std::invalid_argument);
+  }
+}
+
 TEST(Scenario, MissingFieldsAndTyposFail)
 {
   EXPECT_THROW(

@@ -46,6 +46,17 @@ def grouped(path):
     return frames
 
 
+def draw_geometry(axis, geometry):
+    points = [row for row in geometry if row["type"] == "vegetation"]
+    if points:
+        axis.scatter(series(points, "x"), series(points, "y"), s=10, color="forestgreen",
+                     label="Vegetation")
+    for row in geometry:
+        if row["type"] == "border":
+            axis.plot([float(row["x"]), float(row["x1"])],
+                      [float(row["y"]), float(row["y1"])], color="0.4")
+
+
 def animate(directory, plant):
     """Render only executed states and their corresponding solver attempts."""
     from matplotlib.animation import FFMpegWriter
@@ -56,7 +67,7 @@ def animate(directory, plant):
     frames = grouped(directory / "horizons.csv")
     objects = grouped(directory / "objects.csv")
     with (directory / "geometry.csv").open() as stream:
-        borders = [r for r in csv.DictReader(stream) if r["type"] == "border"]
+        geometry = list(csv.DictReader(stream))
     fig = Figure(figsize=(12, 5))
     xy, speed = fig.subplots(2, height_ratios=[2, 1])
     fig.subplots_adjust(top=0.88, bottom=0.12, left=0.07, right=0.98, hspace=0.4)
@@ -70,9 +81,7 @@ def animate(directory, plant):
         for tick, state in enumerate(plant):
             xy.clear()
             x, y, yaw = (float(state[k]) for k in ["x", "y", "yaw"])
-            for row in borders:
-                xy.plot([float(row["x"]), float(row["x1"])],
-                        [float(row["y"]), float(row["y1"])], color="0.4")
+            draw_geometry(xy, geometry)
             for row in objects[tick]:
                 box = rectangle(*(float(row[k]) for k in ("x", "y", "yaw", "length", "width")))
                 xy.add_patch(Polygon(box, color="firebrick", alpha=0.7))
@@ -143,11 +152,7 @@ def main():
         series(plant, "x"), series(plant, "y"), marker="o" if single_frame else None, label="Executed"
     )
     with (args.directory / "geometry.csv").open() as stream:
-        for row in csv.DictReader(stream):
-            x, y = float(row["x"]), float(row["y"])
-            if row["type"] == "border":
-                xy.plot([x, float(row["x1"])], [y, float(row["y1"])], color="0.4")
-                continue
+        draw_geometry(xy, list(csv.DictReader(stream)))
     tracks = args.directory / "objects.csv"
     if tracks.exists():
         objects = grouped(tracks)
@@ -160,7 +165,7 @@ def main():
     else:
         with (args.directory / "geometry.csv").open() as stream:
             for row in csv.DictReader(stream):
-                if row["type"] == "border":
+                if row["type"] != "object":
                     continue
                 angle = float(row["yaw"])
                 vx = float(row["v"]) * math.cos(angle)

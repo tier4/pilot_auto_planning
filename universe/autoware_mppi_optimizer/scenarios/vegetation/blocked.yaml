@@ -1,0 +1,5 @@
+reference: {type: straight, velocity_mps: 5.0}
+vegetation:
+  - {x: 7, y: -5, x1: 7, y1: 5, count: 101}
+optimizer: {max_iter: 3, skip_if_invalid: true}
+evaluation: {expected_status: rejected, reason: "obstacle | no_eligible_rollouts"}

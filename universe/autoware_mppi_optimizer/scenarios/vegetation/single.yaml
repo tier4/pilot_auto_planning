@@ -1,0 +1,5 @@
+# One return inside the activation margin, outside the hard footprint.
+reference: {type: straight, velocity_mps: 4.0}
+vegetation: [{x: 12, y: 1.3}]
+optimizer: {max_iter: 3}
+evaluation: {min_horizon_clearance_m: 0.2, min_progress_m: 0.3}

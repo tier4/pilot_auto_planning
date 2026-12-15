@@ -15,8 +15,10 @@
 
 """Exercise the installed plugin with its synthetic ROS inputs. Requires a CUDA device."""
 
+import argparse
 from collections import deque
 import os
+from pathlib import Path
 import signal
 import subprocess
 import time
@@ -29,7 +31,7 @@ from rclpy.parameter import Parameter
 from std_msgs.msg import Bool
 
 
-def check(node, namespace, launch):
+def check(node, namespace, launch, vegetation):
     prefix = "/" + namespace
     modifier = prefix + "/trajectory_modifier"
     enabled = deque(maxlen=4)
@@ -94,6 +96,14 @@ def check(node, namespace, launch):
         print("PASS", label, flush=True)
 
     wait_for(client.service_is_ready, "parameter service")
+    if vegetation:
+        verify(
+            "vegetation disabled", False, optimize_only_on_input_collision=True,
+            use_vegetation_pointcloud=False, use_soft_margins_for_input_collision=True,
+            trigger_on_road_border_collision=False, trigger_on_static_object_collision=True,
+        )
+        verify("vegetation activation", True, True, use_vegetation_pointcloud=True)
+        return
     verify("primary application", True, True)
     verify("shadow preserves input", False, True, shadow_mode=True)
     verify("disabled pass-through", False, enabled=False, shadow_mode=False)
@@ -102,6 +112,10 @@ def check(node, namespace, launch):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--vegetation", action="store_true", help="Check classified cloud activation")
+    args = parser.parse_args()
+    scene = Path(__file__).resolve().parents[1] / "scenarios/vegetation/single.yaml"
     namespace = f"mppi_check_{os.getpid()}"
     rclpy.init()
     node = rclpy.create_node(namespace + "_observer")
@@ -112,11 +126,12 @@ def main():
             "autoware_mppi_optimizer",
             "mppi_scenario.launch.xml",
             "test_namespace:=" + namespace,
+            *([f"scenario:={scene}"] if args.vegetation else []),
         ],
         start_new_session=True,
     )
     try:
-        check(node, namespace, launch)
+        check(node, namespace, launch, args.vegetation)
     finally:
         if launch.poll() is None:
             launch.send_signal(signal.SIGINT)

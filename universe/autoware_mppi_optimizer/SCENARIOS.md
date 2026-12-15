@@ -101,6 +101,53 @@ evaluation: {min_progress_m: 5, max_rms_lateral_m: 0.7, require_collision_free: 
   a common offset, `jump_tick` and `jump_m` for a persistent step, and `points` for 2–80 samples.
   Metrics always use the unperturbed path.
 
+## Vegetation pointclouds
+
+Use a single map-frame XY return or a uniformly sampled line including both endpoints.
+For a line, supply both end coordinates and an integer `count` of at least two.
+Only the samples are obstacles. Gaps between points are empty.
+
+```yaml
+vegetation:
+  - {x: 12, y: 1.3}
+  - {x: 18, y: -1.05, x1: 24, y1: -1.05, count: 61}
+```
+
+The standalone runner supplies these points directly to the solver as already selected
+vegetation. The ROS publisher sends a stamped map-frame PointCloud2 with float32 XYZ,
+uint8 `class_id` set to VEGETATION and Z one meter above the initial ego elevation.
+The scenario modifier enables the plugin's cloud filter. To check the input collision gate,
+run the launch check below from the package source directory in a sourced workspace.
+It toggles cloud processing for the single return with soft activation margins enabled.
+
+```bash
+python3 test/check_scenario_launch.py --vegetation
+ros2 run "$pkg" mppi_scenario_suite.py "$scenes"/vegetation/*.yaml --out-dir "$(mktemp -d)"
+ros2 run "$pkg" mppi_scenario_suite.py "$scenes/vegetation/dense.yaml" \
+  --sweep vegetation.0.count=10,100,1000,10000 --out-dir "$(mktemp -d)"
+```
+
+| Scene | Check |
+| --- | --- |
+| `single` | One return 0.4 m outside the reference footprint |
+| `hedge` | Pass a hedge with 0.15 m reference clearance and at least 0.2 m executed clearance |
+| `guided` | Pass the same hedge with a planned 0.65 m lateral offset |
+| `corridor` | Make progress between two rows of points |
+| `blocked` | Reject a transverse row with no eligible rollouts |
+| `mixed` | Check a hedge, a parked car and road borders together |
+| `dense` | Exercise near-footprint queries with 10,000 points over five cycles |
+
+All seven fixtures use three iterations. The two seven-second passes use the same
+`initial_steer_rate_coeff: 10.0` as the synthetic lane-change fixture. To compare with
+the package weight, sweep `optimizer.initial_steer_rate_coeff=10.0,800000.0` on
+`hedge.yaml`. The higher weight can exhaust eligible rollouts before reaching the hedge.
+Use the `vegetation` CTest label for the seven GPU checks.
+
+The summary reports `vegetation_points` and groups all point clearances under
+`objects.vegetation`, reserving that ID when vegetation is present. The minimum physical
+distance from the vehicle rectangle to any return participates in the same collision
+and clearance checks as tracked objects. The plots and videos show the returns in green.
+
 ## Regression and tuning
 
 ```bash
@@ -118,7 +165,7 @@ parameter files when replaying a trial. Compare behavior with tolerances across 
 | --- | --- |
 | `cycles.csv` | Pre-step state, acceptance, validation reasons, eligible count, unsafe fraction, final ESS, lambda, seed source, reset reason and optimizer timing |
 | `horizons.csv` | Supplied reference and returned output per cycle. Rejection can return fallback geometry. |
-| `geometry.csv` | Road segments and obstacle initial poses, dimensions and velocities used by the plotter |
+| `geometry.csv` | Road segments, vegetation points and obstacle initial poses, dimensions and velocities |
 | `objects.csv` | Actual obstacle poses and dimensions at each recorded plant tick |
 | `plant.csv` | Initial state followed by executed states with the commands that produced them, errors and progress |
 | `summary.yaml` | Outcome, failed checks, aggregate tracking, comfort, sampled clearances, seed and timing |
@@ -137,7 +184,7 @@ at every tick. Compare these with `reference_clearance_m` and `reference_border_
 distinguish an input conflict from a residual one. These measurements cover all supplied
 objects even if solver options ignore them or use a shorter prediction horizon.
 
-The collision check defaults to enabled. It uses independent rectangle and segment distances
+The collision check defaults to enabled. It uses independent rectangle, point and segment distances
 on the executed trace including the initial point, without cost margins. It cannot detect
 every collision between samples. Timing includes initialization. Exit codes are 0 for a pass,
 1 for failed checks, 2 for tool errors and 77 for a missing CUDA device.

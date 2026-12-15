@@ -1,0 +1,9 @@
+# Same hedge with a planned lateral offset for the closed-loop pass.
+maneuver: {offset_m: 0.65, center_m: 21}
+duration_s: 7.0
+reference: {type: straight, velocity_mps: 4.0}
+vegetation:
+  - {x: 18, y: -1.05, x1: 24, y1: -1.05, count: 61}
+# Same synthetic tracking profile as lane_change.yaml.
+optimizer: {max_iter: 3, initial_steer_rate_coeff: 10.0}
+evaluation: {min_horizon_clearance_m: 0.2, min_clearance_m: 0.2, min_progress_m: 25.5}

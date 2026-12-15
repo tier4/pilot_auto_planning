@@ -93,6 +93,8 @@ int run(const Options & args)
   for (const auto & o : scene.obstacles)
     geometry << "object," << o.initial.x << ',' << o.initial.y << ',' << o.initial.yaw << ','
              << o.speed << ',' << o.length << ',' << o.width << ",,\n";
+  for (const auto & p : scene.vegetation)
+    geometry << "vegetation," << p.x << ',' << p.y << ",,,,,,\n";
   auto tracks = file(args.output / "objects.csv");
   tracks << "tick,id,x,y,yaw,length,width\n";
   auto horizons = file(args.output / "horizons.csv");
@@ -146,7 +148,7 @@ int run(const Options & args)
     objects.header = ref.header;
     const auto result = solver.optimizeTrajectory(
       ref, odom, accel, steer, objects, scene.borders, {}, scene.limits, {}, false, std::nullopt,
-      {}, false, {}, {}, scene.predictions(objects, tick * dt));
+      {}, false, {}, scene.vegetation, scene.predictions(objects, tick * dt));
     const auto & d = result.debug;
     metrics.times.push_back(d.timing.total_ms);
     reason = to_string(d.validation.reasons);
@@ -210,6 +212,7 @@ int run(const Options & args)
   tracks.close();
   auto report = metrics.report(
     args.frame ? YAML::Node(YAML::NodeType::Undefined) : root["evaluation"], status, reason);
+  report["vegetation_points"] = scene.vegetation.size();
   report["iterations"] = p.cost.max_iter;
   const auto performance = solver.performanceReport();
   report["seed"] = performance.seed;
