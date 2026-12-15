@@ -222,6 +222,10 @@ void applyCostParam(
     params.obstacle_collision_margin_longitudinal_static = value;
   } else if (key == "obstacle_collision_margin_longitudinal_dynamic") {
     params.obstacle_collision_margin_longitudinal_dynamic = value;
+  } else if (key == "vegetation_collision_margin") {
+    params.vegetation_collision_margin = value;
+  } else if (key == "vegetation_safe_margin") {
+    params.vegetation_safe_margin = value;
   } else if (key == "road_border_collision_margin") {
     params.road_border_collision_margin = value;
   } else if (key == "obstacle_safe_margin_lateral_static") {
@@ -795,9 +799,11 @@ int run(int argc, char ** argv)
       }
     }
 
+    const auto vegetation =
+      autoware::mppi_optimizer::loadMppiDebugVegetationCsv(log_dir + "/" + tag + "_vegetation.csv");
     const auto result = frame_mppi.optimizeTrajectory(
       reference, odom, accel, steering, tracked_objects, road_borders, drivable_area,
-      kinematic_limits, {}, false, std::nullopt, preferred_lane_centerline);
+      kinematic_limits, {}, false, std::nullopt, preferred_lane_centerline, false, {}, vegetation);
 
     const std::string opt_path = out_dir + "/" + tag + "_optimized.csv";
     if (!writeMppiDebugTrajectoryCsv(opt_path, result.debug.optimized_trajectory)) {

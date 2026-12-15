@@ -16,6 +16,7 @@
 #include "autoware/mppi_optimizer/trajectory_mppi_optimizer.hpp"
 
 #include "autoware/mppi_optimizer/detail/trajectory_utils.hpp"
+#include "autoware/mppi_optimizer/detail/vegetation_filter.hpp"
 #include "autoware/mppi_optimizer/first_order_dubins_mppi_kinematic_limits_conversion.hpp"
 #include "autoware/mppi_optimizer/first_order_dubins_mppi_vehicle_params_ros.hpp"
 #include "autoware/mppi_optimizer/input_collision_gate.hpp"
@@ -23,7 +24,6 @@
 #include "autoware/mppi_optimizer/mppi_debug_markers.hpp"
 #include "autoware/mppi_optimizer/tracked_objects_obstacles.hpp"
 
-#include <autoware/point_types/types.hpp>
 #include <autoware/trajectory_modifier/trajectory_modifier_plugin_base.hpp>
 #include <autoware_utils_debug/debug_publisher.hpp>
 #include <pluginlib/class_list_macros.hpp>
@@ -32,12 +32,11 @@
 #include <autoware_internal_debug_msgs/msg/float64_stamped.hpp>
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
 #include <nav_msgs/msg/odometry.hpp>
-#include <sensor_msgs/msg/point_field.hpp>
-#include <sensor_msgs/point_cloud2_iterator.hpp>
 
 #include <tf2/utils.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <exception>
@@ -62,88 +61,6 @@ using autoware_utils_geometry::Segment2d;
 double resolve_longitudinal_margin(const double lateral, const double longitudinal)
 {
   return longitudinal < 0.0 ? lateral : longitudinal;
-}
-
-double squared_distance_to_reference(
-  const double x, const double y, const autoware_planning_msgs::msg::Trajectory & trajectory,
-  const std::size_t count)
-{
-  double nearest = std::numeric_limits<double>::infinity();
-  for (std::size_t i = 0; i < count; ++i) {
-    const auto & a = trajectory.points[i].pose.position;
-    const auto & b = trajectory.points[std::min(i + 1, count - 1)].pose.position;
-    const double dx = b.x - a.x;
-    const double dy = b.y - a.y;
-    const double length_squared = dx * dx + dy * dy;
-    const double ratio =
-      length_squared > 0.0
-        ? std::clamp(((x - a.x) * dx + (y - a.y) * dy) / length_squared, 0.0, 1.0)
-        : 0.0;
-    const double error_x = x - a.x - ratio * dx;
-    const double error_y = y - a.y - ratio * dy;
-    nearest = std::min(nearest, error_x * error_x + error_y * error_y);
-  }
-  return nearest;
-}
-
-bool has_point_field(
-  const sensor_msgs::msg::PointCloud2 & cloud, const std::string & name, const std::uint8_t type,
-  const std::uint32_t size)
-{
-  return std::any_of(cloud.fields.begin(), cloud.fields.end(), [&](const auto & field) {
-    return field.name == name && field.datatype == type && field.count == 1U &&
-           field.offset <= cloud.point_step && size <= cloud.point_step - field.offset;
-  });
-}
-
-std::vector<VegetationPoint> select_vegetation_points(
-  const sensor_msgs::msg::PointCloud2 & cloud, const Trajectory & trajectory,
-  const Eigen::Affine3d & cloud_to_trajectory, const double minimum_z, const double maximum_z,
-  const double corridor_radius)
-{
-  std::vector<VegetationPoint> result;
-  if (trajectory.points.empty() || cloud.data.empty()) return result;
-  const std::size_t trajectory_count = trajectory.points.size();
-  double minimum_x = std::numeric_limits<double>::infinity();
-  double maximum_x = -minimum_x;
-  double minimum_y = minimum_x;
-  double maximum_y = -minimum_x;
-  for (std::size_t i = 0; i < trajectory_count; ++i) {
-    const auto & point = trajectory.points[i];
-    minimum_x = std::min(minimum_x, point.pose.position.x);
-    maximum_x = std::max(maximum_x, point.pose.position.x);
-    minimum_y = std::min(minimum_y, point.pose.position.y);
-    maximum_y = std::max(maximum_y, point.pose.position.y);
-  }
-  const double radius_squared = corridor_radius * corridor_radius;
-  sensor_msgs::PointCloud2ConstIterator<float> x(cloud, "x");
-  sensor_msgs::PointCloud2ConstIterator<float> y(cloud, "y");
-  sensor_msgs::PointCloud2ConstIterator<float> z(cloud, "z");
-  sensor_msgs::PointCloud2ConstIterator<std::uint8_t> class_id(cloud, "class_id");
-  const auto vegetation_class =
-    static_cast<std::uint8_t>(autoware::point_types::PointCloudClassification::VEGETATION);
-  result.reserve(
-    std::min<std::size_t>(static_cast<std::size_t>(cloud.width) * cloud.height, 4096U));
-  for (; x != x.end(); ++x, ++y, ++z, ++class_id) {
-    if (
-      *class_id != vegetation_class || !std::isfinite(*x) || !std::isfinite(*y) ||
-      !std::isfinite(*z)) {
-      continue;
-    }
-    const Eigen::Vector3d point = cloud_to_trajectory * Eigen::Vector3d(*x, *y, *z);
-    if (
-      point.z() < minimum_z || point.z() > maximum_z || point.x() < minimum_x - corridor_radius ||
-      point.x() > maximum_x + corridor_radius || point.y() < minimum_y - corridor_radius ||
-      point.y() > maximum_y + corridor_radius) {
-      continue;
-    }
-    if (
-      squared_distance_to_reference(point.x(), point.y(), trajectory, trajectory_count) <=
-      radius_squared) {
-      result.push_back({point.x(), point.y()});
-    }
-  }
-  return result;
 }
 
 void validate_cost_parameter_combinations(const trajectory_mppi_optimizer::Params & params)
@@ -198,11 +115,13 @@ void validate_cost_parameter_combinations(const trajectory_mppi_optimizer::Param
       "mppi_optimizer.vegetation_collision_margin");
   }
   if (
+    !std::isfinite(params.vegetation_max_cloud_age_s) ||
+    !std::isfinite(params.vegetation_tf_timeout_s) ||
     !std::isfinite(params.vegetation_min_height_m) ||
     !std::isfinite(params.vegetation_height_buffer_m) || params.vegetation_min_height_m < 0.0 ||
     params.vegetation_height_buffer_m < 0.0) {
     throw std::invalid_argument(
-      "MPPI vegetation height parameters must be finite and non-negative");
+      "MPPI vegetation time and height parameters must be finite and non-negative");
   }
 }
 
@@ -621,6 +540,7 @@ ProcessingResult TrajectoryMppiOptimizer::process(
   autoware_utils_debug::ScopedTimeTrack st(__func__, *get_time_keeper());
 
   selection_result_.reset();
+  vegetation_stats_ = {};
   auto updated_params = params_;
   if (param_listener_->try_update_params(updated_params)) {
     try {
@@ -683,43 +603,55 @@ ProcessingResult TrajectoryMppiOptimizer::process(
     }
 
     std::vector<VegetationPoint> vegetation_points;
+    auto & stats = vegetation_stats_;
+    if (params_.use_vegetation_pointcloud && !params_.ignore_obstacles) {
+      stats.status = "missing";
+    }
     if (
       params_.use_vegetation_pointcloud && !params_.ignore_obstacles && data.obstacle_pointcloud) {
+      const auto start = std::chrono::steady_clock::now();
       const auto & cloud = *data.obstacle_pointcloud;
-      constexpr auto float32 = sensor_msgs::msg::PointField::FLOAT32;
-      constexpr auto uint8 = sensor_msgs::msg::PointField::UINT8;
-      const bool contiguous =
-        cloud.point_step > 0U &&
-        static_cast<std::size_t>(cloud.row_step) ==
-          static_cast<std::size_t>(cloud.width) * cloud.point_step &&
-        cloud.data.size() == static_cast<std::size_t>(cloud.row_step) * cloud.height;
+      stats.raw = static_cast<std::size_t>(cloud.width) * cloud.height;
+      const double stamp_s = cloud.header.stamp.sec + cloud.header.stamp.nanosec * 1e-9;
+      stats.age_ms = (now().seconds() - stamp_s) * 1000;
       if (
-        !contiguous || cloud.is_bigendian || !has_point_field(cloud, "x", float32, 4U) ||
-        !has_point_field(cloud, "y", float32, 4U) || !has_point_field(cloud, "z", float32, 4U) ||
-        !has_point_field(cloud, "class_id", uint8, 1U)) {
+        params_.vegetation_max_cloud_age_s > 0 &&
+        stats.age_ms > 1000 * params_.vegetation_max_cloud_age_s) {
+        stats.status = "stale";
+        RCLCPP_WARN_THROTTLE(
+          get_logger(), *get_clock(), 5000, "MPPI vegetation cloud is stale (%.1f ms)",
+          stats.age_ms);
+      } else if (!detail::supportedVegetationLayout(cloud)) {
+        stats.status = "unsupported_layout";
         RCLCPP_WARN_THROTTLE(
           get_logger(), *get_clock(), 5000,
           "MPPI vegetation pointcloud has an unsupported layout or missing class_id field");
       } else {
         try {
+          stats.status = "transform_unavailable";
           Eigen::Affine3d cloud_to_trajectory = Eigen::Affine3d::Identity();
           if (cloud.header.frame_id != input.header.frame_id) {
             const auto transform = context_->tf_buffer.lookupTransform(
               input.header.frame_id, cloud.header.frame_id, rclcpp::Time{cloud.header.stamp},
-              rclcpp::Duration::from_seconds(0.1));
+              rclcpp::Duration::from_seconds(params_.vegetation_tf_timeout_s));
             cloud_to_trajectory = tf2::transformToEigen(transform.transform);
           }
           const double ego_z = data.current_odometry->pose.pose.position.z;
-          vegetation_points = select_vegetation_points(
+          stats.status = "filter_error";
+          vegetation_points = detail::selectVegetationPoints(
             cloud, input, cloud_to_trajectory, ego_z + params_.vegetation_min_height_m,
             ego_z + context_->vehicle_info.vehicle_height_m + params_.vegetation_height_buffer_m,
-            vegetation_filter_margin_m_);
+            vegetation_filter_margin_m_, stats.classified);
+          stats.status = "ready";
+          stats.selected = vegetation_points.size();
         } catch (const std::exception & error) {
           RCLCPP_WARN_THROTTLE(
             get_logger(), *get_clock(), 5000, "MPPI vegetation pointcloud unavailable: %s",
             error.what());
         }
       }
+      stats.processing_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     }
 
     object_selector_.update_objects(now(), *data.tracked_objects, input, *extended_route_handler_);
@@ -1272,6 +1204,13 @@ void TrajectoryMppiOptimizer::publish_debug_data(const std::string &) const
 void TrajectoryMppiOptimizer::append_selector_diagnostics()
 {
   using autoware::avoidance_target_detector::to_string;
+  const auto & stats = vegetation_stats_;
+  cost_diagnostics_->add_key_value("vegetation/status", stats.status);
+  cost_diagnostics_->add_key_value("vegetation/cloud_age_ms", stats.age_ms);
+  cost_diagnostics_->add_key_value("vegetation/raw_points", stats.raw);
+  cost_diagnostics_->add_key_value("vegetation/finite_classified_points", stats.classified);
+  cost_diagnostics_->add_key_value("vegetation/selected_points", stats.selected);
+  cost_diagnostics_->add_key_value("vegetation/processing_ms", stats.processing_ms);
   cost_diagnostics_->add_key_value(
     "selector/status",
     std::string{selection_result_ ? to_string(selection_result_->status) : "not_evaluated"});

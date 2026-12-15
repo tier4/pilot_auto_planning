@@ -63,6 +63,15 @@ By default, activation uses the static/dynamic `obstacle_collision_margin_*` par
 
 The check covers the first 80 input points, which are the points MPPI can replace. It samples between points and uses the same inflated vehicle footprint, object boxes, vegetation points, and road-border segment intersection routines as MPPI's output validation. The static-object condition uses the stationary avoidance targets selected by `autoware_avoidance_target_detector` and, when enabled, nearby vegetation points; it does not include moving vehicles or stationary objects filtered out by that selector. A matched trigger or activation hold does not override `min_optimization_length` or the two-point minimum. Set `min_optimization_length: 0.0` to disable the length check; a reference with no planar extent still cannot be optimized. A reference that fails these prerequisites clears the activation hold. When the conditional collision check runs, a trigger enabled alongside its corresponding `ignore_obstacles` or `ignore_road_borders` option raises a configuration error. This check does not prohibit ignore flags in unconditional mode.
 
+With `use_vegetation_pointcloud` enabled, the modifier reads contiguous little-endian PointCloud2
+records with float32 XYZ and uint8 `class_id`. It selects finite VEGETATION returns within the
+reference corridor and the configured ego-relative height window. The optional
+`vegetation_max_cloud_age_s` cutoff uses ROS time and defaults to zero (disabled).
+`vegetation_tf_timeout_s` defaults to 0.1 s and accepts zero for a nonblocking transform lookup.
+Missing, stale, unsupported or untransformable clouds supply no points that cycle.
+Check the `vegetation/` diagnostics for status, age, raw and filtered counts and processing time.
+See [vegetation scenarios](SCENARIOS.md#vegetation-pointclouds) for activation and clearance checks.
+
 ### Object prediction
 
 The route-aware selector still owns which tracked objects reach MPPI. Moving vehicles on routably connected lanes are intentionally left to other modules. A conservative swept-path bounding-box check admits tracked objects whose supplied predictions cross the candidate corridor, and those objects remain admitted through the selector's distance check. The selector's classification and lane policy still apply.
@@ -147,6 +156,7 @@ with logger initialization, not once per frame. A logging session contains:
   000000_reference.csv
   000000_optimized.csv
   000000_ego.csv
+  000000_vegetation.csv
   ...
 ```
 
@@ -156,8 +166,9 @@ describe the attempted result and control sequence, not confirmation of publicat
 `*_ego.csv` stores the odometry / accel / steer initial condition used online.
 Offline retune loads ego, cost/vehicle/runtime parameters, nominal controls, tracked objects,
 road/drivable geometry, preferred centerline, limits, and control/delay history where recorded.
-Additional per-frame CSV files carry this context. Supplied predicted-path hypotheses and vegetation
-are not serialized/replayed by this workflow, so a no-op retune is not guaranteed to reproduce the
+Each `*_vegetation.csv` stores the selected XY points in the reference frame. The retuner treats
+missing files from older logs as empty. Logged cost parameters include both vegetation margins.
+Supplied predicted-path hypotheses are omitted, so a no-op retune may differ from the
 online scene. Rollout diagnostics include decoded collision reason, time, geometry index, and object
 UUID when available. The separate cost-test report parser accepts encoded safety-status integers as
 well as legacy boolean values.

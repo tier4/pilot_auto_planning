@@ -407,6 +407,18 @@ trajectory_mppi_optimizer:
     description: Additional soft clearance outside the vegetation collision margin in meters
     validation: { gt_eq<>: [0.0] }
     read_only: false
+  vegetation_max_cloud_age_s:
+    type: double
+    default_value: 0.0
+    description: Skip older vegetation clouds in ROS time (zero disables the age limit)
+    validation: { gt_eq<>: [0.0] }
+    read_only: false
+  vegetation_tf_timeout_s:
+    type: double
+    default_value: 0.1
+    description: Maximum wait for the cloud transform in seconds (zero for nonblocking)
+    validation: { gt_eq<>: [0.0] }
+    read_only: false
   vegetation_min_height_m:
     type: double
     default_value: 0.2

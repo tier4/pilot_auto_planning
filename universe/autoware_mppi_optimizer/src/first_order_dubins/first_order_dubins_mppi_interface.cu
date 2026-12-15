@@ -3662,7 +3662,7 @@ try {
       impl_->logged_hist_steer_tm1, impl_->logged_delay_accel, impl_->logged_delay_steer,
       impl_->logged_applied_accel, impl_->logged_applied_steer, impl_->active_kinematic_limits,
       impl_->preferred_lane_centerline, result.debug.rollout_iteration_diagnostics,
-      result.debug.failed_rollout_iteration);
+      result.debug.failed_rollout_iteration, vegetation_points);
   }
 
   result.debug.timing.total_ms =
