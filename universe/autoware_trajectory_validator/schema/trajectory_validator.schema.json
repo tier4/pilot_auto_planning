@@ -255,6 +255,12 @@
                   "description": "Sampling interval used when generating collision-check trajectories [s].",
                   "default": 0.1,
                   "minimum": 0.0
+                },
+                "max_risk_level": {
+                  "type": "string",
+                  "enum": ["safe", "low_caution", "high_caution", "danger", "fatal"],
+                  "description": "Upper bound on the risk level this filter reports. high_caution makes the filter rank-only (never rejects a candidate, no MRM diagnostic). fatal applies no cap.",
+                  "default": "fatal"
                 }
               },
               "required": [],
