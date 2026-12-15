@@ -142,7 +142,8 @@ std::vector<const BoundarySegmentIndex::Entry *> BoundarySegmentIndex::query(
 // ---------------------------------------------------------------------------
 
 void MrmRoadBorderStopPlanner::initialize(
-  autoware::agnocast_wrapper::Node * node, const VehicleInfo & vehicle_info, const Params & params)
+  autoware::agnocast_wrapper::Node * node, const VehicleInfo & vehicle_info, const Params & params,
+  const std::string & debug_ns)
 {
   node_ = node;
   vehicle_info_ = vehicle_info;
@@ -152,7 +153,9 @@ void MrmRoadBorderStopPlanner::initialize(
     planning_factor_interface_ =
       std::make_unique<autoware::planning_factor_interface::PlanningFactorInterfaceT<
         autoware::agnocast_wrapper::Node>>(node_, kModuleName);
-    debug_marker_pub_ = node_->create_publisher<MarkerArray>("~/road_border_stop/debug/marker", 1);
+    debug_marker_pub_ = node_->create_publisher<MarkerArray>(
+      "~/" + (debug_ns.empty() ? std::string{} : debug_ns + "/") + "road_border_stop/debug/marker",
+      1);
   }
 }
 
@@ -189,6 +192,7 @@ std::optional<RoadBorderContact> MrmRoadBorderStopPlanner::apply(
   TrajectoryPoints & points, const Odometry & odom)
 {
   last_contact_.reset();
+  pending_stop_factor_.reset();
 
   if (!params_.enable || points.size() < 2 || boundary_index_.empty()) {
     return std::nullopt;
@@ -327,10 +331,7 @@ void MrmRoadBorderStopPlanner::set_stop_point(
   contact.stop_index = stop_idx;
   contact.stop_pose = points.at(*stop_idx).pose;
 
-  if (planning_factor_interface_) {
-    planning_factor_interface_->add(
-      points, odom.pose.pose, points.at(*stop_idx).pose, PlanningFactor::STOP, safety_factors_);
-  }
+  pending_stop_factor_ = PendingStopFactor{points, odom.pose.pose, points.at(*stop_idx).pose};
   if (node_) {
     RCLCPP_WARN_THROTTLE(
       node_->get_logger(), *node_->get_clock(), 500,
@@ -343,14 +344,20 @@ void MrmRoadBorderStopPlanner::set_stop_point(
 
 void MrmRoadBorderStopPlanner::publish_planning_factor()
 {
-  if (planning_factor_interface_) {
-    planning_factor_interface_->publish();
+  if (!planning_factor_interface_) return;
+  if (pending_stop_factor_) {
+    planning_factor_interface_->add(
+      pending_stop_factor_->points, pending_stop_factor_->ego_pose, pending_stop_factor_->stop_pose,
+      PlanningFactor::STOP, safety_factors_);
+    pending_stop_factor_.reset();
   }
+  planning_factor_interface_->publish();
 }
 
 void MrmRoadBorderStopPlanner::publish_latched(
   const TrajectoryPoints & latched_points, const Odometry & odom)
 {
+  pending_stop_factor_.reset();
   if (
     planning_factor_interface_ && last_contact_ && last_contact_->stop_pose &&
     latched_points.size() >= 2) {

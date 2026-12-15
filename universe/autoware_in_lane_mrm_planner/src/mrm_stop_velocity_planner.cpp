@@ -200,6 +200,61 @@ double MrmStopVelocityPlanner::required_stop_distance(
     v0, effective_initial_accel(a0), params_.brake_delay_time, jerk, decel);
 }
 
+StopEvaluation MrmStopVelocityPlanner::evaluate_stop(
+  const TrajectoryPoints & points, const Odometry & odom, const AccelWithCovarianceStamped & accel,
+  const StopProfile profile) const
+{
+  StopEvaluation evaluation;
+  if (points.size() < 2) {
+    evaluation.required_deceleration = kStrongestRequiredDeceleration;
+    return evaluation;
+  }
+
+  const double v0 = std::max(0.0, odom.twist.twist.linear.x);
+  const double a0 = effective_initial_accel(extract_longitudinal_accel(accel));
+  const size_t ego_idx =
+    autoware::motion_utils::findNearestSegmentIndex(points, odom.pose.pose.position);
+  const size_t constraint_idx = find_constraint_stop_index(points).value_or(points.size() - 1);
+  evaluation.distance_to_stop_point =
+    autoware::motion_utils::calcSignedArcLength(points, ego_idx, constraint_idx);
+
+  if (v0 <= kStopVelocityThreshold) {
+    evaluation.can_stop_with_target = true;
+    return evaluation;
+  }
+
+  const auto target = profile_limits(profile);
+  evaluation.can_stop_with_target = is_feasible(
+    points, ego_idx, constraint_idx, v0, a0, target.target_jerk, target.target_deceleration);
+
+  // The required stop distance shrinks monotonically as the deceleration gets stronger (with the
+  // jerk fixed), so bisect between the weakest and strongest deceleration of the search range.
+  const auto feasible = [&](const double decel) {
+    return is_feasible(points, ego_idx, constraint_idx, v0, a0, target.target_jerk, decel);
+  };
+  double weak = kWeakestRequiredDeceleration;
+  double strong = kStrongestRequiredDeceleration;
+  if (feasible(weak)) {
+    evaluation.required_deceleration = weak;
+    return evaluation;
+  }
+  if (!feasible(strong)) {
+    evaluation.required_deceleration = strong;
+    return evaluation;
+  }
+  constexpr int bisection_iterations = 30;  // (20 m/s^2) / 2^30: far below any tolerance
+  for (int i = 0; i < bisection_iterations; ++i) {
+    const double mid = 0.5 * (weak + strong);
+    if (feasible(mid)) {
+      strong = mid;
+    } else {
+      weak = mid;
+    }
+  }
+  evaluation.required_deceleration = strong;
+  return evaluation;
+}
+
 MrmStopVelocityPlanner::DecelLimits MrmStopVelocityPlanner::select_profile_limits(
   const TrajectoryPoints & points, const size_t ego_idx, const size_t constraint_idx,
   const double v0, const double a0, const StopProfile profile) const

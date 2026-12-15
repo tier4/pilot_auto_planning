@@ -90,9 +90,11 @@ class MrmRoadBorderStopPlanner
 {
 public:
   /// `node` may be nullptr (unit tests); publishers and planning factors are then disabled.
+  /// `debug_ns` puts the debug marker under `~/<debug_ns>/road_border_stop/debug/` (one instance
+  /// per candidate trajectory); empty keeps `~/road_border_stop/debug/`.
   void initialize(
     autoware::agnocast_wrapper::Node * node, const VehicleInfo & vehicle_info,
-    const Params & params);
+    const Params & params, const std::string & debug_ns = "");
   void update_params(const Params & params);
   void set_lanelet_map(const lanelet::LaneletMapPtr & lanelet_map_ptr);
 
@@ -100,6 +102,8 @@ public:
   /// Returns the contact information (with `stop_index` set when a stop point was inserted).
   std::optional<RoadBorderContact> apply(TrajectoryPoints & points, const Odometry & odom);
 
+  /// Publishes the planning factor of the last apply() (kept until here, so that only the selected
+  /// candidate publishes it).
   void publish_planning_factor();
   /// While the in-lane stop trigger is latched the candidates are not re-planned, so apply() is not
   /// called. Re-publish the contact the latched trajectory was planned with (debug markers and the
@@ -144,6 +148,14 @@ private:
 
   std::optional<RoadBorderContact> last_contact_;
   autoware_internal_planning_msgs::msg::SafetyFactorArray safety_factors_;
+
+  struct PendingStopFactor
+  {
+    TrajectoryPoints points;
+    geometry_msgs::msg::Pose ego_pose;
+    geometry_msgs::msg::Pose stop_pose;
+  };
+  std::optional<PendingStopFactor> pending_stop_factor_;
 
   std::unique_ptr<
     autoware::planning_factor_interface::PlanningFactorInterfaceT<autoware::agnocast_wrapper::Node>>

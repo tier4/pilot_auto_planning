@@ -39,7 +39,8 @@ using obstacle_stop::PointCloud;
 }  // namespace
 
 void MrmObstacleStopPlanner::initialize(
-  autoware::agnocast_wrapper::Node * node, const VehicleInfo & vehicle_info, const Params & params)
+  autoware::agnocast_wrapper::Node * node, const VehicleInfo & vehicle_info, const Params & params,
+  const std::string & debug_ns)
 {
   node_ = node;
   vehicle_info_ = vehicle_info;
@@ -64,10 +65,12 @@ void MrmObstacleStopPlanner::initialize(
   object_filter_ = std::make_unique<obstacle_stop::ObjectFilter>(
     params_.objects.object_types, params_.objects.max_velocity_th);
 
+  const std::string debug_prefix =
+    "~/" + (debug_ns.empty() ? std::string{} : debug_ns + "/") + "obstacle_stop/debug/";
   pub_clustered_pointcloud_ =
-    node_->create_publisher<PointCloud2>("~/obstacle_stop/debug/cluster_points", 1);
-  debug_viz_pub_ = node_->create_publisher<MarkerArray>("~/obstacle_stop/debug/marker", 1);
-  pub_debug_text_ = node_->create_publisher<StringStamped>("~/obstacle_stop/debug/text", 1);
+    node_->create_publisher<PointCloud2>(debug_prefix + "cluster_points", 1);
+  debug_viz_pub_ = node_->create_publisher<MarkerArray>(debug_prefix + "marker", 1);
+  pub_debug_text_ = node_->create_publisher<StringStamped>(debug_prefix + "text", 1);
 
   update_object_decel_map();
 }
@@ -118,30 +121,36 @@ void MrmObstacleStopPlanner::update_object_decel_map()
     {ObjectType::PEDESTRIAN, p.object_decel.pedestrian}};
 }
 
-void MrmObstacleStopPlanner::apply(TrajectoryPoints & traj_points)
+std::optional<double> MrmObstacleStopPlanner::apply(TrajectoryPoints & traj_points)
 {
-  if (!params_.enable) return;
+  pending_stop_factor_.reset();
+  if (!params_.enable) return std::nullopt;
 
   const auto detected = is_obstacle_detected(traj_points);
   publish_debug_string(!detected);
   publish_debug_data("obstacle_stop");
 
-  if (!detected) return;
-  if (!nearest_collision_point_) return;
+  if (!detected) return std::nullopt;
+  if (!nearest_collision_point_) return std::nullopt;
 
   RCLCPP_WARN_THROTTLE(
     node_->get_logger(), *node_->get_clock(), 500,
     "[In-lane MRM ObstacleStop] Detected collision point at arc length %f m",
     nearest_collision_point_->arc_length);
 
-  set_stop_point(traj_points);
+  return set_stop_point(traj_points);
 }
 
 void MrmObstacleStopPlanner::publish_planning_factor()
 {
-  if (planning_factor_interface_) {
-    planning_factor_interface_->publish();
+  if (!planning_factor_interface_) return;
+  if (pending_stop_factor_) {
+    planning_factor_interface_->add(
+      pending_stop_factor_->points, pending_stop_factor_->ego_pose, pending_stop_factor_->stop_pose,
+      PlanningFactor::STOP, pending_stop_factor_->safety_factors);
+    pending_stop_factor_.reset();
   }
+  planning_factor_interface_->publish();
 }
 
 bool MrmObstacleStopPlanner::is_obstacle_detected(const TrajectoryPoints & traj_points)
@@ -185,7 +194,7 @@ bool MrmObstacleStopPlanner::is_obstacle_detected(const TrajectoryPoints & traj_
   return nearest_collision_point_ != std::nullopt;
 }
 
-void MrmObstacleStopPlanner::set_stop_point(TrajectoryPoints & traj_points)
+std::optional<double> MrmObstacleStopPlanner::set_stop_point(TrajectoryPoints & traj_points)
 {
   const auto stop_margin = params_.stop_margin + vehicle_info_.max_longitudinal_offset_m;
   const auto target_stop_point_arc_length =
@@ -193,17 +202,16 @@ void MrmObstacleStopPlanner::set_stop_point(TrajectoryPoints & traj_points)
 
   const auto stop_index =
     autoware::motion_utils::insertStopPoint(target_stop_point_arc_length, traj_points);
-  if (!stop_index) return;
+  if (!stop_index) return std::nullopt;
 
-  const auto & stop_pose = traj_points.at(*stop_index).pose;
-  const auto & ego_pose = odom_.pose.pose;
-  planning_factor_interface_->add(
-    traj_points, ego_pose, stop_pose, PlanningFactor::STOP, safety_factors_);
+  pending_stop_factor_ = PendingStopFactor{
+    traj_points, odom_.pose.pose, traj_points.at(*stop_index).pose, safety_factors_};
 
   RCLCPP_WARN_THROTTLE(
     node_->get_logger(), *node_->get_clock(), 500,
     "[In-lane MRM ObstacleStop] Inserted stop point at arc length %f m",
     target_stop_point_arc_length);
+  return target_stop_point_arc_length;
 }
 
 std::optional<CollisionPoint> MrmObstacleStopPlanner::check_predicted_objects(

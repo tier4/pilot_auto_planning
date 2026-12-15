@@ -86,13 +86,16 @@ ahead of the ego, so a border behind the vehicle is never reported.
 
 Outputs:
 
-| Output          | Topic                                                           | Type                                                             |
-| --------------- | --------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Planning factor | `/planning/planning_factors/in_lane_mrm_road_border_stop`       | `autoware_internal_planning_msgs/msg/PlanningFactorArray` (STOP) |
-| Debug markers   | `~/road_border_stop/debug/marker` (node-relative, not remapped) | `visualization_msgs/msg/MarkerArray`                             |
+| Output          | Topic                                                                       | Type                                                             |
+| --------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Planning factor | `/planning/planning_factors/in_lane_mrm_road_border_stop`                   | `autoware_internal_planning_msgs/msg/PlanningFactorArray` (STOP) |
+| Debug markers   | `~/<candidate>/road_border_stop/debug/marker` (node-relative, not remapped) | `visualization_msgs/msg/MarkerArray`                             |
 
-The debug marker topic is relative to the node name, so with the default launch it resolves to
-`/in_lane_mrm_planner/road_border_stop/debug/marker` (not `/planning/...`). It contains the
+The debug marker topic is relative to the node name and has one topic per candidate of the
+trajectory selector (`<candidate>` is `lane_center` or `keep_offset`), so with the default launch
+it resolves to `/in_lane_mrm_planner/keep_offset/road_border_stop/debug/marker` (not
+`/planning/...`). The obstacle stop debug topics are split the same way
+(`~/<candidate>/obstacle_stop/debug/{marker,text,cluster_points}`). It contains the
 contact footprint, the contact segment / point and a stop virtual wall. The wall is drawn at
 the stop pose shifted by the vehicle front (`max_longitudinal_offset`), i.e. where the vehicle
 front will be when stopped.
@@ -103,6 +106,45 @@ factor distance is measured from the current ego pose) until the trigger is rele
 
 For verification with a custom map, add a lane-crossing linestring with a dedicated type
 (e.g. `mrm_test_border`) and append that type to `boundary_types_to_detect`.
+
+## Trajectory selector (Phase3)
+
+Design: `in_lane_mrm_planner_trajectory_selector.adoc` in tier4/mrm-design-documentation.
+
+Every cycle while not latched, the planner builds the candidates listed in
+`trajectory_selector.candidates` (priority order, first is highest):
+
+| Candidate     | Reference path                                                    | Connection from ego                           |
+| ------------- | ----------------------------------------------------------------- | --------------------------------------------- |
+| `lane_center` | Centerline of the preferred lane nearest to ego                   | Connection path over the whole lateral offset |
+| `keep_offset` | Centerline shifted by the lateral offset of ego (Phase2 behavior) | Connection path (offset almost zero)          |
+
+Each candidate goes through the EB smoother, the connection path, the obstacle stop and the road
+border stop (one `InLaneMrmTrajectoryModifier` per candidate, because the obstacle stop keeps
+hysteresis state). `MrmStopVelocityPlanner::evaluate_stop()` then checks whether ego stops
+before the first stop point of the candidate with the `moderate` target deceleration and jerk,
+and finds the weakest deceleration that does so with the target jerk (bisection, same stop model
+as `apply()`). The selector picks the highest priority candidate that stops with `moderate`; if
+none does, the one with the weakest required deceleration. A lower priority candidate wins only
+when it is weaker by more than `trajectory_selector.required_deceleration_tolerance`; within it the
+higher priority wins.
+Only the selected candidate gets the `moderate` / `emergency` velocity profiles, validation and
+its planning factors published.
+
+Once latched, the candidate kind is kept: a re-latch on a profile change re-plans only the latched
+candidate. `["keep_offset"]` behaves as before the selector. `lane_center` is skipped when
+`path_planning.path_shift.enable` is false, since it would not start at ego.
+
+| Name                                                  | Default                          | Description                                                                                      |
+| ----------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `trajectory_selector.candidates`                      | `["lane_center", "keep_offset"]` | Candidates to plan, in priority order                                                            |
+| `trajectory_selector.required_deceleration_tolerance` | `0.5`                            | When none stops with `moderate`, required decelerations within this [m/s^2] are treated as equal |
+
+`~/debug/candidate_trajectories` (`visualization_msgs/msg/MarkerArray`, node-relative, resolves
+to `/in_lane_mrm_planner/debug/candidate_trajectories` with the default launch) draws every
+candidate as a line: green if it stops with `moderate`, red if not, the selected one thicker. A
+label at the end shows the candidate, `OK` / `NG` and the required deceleration (`*` marks the
+selected one). After the latch it keeps showing the candidates the latch was decided from.
 
 ## Debug topic: planner status
 
@@ -120,22 +162,28 @@ Other fields are boolean flags (0/1) or numeric diagnostics.
 
 ### `data[]` layout
 
-| Index | Field                  | Unit / type | Description                                                                                                                 |
-| ----- | ---------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------- |
-| 0     | `reason_code`          | int         | Primary status (see table below)                                                                                            |
-| 1     | `trigger_active`       | 0/1         | In-lane stop trigger is true                                                                                                |
-| 2     | `is_latched`           | 0/1         | Trajectory latch is active                                                                                                  |
-| 3     | `has_latest_candidate` | 0/1         | A candidate trajectory of the standby (`moderate`) profile is stored in the latcher                                         |
-| 4     | `data_ready`           | 0/1         | Map, route, odometry, and acceleration are available                                                                        |
-| 5     | `plan_ok`              | 0/1         | Path planning succeeded this cycle (non-latched mode only)                                                                  |
-| 6     | `validation_ok`        | 0/1         | Trajectory validator passed (non-latched mode only)                                                                         |
-| 7     | `planned_points`       | count       | Trajectory point count after plan/smooth/modifier/velocity                                                                  |
-| 8     | `published_points`     | count       | Point count of the trajectory actually published (0 if none)                                                                |
-| 9     | `cycle_time_ms`        | ms          | Wall time for this timer callback                                                                                           |
-| 10    | `odom_vx`              | m/s         | Longitudinal velocity from input odometry                                                                                   |
-| 11    | `sanitized_points`     | count       | Overlapping points removed before publish (should stay 0; nonzero means an upstream stage produced (near-)duplicate points) |
-| 12    | `requested_profile`    | enum        | `profile` of the last received trigger (`InLaneStopTrigger::PROFILE_*`; 0 if none received)                                 |
-| 13    | `latched_profile`      | enum        | Profile of the latched trajectory (`InLaneStopTrigger::PROFILE_*`; 0 if not latched)                                        |
+| Index | Field                                  | Unit / type | Description                                                                                                                 |
+| ----- | -------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------- |
+| 0     | `reason_code`                          | int         | Primary status (see table below)                                                                                            |
+| 1     | `trigger_active`                       | 0/1         | In-lane stop trigger is true                                                                                                |
+| 2     | `is_latched`                           | 0/1         | Trajectory latch is active                                                                                                  |
+| 3     | `has_latest_candidate`                 | 0/1         | A candidate trajectory of the standby (`moderate`) profile is stored in the latcher                                         |
+| 4     | `data_ready`                           | 0/1         | Map, route, odometry, and acceleration are available                                                                        |
+| 5     | `plan_ok`                              | 0/1         | Path planning succeeded this cycle (non-latched mode only)                                                                  |
+| 6     | `validation_ok`                        | 0/1         | Trajectory validator passed (non-latched mode only)                                                                         |
+| 7     | `planned_points`                       | count       | Trajectory point count after plan/smooth/modifier/velocity                                                                  |
+| 8     | `published_points`                     | count       | Point count of the trajectory actually published (0 if none)                                                                |
+| 9     | `cycle_time_ms`                        | ms          | Wall time for this timer callback                                                                                           |
+| 10    | `odom_vx`                              | m/s         | Longitudinal velocity from input odometry                                                                                   |
+| 11    | `sanitized_points`                     | count       | Overlapping points removed before publish (should stay 0; nonzero means an upstream stage produced (near-)duplicate points) |
+| 12    | `requested_profile`                    | enum        | `profile` of the last received trigger (`InLaneStopTrigger::PROFILE_*`; 0 if none received)                                 |
+| 13    | `latched_profile`                      | enum        | Profile of the latched trajectory (`InLaneStopTrigger::PROFILE_*`; 0 if not latched)                                        |
+| 14    | `selected_candidate`                   | enum        | Candidate selected this cycle (1: `lane_center`, 2: `keep_offset`; 0 if not planned)                                        |
+| 15    | `latched_candidate`                    | enum        | Candidate of the latched trajectory (same values; 0 if not latched)                                                         |
+| 16    | `lane_center.can_stop`                 | 1/0/-1      | `lane_center` stops before its first stop point with the `moderate` target (-1: not planned this cycle)                     |
+| 17    | `lane_center.required_deceleration`    | m/s^2       | Weakest deceleration that stops `lane_center` before its first stop point with the `moderate` target jerk                   |
+| 18    | `lane_center.max_lateral_acceleration` | m/s^2       | Largest lateral acceleration on `lane_center` up to the stop point, slowing down with the `moderate` target deceleration    |
+| 19-21 | `keep_offset.*`                        |             | Same as 16-18 for `keep_offset`                                                                                             |
 
 ### `reason_code` values
 

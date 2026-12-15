@@ -49,15 +49,20 @@ using visualization_msgs::msg::MarkerArray;
 class MrmObstacleStopPlanner
 {
 public:
+  /// `debug_ns` puts the debug topics under `~/<debug_ns>/obstacle_stop/debug/` (one instance per
+  /// candidate trajectory); empty keeps `~/obstacle_stop/debug/`.
   void initialize(
     autoware::agnocast_wrapper::Node * node, const VehicleInfo & vehicle_info,
-    const Params & params);
+    const Params & params, const std::string & debug_ns = "");
   void set_input(
     const Odometry & odom, const AccelWithCovarianceStamped & accel,
     const PredictedObjects & objects);
   void set_obstacle_pointcloud(const PointCloud2 & pointcloud);
   void update_params(const Params & params);
-  void apply(TrajectoryPoints & traj_points);
+  /// Inserts a stop point before the nearest collision. Returns its arc length from the trajectory
+  /// start when a stop point was inserted. The planning factor is kept until
+  /// publish_planning_factor(), so that only the selected candidate publishes it.
+  std::optional<double> apply(TrajectoryPoints & traj_points);
   void publish_planning_factor();
 
 private:
@@ -76,7 +81,7 @@ private:
 
   std::optional<CollisionPoint> get_nearest_collision_point() const;
 
-  void set_stop_point(TrajectoryPoints & traj_points);
+  std::optional<double> set_stop_point(TrajectoryPoints & traj_points);
 
   void publish_debug_string(bool is_safe) const;
   void publish_debug_data(const std::string & ns) const;
@@ -104,6 +109,15 @@ private:
   std::optional<CollisionPoint> nearest_collision_point_;
 
   SafetyFactorArray safety_factors_;
+
+  struct PendingStopFactor
+  {
+    TrajectoryPoints points;
+    geometry_msgs::msg::Pose ego_pose;
+    geometry_msgs::msg::Pose stop_pose;
+    SafetyFactorArray safety_factors;
+  };
+  std::optional<PendingStopFactor> pending_stop_factor_;
 
   DebugData debug_data_;
 

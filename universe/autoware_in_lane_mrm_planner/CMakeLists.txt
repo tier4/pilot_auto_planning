@@ -24,6 +24,7 @@ ament_auto_add_library(${PROJECT_NAME}_lib SHARED
   src/in_lane_mrm_trajectory_validator.cpp
   src/trajectory_sanitizer.cpp
   src/trajectory_latcher.cpp
+  src/trajectory_selector.cpp
   src/predicted_objects_latcher.cpp
   src/mrm_in_lane_stop_auxiliary_commands_node.cpp
 )
@@ -65,6 +66,7 @@ if(BUILD_TESTING)
     test/test_mrm_road_border_stop_planner.cpp
     test/test_stop_profile.cpp
     test/test_connection_path.cpp
+    test/test_trajectory_selector.cpp
   )
 
   target_include_directories(test_${PROJECT_NAME} PRIVATE

@@ -130,5 +130,9 @@
       enable: true
       min_point_count: 3
 
+    trajectory_selector:
+      candidates: [lane_center, keep_offset] # priority order (first is highest)
+      required_deceleration_tolerance: 0.5 # [m/s^2] differences within this go to the priority order
+
     latch:
       use_latched_objects: true

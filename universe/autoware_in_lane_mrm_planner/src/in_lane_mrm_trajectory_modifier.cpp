@@ -14,14 +14,17 @@
 
 #include "in_lane_mrm_trajectory_modifier.hpp"
 
+#include <string>
+
 namespace autoware::in_lane_mrm_planner
 {
 
 void InLaneMrmTrajectoryModifier::initialize(
-  autoware::agnocast_wrapper::Node * node, const VehicleInfo & vehicle_info, const Params & params)
+  autoware::agnocast_wrapper::Node * node, const VehicleInfo & vehicle_info, const Params & params,
+  const std::string & debug_ns)
 {
-  obstacle_stop_planner_.initialize(node, vehicle_info, params);
-  road_border_stop_planner_.initialize(node, vehicle_info, params);
+  obstacle_stop_planner_.initialize(node, vehicle_info, params, debug_ns);
+  road_border_stop_planner_.initialize(node, vehicle_info, params, debug_ns);
 }
 
 void InLaneMrmTrajectoryModifier::update_params(const Params & params)
@@ -40,13 +43,19 @@ void InLaneMrmTrajectoryModifier::set_lanelet_map(const lanelet::LaneletMapPtr &
   road_border_stop_planner_.set_lanelet_map(lanelet_map_ptr);
 }
 
-void InLaneMrmTrajectoryModifier::apply(
+ModifierStopPoints InLaneMrmTrajectoryModifier::apply(
   TrajectoryPoints & points, const Odometry & odom, const AccelWithCovarianceStamped & accel)
 {
+  ModifierStopPoints stop_points;
   obstacle_stop_planner_.set_input(odom, accel, objects_);
-  obstacle_stop_planner_.apply(points);
+  stop_points.obstacle_stop = obstacle_stop_planner_.apply(points);
   // Phase2: stop before the footprint interferes with a map road border (REQ-003)
-  road_border_stop_planner_.apply(points, odom);
+  if (const auto contact = road_border_stop_planner_.apply(points, odom)) {
+    if (contact->stop_index) {
+      stop_points.road_border_stop = contact->stop_arc_length;
+    }
+  }
+  return stop_points;
 }
 
 void InLaneMrmTrajectoryModifier::publish_planning_factor()

@@ -16,6 +16,7 @@
 #define MRM_STOP_VELOCITY_PLANNER_HPP_
 
 #include "stop_profile.hpp"
+#include "trajectory_selector.hpp"
 #include "type_alias.hpp"
 
 namespace autoware::in_lane_mrm_planner
@@ -48,6 +49,18 @@ public:
     StopProfile profile = StopProfile::MODERATE) const;
 
   ProfileLimits profile_limits(StopProfile profile) const;
+
+  // Whether ego stops before the first stop point of `points` (the first zero-velocity point set
+  // by obstacle / road border stop, or the end) with the target deceleration and jerk of `profile`,
+  // and the weakest deceleration that does so with the target jerk. Used by the trajectory
+  // selector before apply(); computed with the same stop model as apply().
+  StopEvaluation evaluate_stop(
+    const TrajectoryPoints & points, const Odometry & odom,
+    const AccelWithCovarianceStamped & accel, StopProfile profile = StopProfile::MODERATE) const;
+
+  // Search range of StopEvaluation::required_deceleration [m/s^2].
+  static constexpr double kStrongestRequiredDeceleration = -20.0;
+  static constexpr double kWeakestRequiredDeceleration = -0.05;
 
   static std::optional<size_t> find_constraint_stop_index(const TrajectoryPoints & points);
 
