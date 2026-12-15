@@ -92,6 +92,17 @@ validator:
         default_value: .NAN
         description: sampling interval used in collision check trajectory generation
         read_only: false
+      max_risk_level:
+        type: string
+        default_value: fatal
+        description: >-
+          Upper bound on the risk level this filter reports (safe, low_caution, high_caution,
+          danger or fatal). high_caution makes the filter rank-only: the ranker sees the
+          penalty, but no candidate is rejected and no MRM diagnostic fires. Debug markers
+          and planning factors keep the uncapped level. fatal applies no cap.
+        validation:
+          one_of<>: [[safe, low_caution, high_caution, danger, fatal]]
+        read_only: false
     drac:
       stop_tracking:
         ego:

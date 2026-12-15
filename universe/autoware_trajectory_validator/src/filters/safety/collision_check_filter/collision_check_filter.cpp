@@ -68,11 +68,13 @@ std::vector<MetricReport> CollisionCheckFilter::generate_metric_reports(
 {
   std::vector<MetricReport> reports;
 
+  // The cap applies only to the reported metric level, which decides feasibility, ranking and
+  // diagnostics. Debug markers and planning factors are built from the uncapped artifacts.
   const auto add_report = [&](
                             const std::string_view metric_name, double metric_value,
                             RiskLevel::_level_type risk_level) {
     RiskLevel risk;
-    risk.level = risk_level;
+    risk.level = std::min(risk_level, global_params_.max_risk_level);
     reports.push_back(
       autoware_internal_planning_msgs::build<MetricReport>()
         .validator_name(get_name())
