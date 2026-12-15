@@ -328,6 +328,7 @@ FirstOrderDubinsMppiRuntimeOptions make_runtime_options(
     static_cast<float>(params.last_control_warm_start_stop_exit_velocity_mps);
   output.prevent_reverse_velocity = params.prevent_reverse_velocity;
   output.enable_input_delay_compensation = params.enable_input_delay_compensation;
+  output.enable_plant_prediction_accuracy = params.enable_plant_prediction_accuracy;
   return output;
 }
 
