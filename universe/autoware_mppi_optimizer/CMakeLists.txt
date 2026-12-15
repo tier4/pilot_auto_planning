@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.14)
 project(autoware_mppi_optimizer)
 
+option(MPPI_BUILD_PERFORMANCE_BENCHMARKS "Build the manually invoked MPPI benchmark" OFF)
+
 find_package(autoware_cmake REQUIRED)
 autoware_package()
 
@@ -198,6 +200,26 @@ if(CUDA_AVAIL)
   list(APPEND CUDA_NVCC_FLAGS "-lineinfo")
   list(APPEND CUDA_NVCC_FLAGS "--maxrregcount=64")
 
+  # Group bounds require IEEE arithmetic, gradual underflow and correctly rounded sqrt.
+  # NVCC does not expose every precision switch as a preprocessor macro. Conservatively
+  # disable pruning for nonstandard math flags, including flags injected through the env.
+  set(_mppi_projection_math_flags "${CUDA_NVCC_FLAGS};${CMAKE_CXX_FLAGS};$ENV{NVCC_PREPEND_FLAGS};$ENV{NVCC_APPEND_FLAGS}")
+  foreach(_mppi_config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+    string(APPEND _mppi_projection_math_flags ";${CUDA_NVCC_FLAGS_${_mppi_config}};${CMAKE_CXX_FLAGS_${_mppi_config}}")
+  endforeach()
+  string(REPLACE "\"" "" _mppi_projection_math_flags "${_mppi_projection_math_flags}")
+  string(REPLACE "'" "" _mppi_projection_math_flags "${_mppi_projection_math_flags}")
+  set(_mppi_projection_precise_math 1)
+  string(CONCAT _mppi_unsafe_math_pattern
+    "use_fast_math|ftz[= ;]+(true|1)|prec-(sqrt|div)[= ;]+(false|0)|"
+    "-Ofast|-ffast-math|-funsafe-math|-ffinite-math|-fassociative-math|-freciprocal-math|/fp:fast"
+  )
+  if(_mppi_projection_math_flags MATCHES "${_mppi_unsafe_math_pattern}")
+    set(_mppi_projection_precise_math 0)
+    message(STATUS "MPPI spatial pruning disabled: nonstandard floating-point flags")
+  endif()
+  add_definitions(-DMPPI_PROJECTION_PRECISE_MATH=${_mppi_projection_precise_math})
+
   # CUDA architectures to build device code for.
   #   Default : the portable gencode list shared with the perception/sensing CUDA
   #             packages. Needs no GPU at configure time, so it also works on
@@ -392,6 +414,12 @@ if(CUDA_AVAIL)
       TIMEOUT 180
     )
 
+    ament_add_gtest(test_gpu_fast_paths test/test_gpu_fast_paths.cpp)
+    target_link_libraries(test_gpu_fast_paths first_order_dubins_mppi ${CUDA_LIBRARIES})
+    mppi_link_acados_runtime(test_gpu_fast_paths)
+    set_target_properties(test_gpu_fast_paths PROPERTIES CXX_STANDARD 17)
+    set_tests_properties(test_gpu_fast_paths PROPERTIES LABELS "gpu" TIMEOUT 300)
+
     # Host cases share the CUDA-linked executables but do not require a CUDA device.
     function(mppi_add_host_cases target filter)
       set(name "${target}_cpu")
@@ -407,24 +435,53 @@ if(CUDA_AVAIL)
     mppi_add_host_cases(test_first_order_dubins_mppi_interface
       "-FirstOrderDubinsMppiInterfaceGpuTest.*")
 
-    find_package(rcutils REQUIRED)
-    ament_add_gtest(test_performance_benchmarks
-      test/test_performance_benchmarks.cpp
-      TIMEOUT 1800
-    )
-    target_link_libraries(test_performance_benchmarks
-      first_order_dubins_mppi
-      rcutils::rcutils
-      ${CUDA_LIBRARIES}
-    )
-    set_target_properties(test_performance_benchmarks PROPERTIES
-      CXX_STANDARD 17
-    )
-    # Prevent other tests in this CTest invocation from contending for the benchmark GPU.
-    set_tests_properties(test_performance_benchmarks PROPERTIES
-      LABELS "gpu;performance"
-      RUN_SERIAL TRUE
-    )
+    if(MPPI_BUILD_PERFORMANCE_BENCHMARKS)
+      find_package(rcutils REQUIRED)
+      find_package(yaml-cpp REQUIRED)
+      find_package(nlohmann_json REQUIRED)
+      find_package(Git QUIET)
+      function(mppi_benchmark_revision source_dir output_variable)
+        set(revision "unavailable")
+        if(GIT_FOUND AND IS_DIRECTORY "${source_dir}")
+          execute_process(COMMAND "${GIT_EXECUTABLE}" describe --always --dirty
+            WORKING_DIRECTORY "${source_dir}" RESULT_VARIABLE status ERROR_QUIET
+            OUTPUT_VARIABLE revision OUTPUT_STRIP_TRAILING_WHITESPACE)
+          if(NOT status EQUAL 0)
+            set(revision "unavailable")
+          endif()
+        endif()
+        set(${output_variable} "${revision}" PARENT_SCOPE)
+      endfunction()
+      mppi_benchmark_revision("${CMAKE_CURRENT_SOURCE_DIR}" MPPI_BENCHMARK_PACKAGE_REVISION)
+      mppi_benchmark_revision("${CMAKE_CURRENT_SOURCE_DIR}/../../../../vendor/mppi_generic_vendor"
+        MPPI_BENCHMARK_VENDOR_REVISION)
+      get_target_property(MPPI_BENCHMARK_VENDOR_DEFINITIONS MPPI::MPPI INTERFACE_COMPILE_DEFINITIONS)
+      if(NOT MPPI_BENCHMARK_VENDOR_DEFINITIONS)
+        set(MPPI_BENCHMARK_VENDOR_DEFINITIONS "")
+      endif()
+      string(TOUPPER "${CMAKE_BUILD_TYPE}" _mppi_build_type)
+      set(MPPI_BENCHMARK_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${_mppi_build_type}}")
+      set(MPPI_BENCHMARK_CUDA_FLAGS "${CUDA_NVCC_FLAGS};${CUDA_NVCC_FLAGS_${_mppi_build_type}}")
+      configure_file(test/performance_build_info.hpp.in
+        "${CMAKE_CURRENT_BINARY_DIR}/performance_build_info.hpp" @ONLY)
+      configure_file(config/mppi_optimizer.param.yaml
+        "${CMAKE_CURRENT_BINARY_DIR}/benchmark_optimizer.param.yaml" COPYONLY)
+      configure_file(test/data/performance_vehicle.yaml
+        "${CMAKE_CURRENT_BINARY_DIR}/benchmark_vehicle.yaml" COPYONLY)
+
+      # Deliberately NOT registered with CTest/colcon test, even after opting in to the build.
+      ament_add_gtest_executable(test_performance_benchmarks test/test_performance_benchmarks.cpp)
+      if(NOT TARGET test_performance_benchmarks)
+        message(FATAL_ERROR "The explicitly requested MPPI benchmark requires GTest")
+      endif()
+      target_link_libraries(test_performance_benchmarks
+        first_order_dubins_mppi rcutils::rcutils ${CUDA_LIBRARIES}
+        yaml-cpp nlohmann_json::nlohmann_json)
+      mppi_link_acados_runtime(test_performance_benchmarks)
+      target_include_directories(test_performance_benchmarks PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+      set_target_properties(test_performance_benchmarks PROPERTIES
+        CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    endif()
 
     # FindCUDA uses custom NVCC commands: target_compile_options with a CUDA language
     # expression never reaches them. Suppress GoogleTest's unused registration-member
@@ -492,6 +549,60 @@ if(CUDA_AVAIL)
         "$<TARGET_FILE:test_costs>")
     set_tests_properties(test_cost_report_round_trip PROPERTIES LABELS "cpu;cost;unit" TIMEOUT 120)
 
+    # MPPI headers define non-inline RiskMeasure functions in each CUDA translation unit.
+    # Keep derivative tests in their own executable to avoid duplicate definitions at link time.
+    cuda_add_executable(test_dynamics_derivative
+      test/test_dynamics_derivative.cu
+      OPTIONS --diag-suppress=177
+    )
+    target_link_libraries(test_dynamics_derivative
+      first_order_dubins_mppi
+      ${GTEST_LIBRARIES}
+      ${GTEST_MAIN_LIBRARIES}
+    )
+    target_include_directories(test_dynamics_derivative SYSTEM PRIVATE
+      ${GTEST_INCLUDE_DIRS}
+    )
+    set_target_properties(test_dynamics_derivative PROPERTIES
+      CXX_STANDARD 17
+      CUDA_STANDARD 17
+    )
+    ament_add_gtest_test(test_dynamics_derivative ENV "GTEST_FILTER=DynamicsDerivative.*")
+    set_tests_properties(test_dynamics_derivative PROPERTIES
+      LABELS "cpu;dynamics;gtest"
+      TIMEOUT 120
+    )
+    set(derivative_gpu_result
+      "${AMENT_TEST_RESULTS_DIR}/${PROJECT_NAME}/test_dynamics_derivative_gpu.gtest.xml")
+    ament_add_test(test_dynamics_derivative_gpu
+      COMMAND "$<TARGET_FILE:test_dynamics_derivative>"
+        "--gtest_filter=GpuDynamicsDerivative.*" "--gtest_output=xml:${derivative_gpu_result}"
+      OUTPUT_FILE "${CMAKE_BINARY_DIR}/ament_cmake_gtest/test_dynamics_derivative_gpu.txt"
+      RESULT_FILE "${derivative_gpu_result}"
+      TIMEOUT 120
+    )
+    set_tests_properties(test_dynamics_derivative_gpu PROPERTIES LABELS "dynamics;gpu;gtest")
+
+    # A separate CUDA translation unit/executable also avoids the RiskMeasure ODR issue above.
+    cuda_add_executable(test_dynamics_output
+      test/test_dynamics_output.cu
+      OPTIONS --diag-suppress=177
+    )
+    target_link_libraries(test_dynamics_output
+      first_order_dubins_mppi
+      ${GTEST_LIBRARIES}
+      ${GTEST_MAIN_LIBRARIES}
+    )
+    target_include_directories(test_dynamics_output SYSTEM PRIVATE
+      ${GTEST_INCLUDE_DIRS}
+    )
+    set_target_properties(test_dynamics_output PROPERTIES
+      CXX_STANDARD 17
+      CUDA_STANDARD 17
+    )
+    ament_add_gtest_test(test_dynamics_output)
+    set_tests_properties(test_dynamics_output PROPERTIES LABELS "dynamics;gpu;gtest" TIMEOUT 120)
+
     # Keep the descriptive .cpp filename while compiling the texture-sampling test kernels with
     # NVCC. FindCUDA treats a non-.cu source as CUDA when this property is set.
     set_source_files_properties(test/test_distance_map.cpp PROPERTIES
@@ -533,6 +644,10 @@ if(CUDA_AVAIL)
     scripts/mppi_open_loop_line_sim_plot.py
     DESTINATION lib/${PROJECT_NAME}
   )
+endif()
+
+if(MPPI_BUILD_PERFORMANCE_BENCHMARKS AND (NOT BUILD_TESTING OR NOT CUDA_AVAIL))
+  message(FATAL_ERROR "MPPI benchmarks require BUILD_TESTING=ON and an available CUDA toolkit")
 endif()
 
 ament_export_include_directories(include)
