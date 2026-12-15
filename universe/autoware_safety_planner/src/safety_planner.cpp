@@ -290,7 +290,8 @@ double calc_cautious_deceleration(
 }
 
 //! Overwrite the velocity profile of the normal trajectory with a constant deceleration to stop
-//! (or harder to stop before the nearest Gate). Returns nullopt when normal has fewer than 2 points
+//! (or harder to stop before the nearest Gate), cut at the stop point. Returns nullopt when normal
+//! has fewer than 2 points
 std::optional<std::pair<Trajectory, std::optional<PlanningFactorData>>>
 make_deceleration_trajectory_from_normal(
   const Trajectory & normal, const PlannerContext & context, const std::vector<Constraint> & gates,
@@ -370,6 +371,39 @@ make_deceleration_trajectory_from_normal(
     point.longitudinal_velocity_mps = static_cast<float>(v);
     point.acceleration_mps2 = static_cast<float>(v > 0.0 ? -decel : 0.0);
     point.heading_rate_rps = static_cast<float>(v * curvature);
+  }
+
+  // Cut at the stop point interpolated on the normal trajectory, keeping at least 2 points
+  {
+    //! [m] points closer than this are merged downstream
+    constexpr double MIN_POINT_INTERVAL_M = 0.01;
+    const double s_end = (v0 > 0.0 && decel > 0.0) ? std::min(v0 * v0 / (2.0 * decel), s_arr.back())
+                                                   : (v0 > 0.0 ? s_arr.back() : 0.0);
+    const auto i_end = static_cast<std::size_t>(
+      std::distance(s_arr.begin(), std::upper_bound(s_arr.begin(), s_arr.end(), s_end)));
+    if (i_end < trajectory.points.size()) {
+      auto next_point = trajectory.points[i_end];
+      if (s_end - s_arr[i_end - 1] >= MIN_POINT_INTERVAL_M) {
+        const auto & prev_point = trajectory.points[i_end - 1];
+        const double ratio = (s_end - s_arr[i_end - 1]) / (s_arr[i_end] - s_arr[i_end - 1]);
+        next_point.pose = autoware_utils_geometry::calc_interpolated_pose(
+          prev_point.pose, next_point.pose, ratio, false);
+        next_point.front_wheel_angle_rad = static_cast<float>(
+          prev_point.front_wheel_angle_rad +
+          ratio * (next_point.front_wheel_angle_rad - prev_point.front_wheel_angle_rad));
+        trajectory.points.resize(i_end);
+        trajectory.points.push_back(next_point);
+      } else if (i_end == 1) {
+        trajectory.points.resize(2);
+      } else {
+        trajectory.points.resize(i_end);
+        auto & stop_point = trajectory.points.back();
+        stop_point.time_from_start = next_point.time_from_start;
+        stop_point.longitudinal_velocity_mps = 0.0f;
+        stop_point.acceleration_mps2 = 0.0f;
+        stop_point.heading_rate_rps = 0.0f;
+      }
+    }
   }
 
   // Planning factor: inherit the trajectory planner's cautious factor only when a Gate stops closer
