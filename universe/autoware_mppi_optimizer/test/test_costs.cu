@@ -369,8 +369,7 @@ TEST_F(CostEvaluation, LateralBarrierThresholdsAreSymmetric)
         expected(
           b, &Breakdown::lateral_boundary, "lateral_boundary",
           w * std::pow(std::max(0.0F, offset - 1.5F), 2));
-        // Exact lateral safety is only evaluated when the soft lateral barrier is enabled.
-        report.expect("lateral_crash", report.rows.back().crash != 0, w > 0.0F && offset >= 2, 0);
+        report.expect("lateral_crash", report.rows.back().crash != 0, offset >= 2, 0);
       }
   }
 }
@@ -424,10 +423,8 @@ TEST_F(CostEvaluation, GeometryClearanceSweeps)
                                             : clearance;
         const float want = w * std::pow(std::max(0.0F, 1 - effective), 2) * (kind == 3 ? 2 : 1);
         expected(b, value, name, want);
-        // Exact contact flags are only evaluated when the corresponding soft barrier is enabled.
         if (kind < 2)
-          report.expect(
-            "exact_contact_flag", report.rows.back().crash != 0, w > 0.0F && wall_y <= 1.0F, 0);
+          report.expect("exact_contact_flag", report.rows.back().crash != 0, wall_y <= 1.0F, 0);
       }
     }
   cost->setRoadBorderSegments({});

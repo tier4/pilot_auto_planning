@@ -213,6 +213,9 @@ std::vector<Outputs> run(const Scene & scene, const FastPaths & paths, const int
   interface.setRoadBorderBroadphaseEnabled(paths.road_border_broadphase);
   interface.setObstacleMaskEnabled(paths.obstacle_mask);
   interface.setProjectionRangeEnabled(paths.projection_range);
+  // Startup timing can select a different rollout kernel for each fresh interface.
+  // Force split rollouts on both sides and keep the default cooperative output stores.
+  interface.setCooperativeDynamicsOutputStoresForBenchmark(true);
   // A car-sized vehicle: with the default small one, nearly every rollout leaves the lateral
   // boundary at this speed and the weights are computed from a handful of rollouts.
   FirstOrderDubinsMppiVehicleParams vehicle;
