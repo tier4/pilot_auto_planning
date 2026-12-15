@@ -53,12 +53,31 @@ struct PlannedTrajectory
   TurnIndicatorsCommand turn_indicators;
 };
 
-struct PlanningFactorData
+//! A section of the reference path in which a speed limit zone caused by an object holds
+struct SlowDownFactorData
 {
-  double distance;
+  double start_distance{0.0};  //!< [m] from the ego, 0 once the ego is inside the section
+  double end_distance{0.0};    //!< [m] from the ego
+  Pose start_pose;
+  Pose end_pose;
+  double velocity_mps{0.0};  //!< [m/s] speed limit of the section
+  SafetyFactorArray safety_factors;
+  std::string detail;
+};
+
+//! The point where the rear axle stops for the nearest stop bar (the path end when none)
+struct StopFactorData
+{
+  double distance{0.0};  //!< [m] from the ego
   Pose control_point_pose;
   SafetyFactorArray safety_factors;
   std::string detail;
+};
+
+struct PlanningFactorData
+{
+  StopFactorData stop;
+  std::vector<SlowDownFactorData> slow_downs;  //!< ascending in start_distance
 };
 
 struct TrajectoryPlannerResult
