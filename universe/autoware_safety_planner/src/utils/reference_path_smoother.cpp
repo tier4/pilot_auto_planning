@@ -14,9 +14,11 @@
 
 #include "reference_path_smoother.hpp"
 
+#include "csc_matrix.hpp"
 #include "frenet_utils.hpp"
 
 #include <Eigen/Core>
+#include <Eigen/Sparse>
 #include <autoware/osqp_interface/osqp_interface.hpp>
 #include <autoware/trajectory/utils/pretty_build.hpp>
 #include <autoware_utils_geometry/geometry.hpp>
@@ -65,6 +67,42 @@ std::pair<double, double> lateral_room(
     std::max(0.0, left - vehicle_half_width_m - LANE_MARGIN_M)};
 }
 
+NormalOffsetQp build_normal_offset_qp(
+  const std::vector<double> & xs, const std::vector<double> & ys, const std::vector<double> & yaws,
+  const double deviation_weight)
+{
+  using SparseMatrix = Eigen::SparseMatrix<double>;
+  const auto n = static_cast<Eigen::Index>(xs.size());
+  const Eigen::Map<const Eigen::VectorXd> x(xs.data(), n);
+  const Eigen::Map<const Eigen::VectorXd> y(ys.data(), n);
+  const Eigen::Map<const Eigen::VectorXd> yaw(yaws.data(), n);
+  const Eigen::VectorXd normal_x = -yaw.array().sin();
+  const Eigen::VectorXd normal_y = yaw.array().cos();
+
+  std::vector<Eigen::Triplet<double>> d2_entries;
+  d2_entries.reserve(static_cast<std::size_t>(3 * n));
+  for (Eigen::Index i = 0; i + 2 < n; ++i) {
+    d2_entries.emplace_back(i, i, 1.0);
+    d2_entries.emplace_back(i, i + 1, -2.0);
+    d2_entries.emplace_back(i, i + 2, 1.0);
+  }
+  SparseMatrix d2(n - 2, n);
+  d2.setFromTriplets(d2_entries.begin(), d2_entries.end());
+  SparseMatrix identity(n, n);
+  identity.setIdentity();
+
+  // D2 N split into the rows on x and the rows on y
+  const SparseMatrix dn_x = d2 * normal_x.asDiagonal();
+  const SparseMatrix dn_y = d2 * normal_y.asDiagonal();
+  const SparseMatrix p =
+    2.0 * (SparseMatrix(dn_x.transpose() * dn_x) + SparseMatrix(dn_y.transpose() * dn_y) +
+           deviation_weight * identity);
+  const SparseMatrix p_upper = p.triangularView<Eigen::Upper>();
+  const Eigen::VectorXd q = 2.0 * (dn_x.transpose() * (d2 * x) + dn_y.transpose() * (d2 * y));
+
+  return {to_csc(p_upper), std::vector<double>(q.data(), q.data() + n), to_csc(identity)};
+}
+
 std::optional<PathPointTrajectory> smooth_reference_path(
   const PathPointTrajectory & path, const lanelet::ConstLanelets & lanelets,
   const double vehicle_half_width_m, const double clearance_m)
@@ -95,33 +133,16 @@ std::optional<PathPointTrajectory> smooth_reference_path(
     points.push_back(path.compute(s));
   }
 
-  // The variables are the normal offsets lambda_i of the points; as in the EB nothing moves
-  // longitudinally. With p = p_ref + N lambda the objective |D2 p|^2 + w|lambda|^2 becomes
-  // 0.5 lambda' P lambda + q' lambda, P = 2(N'D2'D2 N + w I), q = 2 N'D2'D2 p_ref
-  const int ni = static_cast<int>(n);
-  Eigen::MatrixXd d2 = Eigen::MatrixXd::Zero(2 * (ni - 2), 2 * ni);
-  for (int i = 0; i + 2 < ni; ++i) {
-    for (const int dim : {0, 1}) {
-      d2(i + dim * (ni - 2), i + dim * ni) = 1.0;
-      d2(i + dim * (ni - 2), i + 1 + dim * ni) = -2.0;
-      d2(i + dim * (ni - 2), i + 2 + dim * ni) = 1.0;
-    }
+  // The variables are the normal offsets of the points; as in the EB nothing moves longitudinally
+  std::vector<double> xs(n);
+  std::vector<double> ys(n);
+  std::vector<double> yaws(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    xs[i] = points[i].point.pose.position.x;
+    ys[i] = points[i].point.pose.position.y;
+    yaws[i] = path.azimuth(ss[i]);
   }
-  Eigen::VectorXd p_ref(2 * ni);
-  Eigen::MatrixXd n_matrix = Eigen::MatrixXd::Zero(2 * ni, ni);
-  for (int i = 0; i < ni; ++i) {
-    const auto & pos = points[static_cast<std::size_t>(i)].point.pose.position;
-    const double yaw = path.azimuth(ss[static_cast<std::size_t>(i)]);
-    p_ref(i) = pos.x;
-    p_ref(ni + i) = pos.y;
-    n_matrix(i, i) = -std::sin(yaw);
-    n_matrix(ni + i, i) = std::cos(yaw);
-  }
-  const Eigen::MatrixXd dn = d2 * n_matrix;
-  const Eigen::MatrixXd p_matrix =
-    2.0 * (dn.transpose() * dn + LAT_ERROR_WEIGHT * Eigen::MatrixXd::Identity(ni, ni));
-  const Eigen::VectorXd q_eigen = 2.0 * dn.transpose() * (d2 * p_ref);
-  const std::vector<double> q_vector(q_eigen.data(), q_eigen.data() + ni);
+  auto qp = build_normal_offset_qp(xs, ys, yaws, LAT_ERROR_WEIGHT);
 
   std::vector<double> lower(n);
   std::vector<double> upper(n);
@@ -136,13 +157,10 @@ std::optional<PathPointTrajectory> smooth_reference_path(
     lower[i] = -std::min(clearance_m, room_right);
     upper[i] = std::min(clearance_m, room_left);
   }
-  const Eigen::MatrixXd a_matrix = Eigen::MatrixXd::Identity(ni, ni);
-
   osqp_interface::OSQPInterface solver(OSQP_EPS_ABS, true);
-  const auto result = solver.optimize(p_matrix, a_matrix, q_vector, lower, upper);
-  if (
-    result.solution_status != OSQP_SOLVED ||
-    static_cast<int>(result.primal_solution.size()) != ni) {
+  solver.initializeProblem(std::move(qp.p_upper), std::move(qp.a), qp.q, lower, upper);
+  const auto result = solver.optimize();
+  if (result.solution_status != OSQP_SOLVED || result.primal_solution.size() != n) {
     return std::nullopt;
   }
   for (const double value : result.primal_solution) {
@@ -151,10 +169,10 @@ std::optional<PathPointTrajectory> smooth_reference_path(
     }
   }
 
-  for (int i = 0; i < ni; ++i) {
-    auto & pos = points[static_cast<std::size_t>(i)].point.pose.position;
-    pos.x += n_matrix(i, i) * result.primal_solution[static_cast<std::size_t>(i)];
-    pos.y += n_matrix(ni + i, i) * result.primal_solution[static_cast<std::size_t>(i)];
+  for (std::size_t i = 0; i < n; ++i) {
+    auto & pos = points[i].point.pose.position;
+    pos.x -= std::sin(yaws[i]) * result.primal_solution[i];
+    pos.y += std::cos(yaws[i]) * result.primal_solution[i];
   }
   // Recompute the headings from the neighboring points, so that the orientation returned by
   // compute() does not describe the positions from before the smoothing
