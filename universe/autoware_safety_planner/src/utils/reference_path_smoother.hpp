@@ -18,6 +18,8 @@
 #include "../constraint.hpp"
 #include "../type_alias.hpp"
 
+#include <autoware/osqp_interface/csc_matrix_conv.hpp>
+
 #include <lanelet2_core/primitives/Lanelet.h>
 
 #include <cstddef>
@@ -34,6 +36,22 @@ namespace autoware::safety_planner
 std::pair<double, double> lateral_room(
   const geometry_msgs::msg::Point & position, const lanelet::ConstLanelets & lanelets,
   double vehicle_half_width_m);
+
+//! The QP of smooth_reference_path in the normal offsets lambda of the points (xs, ys):
+//! 0.5 lambda' P lambda + q' lambda with P = 2 (N'D2'D2 N + w I), q = 2 N'D2'D2 p, where D2 takes
+//! the second differences of x and y and N moves point i along its normal (-sin yaw_i, cos yaw_i),
+//! subject to one box row per offset
+struct NormalOffsetQp
+{
+  osqp_interface::CSC_Matrix p_upper;  //!< upper triangle of P, nonzero only for |j - k| <= 2
+  std::vector<double> q;
+  osqp_interface::CSC_Matrix a;  //!< the identity
+};
+
+//! The NormalOffsetQp of at least three points
+NormalOffsetQp build_normal_offset_qp(
+  const std::vector<double> & xs, const std::vector<double> & ys, const std::vector<double> & yaws,
+  double deviation_weight);
 
 //! Smooths the reference_path with an elastic band QP, formulated as in the EB of
 //! autoware_path_smoother: minimize the sum of squared second differences of the points resampled

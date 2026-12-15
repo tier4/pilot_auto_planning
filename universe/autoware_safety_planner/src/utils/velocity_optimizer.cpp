@@ -15,6 +15,8 @@
 // cspell:ignore igamma isigma
 #include "velocity_optimizer.hpp"
 
+#include "csc_matrix.hpp"
+
 #include <Eigen/Sparse>
 #include <autoware/osqp_interface/osqp_interface.hpp>
 #include <autoware_utils_geometry/geometry.hpp>
@@ -125,16 +127,6 @@ TrajectoryPoint make_trajectory_point(
   point.heading_rate_rps = static_cast<float>(vel * kappa);
   point.front_wheel_angle_rad = static_cast<float>(std::atan(kappa * wheel_base_m));
   return point;
-}
-
-osqp_interface::CSC_Matrix to_csc(const Eigen::SparseMatrix<double> & matrix)
-{
-  osqp_interface::CSC_Matrix csc;
-  const auto nnz = static_cast<std::size_t>(matrix.nonZeros());
-  csc.m_vals.assign(matrix.valuePtr(), matrix.valuePtr() + nnz);
-  csc.m_row_idxs.assign(matrix.innerIndexPtr(), matrix.innerIndexPtr() + nnz);
-  csc.m_col_idxs.assign(matrix.outerIndexPtr(), matrix.outerIndexPtr() + matrix.outerSize() + 1);
-  return csc;
 }
 
 }  // namespace
