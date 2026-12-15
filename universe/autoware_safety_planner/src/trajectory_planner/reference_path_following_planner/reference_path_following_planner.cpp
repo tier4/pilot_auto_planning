@@ -71,6 +71,14 @@ double global_hard_bound_max(
   return max;
 }
 
+//! [m/s^2] The nominal lateral acceleration limit, within the global HARD one
+double nominal_lateral_acceleration(const CompiledConstraints & compiled_constraints)
+{
+  return std::min(
+    collect_kinematic_limits(compiled_constraints).a_lat_nom,
+    global_hard_bound_max(compiled_constraints, BoundedQuantity::LAT_ACCEL));
+}
+
 //! [m/s] Returns the speed at which the ego takes the curve at each sample ss within
 //! max_lateral_acceleration (corner speed), clamped to the speeds reachable from ego_speed by
 //! braking at deceleration. The corner speed is the highest speed at which the ego takes the
@@ -418,8 +426,7 @@ std::pair<PlannedTrajectory, PlanningFactorData> ReferencePathFollowingPlanner::
   VelocityPlanningParams vp_params;
   vp_params.resolution_m = vo.resolution_m;
   vp_params.max_length_m = vo.max_length_m;
-  vp_params.lat_accel = std::min(
-    limits.a_lat_nom, global_hard_bound_max(compiled_constraints, BoundedQuantity::LAT_ACCEL));
+  vp_params.lat_accel = nominal_lateral_acceleration(compiled_constraints);
   vp_params.steer_rate = global_hard_bound_max(compiled_constraints, BoundedQuantity::STEER_RATE);
   vp_params.wheel_base_m = context.vehicle_info.wheel_base_m;
   vp_params.steer_rate_window_m = vo.steer_rate_window_m;
@@ -603,16 +610,16 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
       curvature_max = std::max(curvature_max, std::abs(curvature.back()));
     }
     const auto limits = collect_kinematic_limits(compiled_constraints);
-    const double max_lateral_acceleration = std::min(
-      limits.a_lat_nom, global_hard_bound_max(compiled_constraints, BoundedQuantity::LAT_ACCEL));
     const auto speeds = calc_assumed_speeds(
       ss, curvature, context.odometry.twist.twist.linear.x, -limits.a_nom_min,
-      max_lateral_acceleration);
+      nominal_lateral_acceleration(compiled_constraints));
+    const double steer_rate =
+      global_hard_bound_max(compiled_constraints, BoundedQuantity::STEER_RATE);
     std::vector<double> max_curvature_rates;
+    max_curvature_rates.reserve(speeds.size());
     for (const double v : speeds) {
       max_curvature_rates.push_back(
-        global_hard_bound_max(compiled_constraints, BoundedQuantity::STEER_RATE) /
-        (std::max(v, MIN_SPEED_FOR_STEER_RATE_MPS) * wheel_base));
+        steer_rate / (std::max(v, MIN_SPEED_FOR_STEER_RATE_MPS) * wheel_base));
     }
     // A centerline beyond the steering (a kink between lanelets in a rotary) is shifted to within
     // it where the bounds leave the room. Where they do not, the whole QP is infeasible, and it is
