@@ -131,16 +131,9 @@ safety_planner:
       type: double
       default_value: 1.0
       read_only: true
-      description: "[m/s^2] magnitude of the constant deceleration of the cautious trajectory, which brakes from where the ego is along the reference_path until it stops"
+      description: "[m/s^2] magnitude of the constant deceleration of the cautious trajectory"
       validation:
         gt_eq<>: [0.0]
-    time_step_s:
-      type: double
-      default_value: 0.1
-      read_only: true
-      description: "[s] spacing of the output time grid of the cautious trajectory"
-      validation:
-        gt<>: [0.0]
 
   turn_signal:
     search_distance:

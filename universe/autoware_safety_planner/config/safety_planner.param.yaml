@@ -29,7 +29,6 @@
 
     cautious_trajectory:
       deceleration_mps2: 1.0 # [m/s^2] magnitude of the constant deceleration
-      time_step_s: 0.1 # [s]
 
     turn_signal:
       search_distance: 30.0 # [m]
