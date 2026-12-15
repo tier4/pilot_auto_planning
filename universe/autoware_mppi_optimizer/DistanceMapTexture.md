@@ -1,16 +1,14 @@
 # Distance textures and exact geometry in MPPI
 
-This describes the source at universe `55e194d90e`, statically reviewed on 2026-11-27.
-Texture queries accelerate soft distance costs and screen possible hard contacts; exact geometry
-still decides obstacle, road-border, and vegetation contacts. No new timing measurements were
-made for this review. See [GPU_PERFORMANCE_REVIEW.md](GPU_PERFORMANCE_REVIEW.md) for historical
-measurements and their applicability limits.
+Texture queries accelerate obstacle and road distance costs and screen possible hard contacts.
+Vegetation uses a separate point index. See [GPU_PERFORMANCE_REVIEW.md](GPU_PERFORMANCE_REVIEW.md)
+for historical measurements and their applicability limits.
 
 ## Representations
 
 | Resource              | Contents                                                                                                                   | Grid and logical payload         |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| Static environment    | `float4`: unsigned road-border distance in X, unsigned drivable-boundary distance in Y, vegetation distance in Z; W unused | 1024 × 1024 at 0.15 m, 16 MiB    |
+| Static environment    | `float4`: unsigned road-border distance in X, unsigned drivable-boundary distance in Y, Z and W unused | 1024 × 1024 at 0.15 m, 16 MiB    |
 | Obstacle volume       | Signed point-to-OBB distance, taking the minimum over active stationary **and** moving hypotheses                          | 512 × 512 × 80 at 0.30 m, 80 MiB |
 | Preferred lane center | Optional unsigned distance to selected centerline segments                                                                 | 1024 × 1024 at 0.15 m, 4 MiB     |
 | Nearest-segment hints | Index of a nearest reference/corridor segment; not a distance field                                                        | 256 × 256 `uint8`, 64 KiB        |
@@ -46,10 +44,8 @@ A new planning timestamp alone is not a map-rebuild condition. The optional cent
 segment maps have separate dirty/validity state. Reference/corridor changes also update cached
 projection deltas and group bounds.
 
-Vegetation is an exception: every nonempty `setVegetationPoints` call sorts/uploads exact collision
-points and marks the vegetation field dirty, even if the points equal the previous input. The live
-interface can therefore rebuild this field on every enabled cycle. Vegetation is disabled in the
-shipped profile.
+Updating vegetation replaces the point index independently of the texture dirty flags.
+An empty point set clears the device view and retains staging capacity for reuse.
 
 ## Generation and upload ordering
 
@@ -63,10 +59,10 @@ hypotheses per voxel and repeats stationary geometry across time layers. This is
 512 × 512 × 80 is 20,971,520 voxels per nonempty volume rebuild. No universal sub-millisecond build
 time is established.
 
-Vegetation takes a different path: host rasterization and row/column distance transforms produce
-a 1024² field, uploaded through a 4 MiB staging buffer and written to the static texture's Z channel.
-The original points are also kept in an X-sorted device list for exact contact checks. Upload
-storage is reused with event-based lifetime protection.
+Vegetation uses a bounding volume hierarchy over ego-local XY points. The host partitions
+points along each node's longest axis and uploads the flat tree on the rollout stream.
+Each node stores a bounding rectangle and the index following its subtree. This allows
+stackless traversal on both CPU and GPU. A CUDA event protects the pinned upload buffer.
 
 A separate 40 KiB device cache stores `cosf`/`sinf` axes for all active obstacle/timestep pairs,
 including inactive dynamic tails. Count or yaw changes regenerate it; position/size-only and
@@ -84,17 +80,14 @@ interior, these channels use analytic geometry instead of accepting texture edge
 Preferred-centerline queries likewise fall back to exact segment distance outside their interior.
 CPU breakdowns use analytic geometry, so they need not reproduce interpolated GPU soft costs exactly.
 
-Vegetation soft clearance differs more substantially: GPU queries use circle-based raster distances
-with a conservative `2.5 × resolution` subtraction and an out-of-grid sentinel of `-1000 m`.
-CPU queries use signed point-to-ego-OBB distance. The CPU/GPU soft vegetation costs are therefore
-not an exact-parity contract.
+Vegetation queries project node bounds onto the vehicle axes. A nearby leaf seeds the
+distance bound. A subtree can be skipped only if it cannot improve clearance or change
+the hard contact result. Leaf tests use original point coordinates at local float precision.
+The gate and final validator request only the inflated footprint test.
 
 Hard obstacle/road-border eligibility uses conservative distance screening followed by exact
-inflated-ego-OBB intersection against boxes/segments. Vegetation screening is followed by exact
-point-in-inflated-footprint checks using the original sorted points. Texture/circle contact alone
-does not exclude a rollout. Zero soft weights do not disable these hard checks. Final output
-validation independently checks geometry; neither sampled validation nor these fields guarantee
-continuous swept-volume clearance or polygon containment.
+inflated-ego-OBB intersection against boxes/segments. Zero soft weights do not disable
+these hard checks. Final validation samples geometry and can miss contact between poses.
 
 ## Exact path projection
 

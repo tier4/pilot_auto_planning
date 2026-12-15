@@ -235,6 +235,17 @@ TEST(InputCollisionGate, DetectsDynamicObjectOnPredictedPath)
   EXPECT_TRUE(collision.triggered());
 }
 
+TEST(InputCollisionGate, DynamicHorizonDoesNotTruncateVegetation)
+{
+  const auto trajectory = make_trajectory({0.0, 1.0, 2.0, 3.0});
+  const PredictedObjects predictions;
+  const auto hit = checkInputTrajectoryCollisions(
+    trajectory, TrackedObjects{}, {}, make_vehicle(), 0.0F, 0.0F, 0.0F, {false, true, true},
+    {{3, 0}}, 0.0F, &predictions, 0.05F);
+  EXPECT_TRUE(hit.vegetation);
+  EXPECT_FALSE(hit.dynamic_object);
+}
+
 TEST(InputCollisionGate, DynamicObjectRespectsPredictionHorizon)
 {
   const auto trajectory = make_trajectory({0.0, 1.0, 2.0, 3.0});

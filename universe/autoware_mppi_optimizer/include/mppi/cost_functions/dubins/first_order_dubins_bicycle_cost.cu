@@ -396,7 +396,7 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
     obstacle_axes_dirty_ = true;
     refreshObstacleAxes();
   }
-  if (!vegetation_points_.empty()) uploadVegetationCollisionPoints();
+  if (!vegetation_nodes_.empty()) uploadVegetationCollisionPoints();
   if (!data_update_active_) refreshPreferredLaneCenterTexture();
 }
 
@@ -504,15 +504,12 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
     const bool obstacle_geometry_changed = obstacle_geometry_dirty_;
     const bool road_border_geometry_changed = road_border_geometry_dirty_;
     const bool drivable_area_geometry_changed = drivable_area_geometry_dirty_;
-    const bool vegetation_geometry_changed = vegetation_geometry_dirty_;
     distance_map_refresh_pending_ = false;
     obstacle_geometry_dirty_ = false;
     road_border_geometry_dirty_ = false;
     drivable_area_geometry_dirty_ = false;
-    vegetation_geometry_dirty_ = false;
     refreshDistanceMapTexturesNow(
-      obstacle_geometry_changed, road_border_geometry_changed, drivable_area_geometry_changed,
-      vegetation_geometry_changed);
+      obstacle_geometry_changed, road_border_geometry_changed, drivable_area_geometry_changed);
   }
   refreshPreferredLaneCenterTexture();
   if (nearest_segment_refresh_pending_) {
@@ -912,11 +909,9 @@ template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
 void FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::
   setVegetationPoints(const std::vector<autoware::mppi_optimizer::VegetationPoint> & points)
 {
-  if (points.empty() && vegetation_points_.empty()) return;
-  vegetation_points_ = points;
+  if (points.empty() && vegetation_nodes_.empty()) return;
+  vegetation_nodes_ = mppi::vegetation::build(points);
   uploadVegetationCollisionPoints();
-  vegetation_geometry_dirty_ = true;
-  refreshDistanceMapTextures(false, false, false);
 }
 
 template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
@@ -1473,49 +1468,20 @@ __host__ bool FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, 
 }
 
 template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
-__host__ __device__ float FirstOrderDubinsBicycleCostImpl<
-  CLASS_T, NUM_TIMESTEPS, PARAMS_T,
-  DYN_PARAMS_T>::distanceToClosestVegetation(const float x, const float y, const float yaw) const
+__host__ __device__ mppi::vegetation::Result FirstOrderDubinsBicycleCostImpl<
+  CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::vegetationQuery(
+    float x, float y, float yaw, float radius) const
 {
 #ifdef __CUDA_ARCH__
-  if (!texture_state_.vegetation_texture_valid_) return kDistanceMapEmptyDistance;
-  const float cos_yaw = cosf(yaw);
-  const float sin_yaw = sinf(yaw);
-  const float center_x = x + this->params_.ego_axle_to_box_center * cos_yaw;
-  const float center_y = y + this->params_.ego_axle_to_box_center * sin_yaw;
-  float circle_x[kEgoSpineCircleCount];
-  float circle_y[kEgoSpineCircleCount];
-  float circle_radius = 0.0F;
-  computeEgoSpineCircles(
-    center_x, center_y, cos_yaw, sin_yaw, this->params_.ego_length * 0.5F,
-    this->params_.ego_width * 0.5F, circle_x, circle_y, circle_radius);
-  const auto & grid = texture_state_.static_distance_map_grid_;
-  float minimum = kDistanceMapEmptyDistance;
-#pragma unroll
-  for (int circle = 0; circle < kEgoSpineCircleCount; ++circle) {
-    const float tx = (circle_x[circle] - grid.origin_x) / grid.resolution;
-    const float ty = (circle_y[circle] - grid.origin_y) / grid.resolution;
-    if (!textureCoordinateInBounds(tx, ty, grid)) return -1000.0F;
-    minimum = fminf(
-      minimum, tex2D<float4>(texture_state_.static_distance_texture_, tx, ty).z - circle_radius);
-  }
-  // Point-to-cell quantization and bilinear interpolation may overestimate clearance.
-  return minimum - 2.5F * grid.resolution;
+  const auto * nodes = runtimeData().vegetation_index_;
+  const int count = runtimeData().vegetation_node_count_;
 #else
-  if (vegetation_points_.empty()) return kDistanceMapEmptyDistance;
-  const float cos_yaw = std::cos(yaw);
-  const float sin_yaw = std::sin(yaw);
-  const float center_x = x + this->params_.ego_axle_to_box_center * cos_yaw;
-  const float center_y = y + this->params_.ego_axle_to_box_center * sin_yaw;
-  float minimum = kDistanceMapEmptyDistance;
-  for (const auto & point : vegetation_points_) {
-    minimum = std::min(
-      minimum, signedDistancePointToOrientedBox(
-                 point.x, point.y, center_x, center_y, cos_yaw, sin_yaw,
-                 this->params_.ego_length * 0.5F, this->params_.ego_width * 0.5F));
-  }
-  return minimum;
+  const auto * nodes = vegetation_nodes_.data();
+  const int count = static_cast<int>(vegetation_nodes_.size());
 #endif
+  const auto & p = this->params_;
+  return mppi::vegetation::query(nodes, count, x, y, yaw, p.ego_axle_to_box_center,
+    p.ego_length * 0.5F, p.ego_width * 0.5F, p.vegetation_collision_margin, radius);
 }
 
 template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
@@ -1523,74 +1489,7 @@ __host__ __device__ bool FirstOrderDubinsBicycleCostImpl<
   CLASS_T, NUM_TIMESTEPS, PARAMS_T,
   DYN_PARAMS_T>::egoIntersectsVegetation(const float x, const float y, const float yaw) const
 {
-#ifdef __CUDA_ARCH__
-  if (!texture_state_.vegetation_texture_valid_) return false;
-  // The circles and quantized distance texture are conservative. Confirm possible contact
-  // against the original points so a safe rollout is not excluded by that approximation.
-  if (
-    distanceToClosestVegetation(x, y, yaw) >
-    1.414214F * this->params_.vegetation_collision_margin) {
-    return false;
-  }
-  const auto & data = runtimeData();
-  if (data.num_vegetation_collision_points_ <= 0 || !data.vegetation_collision_points_) {
-    return false;
-  }
-  const float cos_yaw = cosf(yaw);
-  const float sin_yaw = sinf(yaw);
-  const float center_x = x + this->params_.ego_axle_to_box_center * cos_yaw;
-  const float center_y = y + this->params_.ego_axle_to_box_center * sin_yaw;
-  const float half_length =
-    this->params_.ego_length * 0.5F + this->params_.vegetation_collision_margin;
-  const float half_width =
-    this->params_.ego_width * 0.5F + this->params_.vegetation_collision_margin;
-  const float x_radius = fabsf(cos_yaw) * half_length + fabsf(sin_yaw) * half_width;
-  const float y_radius = fabsf(sin_yaw) * half_length + fabsf(cos_yaw) * half_width;
-  const float minimum_x = center_x - x_radius;
-  const float maximum_x = center_x + x_radius;
-  const auto * points = data.vegetation_collision_points_;
-  int low = 0;
-  int high = data.num_vegetation_collision_points_;
-  while (low < high) {
-    const int middle = low + (high - low) / 2;
-    if (points[middle].x < minimum_x)
-      low = middle + 1;
-    else
-      high = middle;
-  }
-  for (int index = low; index < data.num_vegetation_collision_points_; ++index) {
-    const float2 point = points[index];
-    if (point.x > maximum_x) break;
-    const float dx = point.x - center_x;
-    const float dy = point.y - center_y;
-    if (fabsf(dy) > y_radius) continue;
-    if (
-      fabsf(dx * cos_yaw + dy * sin_yaw) <= half_length &&
-      fabsf(-dx * sin_yaw + dy * cos_yaw) <= half_width) {
-      return true;
-    }
-  }
-  return false;
-#else
-  const float cos_yaw = std::cos(yaw);
-  const float sin_yaw = std::sin(yaw);
-  const float center_x = x + this->params_.ego_axle_to_box_center * cos_yaw;
-  const float center_y = y + this->params_.ego_axle_to_box_center * sin_yaw;
-  const float half_length =
-    this->params_.ego_length * 0.5F + this->params_.vegetation_collision_margin;
-  const float half_width =
-    this->params_.ego_width * 0.5F + this->params_.vegetation_collision_margin;
-  for (const auto & point : vegetation_points_) {
-    const float dx = static_cast<float>(point.x) - center_x;
-    const float dy = static_cast<float>(point.y) - center_y;
-    if (
-      std::abs(dx * cos_yaw + dy * sin_yaw) <= half_length &&
-      std::abs(-dx * sin_yaw + dy * cos_yaw) <= half_width) {
-      return true;
-    }
-  }
-  return false;
-#endif
+  return vegetationQuery(x, y, yaw, 0.0F).collision;
 }
 
 template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
@@ -1932,8 +1831,13 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
       markSafetyViolation(rollout_status, collision, 2, timestep, intersecting_obstacle);
     }
   }
-  if (check_safety) {
-    const bool collision = egoIntersectsVegetation(x, y, yaw);
+  const float weight = this->params_.vegetation_barrier_weight;
+  if (check_safety || weight != 0.0F) {
+    const float radius = weight == 0.0F ? 0.0F :
+      this->params_.vegetation_collision_margin + this->params_.vegetation_safe_margin;
+    const auto vegetation = vegetationQuery(x, y, yaw, radius);
+    obstacle_cost += computeSmoothBarrierCost(vegetation.distance, radius, weight);
+    const bool collision = vegetation.collision;
     if (safety_violation != nullptr) *safety_violation = *safety_violation || collision;
     markSafetyViolation(rollout_status, collision, 2, timestep);
   }
