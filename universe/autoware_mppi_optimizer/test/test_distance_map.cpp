@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cinttypes>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -478,7 +479,12 @@ __global__ void rawPrunedProjectionKernel(
   const mppi::cost::detail::PolylineGroupBounds * bounds, const bool valid, const int count,
   const float2 * queries, const int query_count, const int hint_count, RawProjectionSample * output)
 {
-  using namespace mppi::cost::detail;
+  using mppi::cost::detail::distanceToPolylineGroupLowerBound;
+  using mppi::cost::detail::distanceToPolylineSegment;
+  using mppi::cost::detail::kPolylinePruningCoordinateLimit;
+  using mppi::cost::detail::polylinePruningMathSupported;
+  using mppi::cost::detail::projectPointToPolyline;
+  using mppi::cost::detail::projectPointToPrunedPolyline;
   const int index = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
   if (index >= query_count * hint_count) return;
   const auto query = queries[index / hint_count];
@@ -510,7 +516,13 @@ void expectRawPruningParity(
   const cudaStream_t stream, const bool force_invalid = false, const bool report_work = false,
   const bool require_pruning = false)
 {
-  using namespace mppi::cost::detail;
+  using mppi::cost::detail::buildPolylineGroupBounds;
+  using mppi::cost::detail::kPolylinePruningCoordinateLimit;
+  using mppi::cost::detail::makePolylineSegmentDelta;
+  using mppi::cost::detail::PolylineGroupBounds;
+  using mppi::cost::detail::polylineGroupCount;
+  using mppi::cost::detail::polylinePruningMathSupported;
+  using mppi::cost::detail::PolylineSegmentDelta;
   ASSERT_EQ(x.size(), y.size());
   ASSERT_FALSE(queries.empty());
   const int count = static_cast<int>(x.size());
@@ -586,12 +598,12 @@ void expectRawPruningParity(
   }
   if (report_work) {
     std::printf(
-      "[projection work] group_size=%d points=%d queries_with_hints=%d groups_examined=%llu "
-      "groups_pruned=%llu segments_evaluated=%llu exhaustive_segments=%llu fallbacks=%llu\n",
-      GroupSize, count, samples, static_cast<unsigned long long>(examined),
-      static_cast<unsigned long long>(pruned), static_cast<unsigned long long>(evaluated),
-      static_cast<unsigned long long>(samples) * std::max(0, count - 1),
-      static_cast<unsigned long long>(fallbacks));
+      "[projection work] group_size=%d points=%d queries_with_hints=%d groups_examined=%" PRIu64
+      " "
+      "groups_pruned=%" PRIu64 " segments_evaluated=%" PRIu64 " exhaustive_segments=%" PRIu64
+      " fallbacks=%" PRIu64 "\n",
+      GroupSize, count, samples, examined, pruned, evaluated,
+      static_cast<std::uint64_t>(samples) * std::max(0, count - 1), fallbacks);
   }
 }
 
@@ -1430,7 +1442,7 @@ TEST_F(DistanceMapGpuTest, PreparedProjectionMatchesOriginalDeviceArithmeticAndS
 
 TEST_F(DistanceMapGpuTest, PrunedProjectionPreservesDeviceResultsAcrossNumericRanges)
 {
-  using namespace mppi::cost::detail;
+  using mppi::cost::detail::kPolylinePruningCoordinateLimit;
   const float tiny = std::numeric_limits<float>::denorm_min();
   const float limit = kPolylinePruningCoordinateLimit;
   const std::vector<float2> queries{
@@ -1491,7 +1503,7 @@ TEST_F(DistanceMapGpuTest, PrunedProjectionPreservesDeviceResultsAcrossNumericRa
 // These synthetic queries/all hints are not a trace of the adaptive optimizer workload.
 TEST_F(DistanceMapGpuTest, DISABLED_ProjectionPruningWorkCounts)
 {
-  using namespace mppi::cost::detail;
+  using mppi::cost::detail::polylinePruningMathSupported;
   ASSERT_TRUE(polylinePruningMathSupported()) << "Rebuild with standard IEEE CUDA math flags";
   std::vector<float> x(256), y(256);
   std::vector<float2> queries;
@@ -1574,7 +1586,7 @@ TEST_F(DistanceMapGpuTest, PreparedProjectionTracksReferenceCorridorAndTranslate
 
 TEST_F(DistanceMapGpuTest, PrunedProjectionBoundsFollowGeometryLifecycle)
 {
-  using namespace mppi::cost::detail;
+  using mppi::cost::detail::PolylineGroupBounds;
   std::array<float, 256> x{}, y{}, velocity{};
   velocity.fill(2.0F);
   for (int i = 0; i < 256; ++i) x[i] = static_cast<float>(i);
@@ -1790,14 +1802,16 @@ TEST_F(DistanceMapGpuTest, ObstacleCostmapShowsNormalizedAnisotropicViolation)
   // into the collision box, while clearance stores normalized soft-zone progress.
   const float radius =
     std::hypot(params.ego_length / (2.0F * kEgoSpineCircleCount), params.ego_width * 0.5F);
-  const float collision_extent = half_length + params.obstacle_collision_margin_lateral_static + radius;
+  const float collision_extent =
+    half_length + params.obstacle_collision_margin_lateral_static + radius;
   for (const auto & [x, y] :
        {std::pair{12.0F, 5.0F}, std::pair{10.0F, 8.0F}, std::pair{4.0F, 1.0F}}) {
     const auto [index, center] = cellAt(costmap, x, y);
     const float outside =
       std::max(std::abs(center.first - obstacle_x), std::abs(center.second - obstacle_y)) -
       collision_extent;
-    const float expected = std::clamp(outside / params.obstacle_safe_margin_lateral_static, 0.0F, 1.0F);
+    const float expected =
+      std::clamp(outside / params.obstacle_safe_margin_lateral_static, 0.0F, 1.0F);
     EXPECT_NEAR(costmap.clearance_m[index], expected, 1.0E-6F) << x << ", " << y;
     EXPECT_NEAR(
       costmap.barrierCost(costmap.clearance_m[index]), (1.0F - expected) * (1.0F - expected),
@@ -1929,8 +1943,9 @@ TEST_F(DistanceMapGpuTest, ObstacleCostmapIsEmptyWithoutObstaclesAndNeverReadsSt
   autoware::mppi_optimizer::FirstOrderDubinsMppiCostmapSnapshot costmap;
   ASSERT_TRUE(cost_->collectObstacleCostmap(costmap));
   EXPECT_TRUE(costmap.empty);
-  EXPECT_TRUE(std::all_of(
-    costmap.clearance_m.begin(), costmap.clearance_m.end(), [](float v) { return v == 1.0F; }));
+  EXPECT_TRUE(std::all_of(costmap.clearance_m.begin(), costmap.clearance_m.end(), [](float v) {
+    return v == 1.0F;
+  }));
 }
 
 TEST_F(DistanceMapGpuTest, StaticCostmapsAreTheTextureTheRolloutsSample)

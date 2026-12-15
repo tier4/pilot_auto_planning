@@ -178,7 +178,7 @@ std::uint64_t bits(const T value)
 /** Everything the optimizer returns that depends on the rollouts. */
 struct Outputs
 {
-  std::vector<double> values;  // controls, trajectory, costs, weight sums
+  std::vector<double> values;        // controls, trajectory, costs, weight sums
   std::vector<std::int64_t> counts;  // rollout population counts
 };
 
@@ -283,16 +283,16 @@ protected:
 /** How far a run may be from the reference. Zero: bitwise identical. */
 struct Tolerance
 {
-  double relative = 0.0;  // of max(1, |reference|), per value
+  double relative = 0.0;   // of max(1, |reference|), per value
   std::int64_t count = 0;  // rollouts, per population count
 };
 
-/** kWideMinMaxWeight adds the weights in another order, so its results differ by rounding; a rollout at
- * a safety margin may then change sides. Every other path is bitwise identical. */
+/** kWideMinMaxWeight adds the weights in another order, so its results differ by rounding; a
+ * rollout at a safety margin may then change sides. Every other path is bitwise identical. */
 Tolerance toleranceOf(const FastPaths & paths)
 {
   return (paths.vendor & mppi::kernels::kWideMinMaxWeight) != 0U ? Tolerance{kRelTol, kCountTol}
-                                                                  : Tolerance{};
+                                                                 : Tolerance{};
 }
 
 void expectEqual(

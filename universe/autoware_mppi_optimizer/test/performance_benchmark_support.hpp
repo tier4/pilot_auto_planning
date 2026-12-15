@@ -184,8 +184,8 @@ inline Profile loadProfile(const Settings & settings)
   scalar(node, "lateral_jerk_coeff", cost.lateral_jerk_coeff, cost_json, true);
   scalar(node, "longitudinal_jerk_coeff", cost.longitudinal_jerk_coeff, cost_json, true);
   scalar(
-    node, "obstacle_collision_margin_lateral_static",
-    cost.obstacle_collision_margin_lateral_static, cost_json, true);
+    node, "obstacle_collision_margin_lateral_static", cost.obstacle_collision_margin_lateral_static,
+    cost_json, true);
   scalar(
     node, "obstacle_collision_margin_longitudinal_static",
     cost.obstacle_collision_margin_longitudinal_static, cost_json, true);
@@ -197,14 +197,14 @@ inline Profile loadProfile(const Settings & settings)
     cost.obstacle_collision_margin_longitudinal_dynamic, cost_json, true);
   scalar(node, "road_border_collision_margin", cost.road_border_collision_margin, cost_json, true);
   scalar(
-    node, "obstacle_safe_margin_lateral_static",
-    cost.obstacle_safe_margin_lateral_static, cost_json, true);
+    node, "obstacle_safe_margin_lateral_static", cost.obstacle_safe_margin_lateral_static,
+    cost_json, true);
   scalar(
-    node, "obstacle_safe_margin_longitudinal_static",
-    cost.obstacle_safe_margin_longitudinal_static, cost_json, true);
+    node, "obstacle_safe_margin_longitudinal_static", cost.obstacle_safe_margin_longitudinal_static,
+    cost_json, true);
   scalar(
-    node, "obstacle_safe_margin_lateral_dynamic",
-    cost.obstacle_safe_margin_lateral_dynamic, cost_json, true);
+    node, "obstacle_safe_margin_lateral_dynamic", cost.obstacle_safe_margin_lateral_dynamic,
+    cost_json, true);
   scalar(
     node, "obstacle_safe_margin_longitudinal_dynamic",
     cost.obstacle_safe_margin_longitudinal_dynamic, cost_json, true);
@@ -220,8 +220,7 @@ inline Profile loadProfile(const Settings & settings)
   scalar(
     node, "enable_debug_trajectory_log", runtime.enable_debug_trajectory_log, runtime_json, false);
   scalar(
-    node, "enable_static_costmap_debug", runtime.enable_static_costmap_debug, runtime_json,
-    false);
+    node, "enable_static_costmap_debug", runtime.enable_static_costmap_debug, runtime_json, false);
   scalar(
     node, "enable_obstacle_costmap_debug", runtime.enable_obstacle_costmap_debug, runtime_json,
     false);

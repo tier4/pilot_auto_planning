@@ -153,7 +153,8 @@ struct FirstOrderDubinsBicycleCostParams : public CostParams<2>
     bounds.safe_lon = fmaxf(bounds.safe_lon, other.safe_lon);
     bounds.safe_lat = fmaxf(bounds.safe_lat, other.safe_lat);
     bounds.collision_ego_margin = fmaxf(bounds.collision_ego_margin, other.collision_ego_margin);
-    bounds.collision_extra_length = fmaxf(bounds.collision_extra_length, other.collision_extra_length);
+    bounds.collision_extra_length =
+      fmaxf(bounds.collision_extra_length, other.collision_extra_length);
     bounds.collision_extra_width = fmaxf(bounds.collision_extra_width, other.collision_extra_width);
     return bounds;
   }

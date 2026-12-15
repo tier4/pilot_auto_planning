@@ -319,7 +319,8 @@ protected:
   {
     Scene scene;
     scene.objects = makeObstacles(
-      count, profile_.vehicle.ego_width * 0.5 + profile_.cost.obstacle_safe_margin_lateral_static + 1.5);
+      count,
+      profile_.vehicle.ego_width * 0.5 + profile_.cost.obstacle_safe_margin_lateral_static + 1.5);
     return scene;
   }
 
@@ -327,8 +328,8 @@ protected:
   {
     Scene scene;
     scene.objects = makeMovingObstacles(
-      count,
-      profile_.vehicle.ego_width * 0.5 + profile_.cost.obstacle_safe_margin_lateral_dynamic + 0.9 + 1.5);
+      count, profile_.vehicle.ego_width * 0.5 + profile_.cost.obstacle_safe_margin_lateral_dynamic +
+               0.9 + 1.5);
     scene.change = SceneChange::object_motion;
     return scene;
   }
@@ -374,12 +375,10 @@ protected:
         profile_.cost.obstacle_safe_margin_longitudinal_dynamic)};
     const auto hard_input = checkInputTrajectoryCollisions(
       base.trajectory, base.objects, base.borders, profile_.vehicle, hard_obstacle_margin_static,
-      hard_obstacle_margin_dynamic,
-      profile_.cost.road_border_collision_margin, {true, true});
+      hard_obstacle_margin_dynamic, profile_.cost.road_border_collision_margin, {true, true});
     const auto soft_input = checkInputTrajectoryCollisions(
       base.trajectory, base.objects, base.borders, profile_.vehicle, soft_obstacle_margin_static,
-      soft_obstacle_margin_dynamic,
-      profile_.cost.road_border_safe_margin, {true, true});
+      soft_obstacle_margin_dynamic, profile_.cost.road_border_safe_margin, {true, true});
     if (base.reference_issue == ReferenceIssue::static_collision) {
       ASSERT_TRUE(hard_input.static_object);
     }
@@ -772,8 +771,8 @@ TEST_F(MppiPerformanceBenchmark, StaticObstacleReferenceCollision)
   auto & pose = scene.objects.objects.front().kinematics.pose_with_covariance.pose;
   pose.position.x = 8.0;
   // A shallow hard-margin overlap, leaving a feasible lateral correction within the corridor.
-  pose.position.y =
-    profile_.vehicle.ego_width * 0.5 + 0.4 + profile_.cost.obstacle_collision_margin_lateral_static - 0.05;
+  pose.position.y = profile_.vehicle.ego_width * 0.5 + 0.4 +
+                    profile_.cost.obstacle_collision_margin_lateral_static - 0.05;
   scene.reference_issue = ReferenceIssue::static_collision;
   runBenchmark(scene);
 }

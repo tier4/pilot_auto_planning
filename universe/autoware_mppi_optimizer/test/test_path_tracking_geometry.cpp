@@ -38,7 +38,12 @@ using mppi::cost::detail::projectPointToPreparedPolyline;
 
 TEST(PathTrackingGeometry, GroupBoundsEncloseRoundedEndpointsAndRejectUnsupportedGeometry)
 {
-  using namespace mppi::cost::detail;
+  using mppi::cost::detail::buildPolylineGroupBounds;
+  using mppi::cost::detail::kPolylinePruningCoordinateLimit;
+  using mppi::cost::detail::makePolylineSegmentDelta;
+  using mppi::cost::detail::PolylineGroupBounds;
+  using mppi::cost::detail::polylineGroupCount;
+  using mppi::cost::detail::PolylineSegmentDelta;
   std::array<float, 18> x{}, y{};
   std::array<PolylineSegmentDelta, 17> deltas{};
   std::array<PolylineGroupBounds, polylineGroupCount(18)> bounds{};
