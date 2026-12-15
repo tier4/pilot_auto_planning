@@ -14,6 +14,7 @@
     collision_check:
       global_setting:
         time_resolution: 0.1
+        max_risk_level: fatal # high_caution: rank-only (never rejects, no MRM diag)
       drac:
         stop_tracking:
           ego:
