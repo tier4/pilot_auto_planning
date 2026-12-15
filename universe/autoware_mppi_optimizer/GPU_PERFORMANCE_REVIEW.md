@@ -72,7 +72,7 @@ are standalone RTX 4090 results under unchanged desktop clock/power policy, not 
 production ROS measurements. SFF validation remains deferred.
 
 Artifacts: workspace-relative `mppi_benchmark_results/cost_inline_20261203_4090/`, including
-source-correlated `.ncu-repz` reports, Nsight timelines, exact-parity payloads, both original test
+source-correlated `.ncu-rep` reports, Nsight timelines, exact-parity payloads, both original test
 failure logs, corrected test/sanitizer logs, binary hashes, commands and per-round results. Use
 manifests and patch snapshots rather than stale configure-time Git metadata in benchmark JSON.
 

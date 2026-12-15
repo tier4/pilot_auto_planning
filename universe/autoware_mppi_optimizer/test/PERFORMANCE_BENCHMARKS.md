@@ -702,7 +702,7 @@ history are not covered.
 
 Before timing, the reference-collision cases check their stated hard/soft input condition. Every
 optimization must process the full horizon and requested iteration count. Successful cases must
-return a validated, unrejected candidate; the infeasible case must report the expected rejection.
+return a candidate that passes validation; the infeasible case must report the expected rejection.
 The short-path scene publishes nine optimized points while retaining 80 rollout steps; the
 interface pads its time-aligned reference with the last sample. Other scenes publish 80 points.
 Unexpected results remain in the JSON and fail GTest, marking the report invalid for comparison.
