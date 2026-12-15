@@ -222,7 +222,7 @@ size_t find_window_end(const TrajectoryData & trajectory, const RoadFollowingPar
 
 bool is_following_lane(
   const LaneChain & chain, const TrajectoryData & trajectory, const size_t window_end,
-  const RoadFollowingParams & params)
+  const VehicleInfo & vehicle_info, const RoadFollowingParams & params)
 {
   if (window_end == 0U) {
     return true;
@@ -240,16 +240,15 @@ bool is_following_lane(
     const auto & pose = trajectory.getPoses().at(i);
     const double lateral_distance =
       autoware::experimental::lanelet2_utils::get_lateral_distance_to_centerline(chain.shape, pose);
-    if (std::abs(lateral_distance) > params.max_lateral_deviation) {
-      return false;
-    }
-
     const lanelet::BasicPoint3d position(pose.position.x, pose.position.y, pose.position.z);
     const double centerline_angle =
       autoware::experimental::lanelet2_utils::get_lanelet_angle(chain.shape, position);
     const double heading_deviation =
       autoware_utils_math::normalize_radian(tf2::getYaw(pose.orientation) - centerline_angle);
-    if (std::abs(heading_deviation) > params.max_heading_deviation) {
+    // Both terms are positive to the left, so a heading back to the centerline reduces the sum.
+    const double front_lateral_deviation =
+      lateral_distance + heading_deviation * vehicle_info.max_longitudinal_offset_m;
+    if (std::abs(front_lateral_deviation) > params.max_front_lateral_deviation) {
       return false;
     }
   }
@@ -358,11 +357,12 @@ visualization_msgs::msg::MarkerArray create_chain_markers(
 }
 
 bool RoadFollowingChecker::is_road_following(
-  const TrajectoryData & trajectory, const RoadFollowingParams & params) const
+  const TrajectoryData & trajectory, const VehicleInfo & vehicle_info,
+  const RoadFollowingParams & params) const
 {
   const size_t window_end = find_window_end(trajectory, params);
   return std::any_of(chains_.begin(), chains_.end(), [&](const LaneChain & chain) {
-    return is_following_lane(chain, trajectory, window_end, params);
+    return is_following_lane(chain, trajectory, window_end, vehicle_info, params);
   });
 }
 

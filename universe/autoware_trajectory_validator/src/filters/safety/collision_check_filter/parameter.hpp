@@ -387,8 +387,7 @@ struct RoadFollowingParams
 {
   EgoPriorityRule ego_priority_rule{EgoPriorityRule::TURN_SIGNAL};
   EgoFootprintMargin ego_footprint_margin{-0.1, 0.0, 0.0};
-  double max_lateral_deviation{0.5};
-  double max_heading_deviation{0.1};
+  double max_front_lateral_deviation{0.8};
   double window_distance{30.0};
   double window_time{3.0};
 
@@ -397,8 +396,7 @@ struct RoadFollowingParams
   : ego_footprint_margin{
       params.ego_footprint_margin.lateral, params.ego_footprint_margin.front,
       params.ego_footprint_margin.rear},
-    max_lateral_deviation(params.max_lateral_deviation),
-    max_heading_deviation(params.max_heading_deviation),
+    max_front_lateral_deviation(params.max_front_lateral_deviation),
     window_distance(params.window_distance),
     window_time(params.window_time)
   {

@@ -525,15 +525,10 @@ validator:
           default_value: .NAN
           description: rear margin added to the ego footprint for the road following test [m]
           read_only: false
-      max_lateral_deviation:
+      max_front_lateral_deviation:
         type: double
         default_value: .NAN
-        description: maximum distance from the base link to the lane centerline for road following [m]
-        read_only: false
-      max_heading_deviation:
-        type: double
-        default_value: .NAN
-        description: maximum angle between the ego heading and the lane centerline tangent for road following [rad]
+        description: maximum of |lateral deviation + heading deviation * base link to vehicle front| from the lane centerline for road following [m]
         read_only: false
       window_distance:
         type: double
