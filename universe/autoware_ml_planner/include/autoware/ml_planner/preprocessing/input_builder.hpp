@@ -95,7 +95,6 @@ struct FrameInputs
 struct InputBuilderParams
 {
   double traffic_light_group_msg_timeout_seconds{0.2};
-  RouteType route_type{RouteType::EgoStart};
 };
 
 struct InputBuilderOutput
