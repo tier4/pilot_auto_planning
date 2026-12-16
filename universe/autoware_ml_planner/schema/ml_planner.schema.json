@@ -236,6 +236,12 @@
               "minimum": 1,
               "description": "Maximum SQP iterations per solve"
             },
+            "max_qp_iterations": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1,
+              "description": "Maximum QP solver (HPIPM) iterations per SQP iteration. Reaching it does not fail the solve by itself (SQP continues with the inexact QP step), but a too-low value keeps SQP from converging"
+            },
             "max_solve_time_ms": {
               "type": "number",
               "default": 150.0,

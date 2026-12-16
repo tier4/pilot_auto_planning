@@ -182,6 +182,8 @@ AcadosSolverWrapper::AcadosSolverWrapper(
 
   int max_iter = std::max(params.max_sqp_iterations, 1);
   ocp_nlp_solver_opts_set(impl_->config, impl_->opts, "max_iter", &max_iter);
+  int qp_iter_max = std::max(params.max_qp_iterations, 1);
+  ocp_nlp_solver_opts_set(impl_->config, impl_->opts, "qp_iter_max", &qp_iter_max);
 
   // Time budget: 0 disables it. MAX_CALL predicts the next SQP iteration to take as long as
   // the slowest one so far in the same solve.
