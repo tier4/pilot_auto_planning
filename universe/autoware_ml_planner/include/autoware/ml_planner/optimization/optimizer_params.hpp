@@ -75,7 +75,8 @@ struct TrajectoryOptimizationParams
 
   int max_sqp_iterations{50};
   /// Maximum QP solver (HPIPM) iterations per SQP iteration. Reaching it does not fail the solve by
-  /// itself (SQP continues with the inexact QP step), but a too-low value keeps SQP from converging.
+  /// itself (SQP continues with the inexact QP step), but a too-low value keeps SQP from
+  /// converging.
   int max_qp_iterations{50};
   /// Wall-time budget per solve [ms]; 0 disables it (the node parameter defaults to 150). acados
   /// stops before an SQP iteration that, judging by the slowest iteration so far in this solve,
