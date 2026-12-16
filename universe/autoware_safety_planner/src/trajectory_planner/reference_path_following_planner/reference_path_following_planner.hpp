@@ -15,10 +15,14 @@
 #ifndef TRAJECTORY_PLANNER__REFERENCE_PATH_FOLLOWING_PLANNER__REFERENCE_PATH_FOLLOWING_PLANNER_HPP_
 #define TRAJECTORY_PLANNER__REFERENCE_PATH_FOLLOWING_PLANNER__REFERENCE_PATH_FOLLOWING_PLANNER_HPP_
 
+#include "../../utils/reference_path_smoother.hpp"
 #include "../../utils/turn_indicator_decider.hpp"
 #include "../frenet_sampling_based_planner/constraints_compiler.hpp"
 #include "../trajectory_planner_interface.hpp"
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -27,6 +31,39 @@
 
 namespace autoware::safety_planner::experimental
 {
+
+//! The attempts of the lateral optimization, in the order they are tried. The values are
+//! published as they are: new ones are appended only
+enum class LateralAttempt : std::int32_t {
+  STEERABLE = 0,
+  RELAXED_CURVATURE = 1,
+  END_FREE = 2,
+  NO_STEER_CONTINUITY = 3,
+  FAILED = 4,          //!< as the adopted one: every attempt failed
+  SHORT_STRAIGHT = 5,  //!< as the adopted one: too few samples for the QP, continued straight
+};
+
+constexpr std::size_t NUM_LATERAL_ATTEMPTS = 4;  //!< STEERABLE to NO_STEER_CONTINUITY
+
+//! How each attempt of the lateral optimization ended and which one was adopted
+struct LateralOptimizationReport
+{
+  struct Attempt
+  {
+    bool tried{false};
+    LateralOptimizationDiagnostics diagnostics;
+  };
+  LateralAttempt adopted{LateralAttempt::FAILED};
+  std::array<Attempt, NUM_LATERAL_ATTEMPTS> attempts{};
+};
+
+//! The entry of TrajectoryPlannerDebug::solver_statuses the report goes out in
+constexpr const char * LATERAL_STATUS_NAME = "lateral_optimization/status";
+
+//! The report laid out as published: the adopted LateralAttempt, then per attempt (STEERABLE to
+//! NO_STEER_CONTINUITY) the pair of its LateralOptimizationStatus (-1: not tried) and its OSQP
+//! status code (0: OSQP not run)
+std::vector<std::int32_t> to_status_array(const LateralOptimizationReport & report);
 
 class ReferencePathFollowingPlanner : public TrajectoryPlannerInterface
 {
