@@ -14,6 +14,8 @@
 
 #include "autoware/ml_planner/utils/utils.hpp"
 
+#include <ament_index_cpp/get_package_share_directory.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -26,6 +28,12 @@
 
 namespace autoware::ml_planner::utils
 {
+std::filesystem::path scene_config_path()
+{
+  return std::filesystem::path{
+           ament_index_cpp::get_package_share_directory("diffusion_planner_adapter")} /
+         "config/online.yaml";
+}
 
 namespace
 {
@@ -47,6 +55,16 @@ Eigen::Matrix3d quaternion_to_matrix(const geometry_msgs::msg::Quaternion & q_ms
   return Eigen::Quaterniond(q_msg.w, q_msg.x, q_msg.y, q_msg.z).toRotationMatrix();
 }
 }  // namespace
+
+std::vector<lanelet::Id> preferred_lane_ids(const autoware_planning_msgs::msg::LaneletRoute & route)
+{
+  std::vector<lanelet::Id> ids;
+  ids.reserve(route.segments.size());
+  for (const auto & segment : route.segments) {
+    ids.push_back(segment.preferred_primitive.id);
+  }
+  return ids;
+}
 
 bool check_input_map(const std::unordered_map<std::string, xt::xarray<float>> & input_map)
 {

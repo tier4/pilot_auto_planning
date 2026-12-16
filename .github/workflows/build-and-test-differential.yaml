@@ -133,6 +133,8 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y libcufft-dev-13-0
           mkdir -p cuda_dependency_ws
           vcs import --recursive cuda_dependency_ws < build_depends_cuda.repos
+          # DP2's offline workspace is separate from the native inference dependency.
+          touch cuda_dependency_ws/vendor/DiffusionPlanner2/ros2_ws/COLCON_IGNORE
           # pilot_auto_common already provides autoware_cuda_dependency_meta.
           rm -rf cuda_dependency_ws/autoware/autoware_cuda/autoware_cuda_dependency_meta
         shell: bash
