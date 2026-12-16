@@ -18,16 +18,23 @@ It is implemented as a ROS 2 component node, making it easy to integrate into Au
 
 ## How to use
 
-### (1) Prerequisites
+### (1) Build the planner and install the model
 
-Make sure that `model.base_model_directory` in `planning/autoware_ml_planner/config/ml_planner.param.yaml` points to the correct model version. The ONNX file is resolved as `base_model_directory / onnx_model_filename`. ml_planner does not ship an args JSON.
+Use an Autoware workspace with CUDA and TensorRT. From the workspace root, set
+`planning` to the path to this repository inside `src`, then import and build the pinned dependencies.
 
 ```bash
-$ ls ~/autoware_data/ml_models/ml_planner/v6.0/
-metadata.json ml_planner.onnx
+planning=src/pilot_auto_planning
+vcs import src < "$planning/build_depends_cuda.repos"
+colcon build --base-paths src --packages-up-to autoware_ml_planner --cmake-args -DCMAKE_BUILD_TYPE=Release
+source install/setup.bash
 ```
 
-This can be downloaded by following [Download artifacts](https://github.com/autowarefoundation/autoware/blob/main/ansible/roles/artifacts/README.md#download-artifacts).
+The CUDA manifest pins the released T4Scene v1.0.0 SDK and the upstream DiffusionPlanner2 revision containing the shared adapter. Colcon discovers DiffusionPlanner2’s native adapter as a workspace dependency. Its Python binding is off by default.
+
+Install the major-version-7 model and matching `metadata.json` in the directory
+selected by `model.base_model_directory`. The default ONNX filename is
+`ml_planner_sampler.onnx`. See the [model metadata requirements](#onnx-model-and-versioning).
 
 ### (2) Launch the planning simulator
 
@@ -120,6 +127,16 @@ Parameters can be set via YAML (see `config/ml_planner.param.yaml`).
 | `~/input/turn_indicators` | autoware_vehicle_msgs/msg/TurnIndicatorsReport      | Turn indicator information                                                                                             |
 | `~/input/steering_status` | autoware_vehicle_msgs/msg/SteeringReport            | Measured steering angle (ego history preprocessing and trajectory optimization; major version 6 models do not read it) |
 
+### Online sampling
+
+The node polls its ROS subscriptions at each planning tick and anchors the T4Scene window to the latest accepted odometry. The adapter's `config/online.yaml` profile resamples the polled history and current sample at 100 ms intervals. Periodic inputs keep the first accepted payload at each measurement stamp, except traffic-light reports, which are selected by group.
+
+The T4Scene online profile selects each group's latest eligible report up to and including 300 ms old. The model input and the debug signal read the same sampled Scene. Remove any node-level traffic-light timeout override from existing launch files.
+
+The most recently polled route stays active, even when its header stamp is older than the previous route. Planning skips a tick if no eligible tracking, steering or turn indicator observation supports the current row. The original acceleration sample still goes directly to the trajectory optimizer.
+
+Use a fresh planner instance when seeking backward or restarting bag playback with simulated time.
+
 ## Services
 
 | Service           | Type                 | Description                                                                                                                                                                                                                                                  |
@@ -163,7 +180,7 @@ A `metadata.json` must be placed in the same directory as the ONNX model:
 
 ```json
 {
-  "major_version": 6,
+  "major_version": 7,
   "onnx_sha256": "<sha256sum of the ONNX model>"
 }
 ```
@@ -183,8 +200,8 @@ The route is given as `route_waypoints` (1 x 25 x 4): x, y, cos, sin of the rout
 
 `route_type` selects where the first route waypoint lies, and must match the value the model was trained with:
 
-- `ego_start` (default): at the ego's projection on the route.
-- `segment_start`: at the start of the route lane segment the ego is on (a lanelet piece of at most 40 m). While the selected segments stay the same, the waypoints do not depend on the ego position.
+- `segment_start` (default) starts at the beginning of the current route lane segment, a lanelet piece of at most 40 m. This matches the DP2 H5 exporter default.
+- `ego_start` starts at the ego's projection on the route. Select it for models trained with that setting.
 
 - **Major version**
   Incremented when there are changes in the model **inputs/outputs or architecture**.
@@ -194,8 +211,6 @@ The route is given as `route_waypoints` (1 x 25 x 4): x, y, cos, sin of the rout
 - **Minor version**
   Incremented when **only the weight files are updated**.
   As long as the major version matches, the node remains compatible, and the new model can be used directly.
-
-To download the latest model, follow [Download artifacts](https://github.com/autowarefoundation/autoware/blob/main/ansible/roles/artifacts/README.md#download-artifacts).
 
 ### Model Version History
 

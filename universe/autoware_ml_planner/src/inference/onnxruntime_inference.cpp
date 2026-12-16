@@ -93,7 +93,7 @@ std::vector<int64_t> input_shape(const std::string & name, const size_t size)
 }
 
 std::unordered_map<std::string, std::vector<float>> make_inputs(
-  const preprocess::TensorMap & input_data_map)
+  const ::diffusion_planner::adapter::TensorMap & input_data_map)
 {
   static const std::vector<std::string> names = {
     "initial_noise",
@@ -185,7 +185,8 @@ OnnxruntimeSingleStepInference::OnnxruntimeSingleStepInference(
 {
 }
 
-InferenceResult OnnxruntimeSingleStepInference::infer(const preprocess::TensorMap & input_data_map)
+InferenceResult OnnxruntimeSingleStepInference::infer(
+  const ::diffusion_planner::adapter::TensorMap & input_data_map)
 {
   const auto start = std::chrono::steady_clock::now();
   try {
