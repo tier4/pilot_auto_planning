@@ -612,15 +612,25 @@ ProcessingResult TrajectoryMppiOptimizer::process(
       const auto start = std::chrono::steady_clock::now();
       const auto & cloud = *data.obstacle_pointcloud;
       stats.raw = static_cast<std::size_t>(cloud.width) * cloud.height;
-      const double stamp_s = cloud.header.stamp.sec + cloud.header.stamp.nanosec * 1e-9;
-      stats.age_ms = (now().seconds() - stamp_s) * 1000;
+      const auto & stamp = cloud.header.stamp;
+      const bool unstamped = stamp.sec == 0 && stamp.nanosec == 0;
+      stats.age_ms = 0.0;
+      if (!unstamped) {
+        const auto age = now() - rclcpp::Time(stamp, get_clock()->get_clock_type());
+        stats.age_ms = age.nanoseconds() * 1e-6;
+      }
       if (
         params_.vegetation_max_cloud_age_s > 0 &&
-        stats.age_ms > 1000 * params_.vegetation_max_cloud_age_s) {
+        (unstamped || stats.age_ms > 1000 * params_.vegetation_max_cloud_age_s)) {
         stats.status = "stale";
-        RCLCPP_WARN_THROTTLE(
-          get_logger(), *get_clock(), 5000, "MPPI vegetation cloud is stale (%.1f ms)",
-          stats.age_ms);
+        if (unstamped) {
+          RCLCPP_WARN_THROTTLE(
+            get_logger(), *get_clock(), 5000, "MPPI vegetation cloud has no timestamp");
+        } else {
+          RCLCPP_WARN_THROTTLE(
+            get_logger(), *get_clock(), 5000, "MPPI vegetation cloud is stale (%.1f ms)",
+            stats.age_ms);
+        }
       } else if (!detail::supportedVegetationLayout(cloud)) {
         stats.status = "unsupported_layout";
         RCLCPP_WARN_THROTTLE(

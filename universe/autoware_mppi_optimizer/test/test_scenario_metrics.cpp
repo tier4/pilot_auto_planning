@@ -67,7 +67,7 @@ vegetation:
   Metrics metrics;
   metrics.observe(scene, v, scene.initial, 0, 0, 0, 0, 5);
   EXPECT_DOUBLE_EQ(metrics.actual.objects.at("vegetation"), 1);
-  metrics.reference.horizon(scene, v, scene.reference(Path(scene.geometry), 0, 0), 0);
+  metrics.reference.horizon(scene, v, scene.reference(Path(scene.geometry), scene.initial.pose, 0), 0);
   EXPECT_DOUBLE_EQ(metrics.reference.clearance, 0);
   auto rotated = scene.initial;
   rotated.pose.yaw = M_PI / 2;

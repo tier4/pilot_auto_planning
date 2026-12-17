@@ -84,14 +84,13 @@ __host__ __device__ inline float projection(const Node & n, float x, float y, fl
   return fmaxf(0.0F, fmaxf(lo, -hi));
 }
 
-// A zero search radius requests contact only. Otherwise return the signed
-// Euclidean footprint distance clipped at the soft barrier's outer edge.
+// Signed distance is capped at max_distance. A zero cap still measures penetration.
 __host__ __device__ inline Result query(
   const Node * nodes, int count, float x, float y, float yaw, float offset, float half_length,
-  float half_width, float margin, float radius)
+  float half_width, float margin, float max_distance, bool compute_distance, bool check_collision)
 {
-  Result result{radius, false};
-  if (!count) return result;
+  Result result{max_distance, false};
+  if (!count || (!compute_distance && !check_collision)) return result;
   const float c = cosf(yaw), s = sinf(yaw);
   x += offset * c;
   y += offset * s;
@@ -105,30 +104,30 @@ __host__ __device__ inline Result query(
     const float distance = fminf(dx, dy) > 0 ? sqrtf(dx * dx + dy * dy) : fmaxf(dx, dy);
     return Result{distance, u <= half_length + margin && v <= half_width + margin};
   };
-  if (radius > 0 && count > 1) {
+  if (compute_distance && count > 1) {
     const auto root = evaluate(0);
-    if (!root.collision && root.distance >= radius) return result;
+    if ((!check_collision || !root.collision) && root.distance >= max_distance) return result;
     int leaf = 0;
     while (nodes[leaf].skip != leaf + 1) {
       const int left = leaf + 1, right = nodes[left].skip;
       leaf = evaluate(left).distance <= evaluate(right).distance ? left : right;
     }
     const auto seed = evaluate(leaf);
-    result.distance = fminf(radius, seed.distance);
-    result.collision = seed.collision;
+    result.distance = fminf(max_distance, seed.distance);
+    result.collision = check_collision && seed.collision;
   }
   for (int i = 0; i < count;) {
     const auto bound = evaluate(i);
     const int skip = nodes[i].skip;
     if (
-      (!bound.collision || result.collision) &&
-      (radius == 0 || bound.distance >= result.distance)) {
+      (!check_collision || !bound.collision || result.collision) &&
+      (!compute_distance || bound.distance >= result.distance)) {
       i = skip;
       continue;
     }
     if (++i != skip) continue;
-    result.collision |= bound.collision;
-    if (radius == 0) return result;
+    result.collision |= check_collision && bound.collision;
+    if (!compute_distance && result.collision) return result;
     result.distance = fminf(result.distance, bound.distance);
   }
   return result;

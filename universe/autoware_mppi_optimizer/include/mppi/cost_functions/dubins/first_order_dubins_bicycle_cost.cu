@@ -1470,7 +1470,7 @@ __host__ bool FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, 
 template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
 __host__ __device__ mppi::vegetation::Result FirstOrderDubinsBicycleCostImpl<
   CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::vegetationQuery(
-    float x, float y, float yaw, float radius) const
+    float x, float y, float yaw, float max_distance, bool compute_distance, bool check_collision) const
 {
 #ifdef __CUDA_ARCH__
   const auto * nodes = runtimeData().vegetation_index_;
@@ -1481,7 +1481,8 @@ __host__ __device__ mppi::vegetation::Result FirstOrderDubinsBicycleCostImpl<
 #endif
   const auto & p = this->params_;
   return mppi::vegetation::query(nodes, count, x, y, yaw, p.ego_axle_to_box_center,
-    p.ego_length * 0.5F, p.ego_width * 0.5F, p.vegetation_collision_margin, radius);
+    p.ego_length * 0.5F, p.ego_width * 0.5F, p.vegetation_collision_margin, max_distance,
+    compute_distance, check_collision);
 }
 
 template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
@@ -1489,7 +1490,7 @@ __host__ __device__ bool FirstOrderDubinsBicycleCostImpl<
   CLASS_T, NUM_TIMESTEPS, PARAMS_T,
   DYN_PARAMS_T>::egoIntersectsVegetation(const float x, const float y, const float yaw) const
 {
-  return vegetationQuery(x, y, yaw, 0.0F).collision;
+  return vegetationQuery(x, y, yaw, 0.0F, false, true).collision;
 }
 
 template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
@@ -1835,11 +1836,13 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
   if (check_safety || weight != 0.0F) {
     const float radius = weight == 0.0F ? 0.0F :
       this->params_.vegetation_collision_margin + this->params_.vegetation_safe_margin;
-    const auto vegetation = vegetationQuery(x, y, yaw, radius);
+    const auto vegetation = vegetationQuery(x, y, yaw, radius, weight != 0.0F, check_safety);
     obstacle_cost += computeSmoothBarrierCost(vegetation.distance, radius, weight);
-    const bool collision = vegetation.collision;
-    if (safety_violation != nullptr) *safety_violation = *safety_violation || collision;
-    markSafetyViolation(rollout_status, collision, 2, timestep);
+    if (check_safety) {
+      const bool collision = vegetation.collision;
+      if (safety_violation != nullptr) *safety_violation = *safety_violation || collision;
+      markSafetyViolation(rollout_status, collision, 2, timestep);
+    }
   }
   road_border_cost = 0.0F;
   if (this->params_.road_border_barrier_weight != 0.0F || check_safety) {

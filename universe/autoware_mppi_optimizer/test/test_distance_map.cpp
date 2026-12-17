@@ -195,7 +195,7 @@ __global__ void sampleVegetationQueries(
 {
   const int i = threadIdx.x;
   const auto p = poses[i];
-  results[i] = cost->vegetationQuery(p.x, p.y, p.z, 0.6F);
+  results[i] = cost->vegetationQuery(p.x, p.y, p.z, 0.6F, true, true);
 }
 
 __global__ void sampleVegetationCollisionKernel(
@@ -221,6 +221,31 @@ struct GradualSafetySample
   bool unsafe;
   int status;
 };
+
+struct VegetationCostSample
+{
+  mppi::vegetation::Result vegetation;
+  float obstacle;
+  bool unsafe;
+};
+
+__host__ __device__ VegetationCostSample sampleVegetationCost(
+  const TestCost * cost, bool check_safety)
+{
+  VegetationCostSample sample{};
+  sample.vegetation = cost->vegetationQuery(0, 0, 0, 0.0F, true, check_safety);
+  float drivable, road;
+  // Passing neither safety output disables safety checks.
+  cost->computeGradualCrashCosts(
+    0, 0, 0, 0, drivable, sample.obstacle, road, check_safety ? &sample.unsafe : nullptr);
+  return sample;
+}
+
+__global__ void sampleVegetationCostKernel(
+  const TestCost * cost, bool check_safety, VegetationCostSample * output)
+{
+  *output = sampleVegetationCost(cost, check_safety);
+}
 
 __global__ void sampleGradualSafetyKernel(
   const TestCost * cost, float x, float y, int mode, GradualSafetySample * result)
@@ -1135,7 +1160,7 @@ TEST_F(DistanceMapGpuTest, VegetationIndexMatchesExhaustiveRotatedFootprints)
       nearest = std::min(
         nearest, std::hypot(std::max(0., u), std::max(0., v)) + std::min(0., std::max(u, v)));
     }
-    const auto cpu = cost_->vegetationQuery(pose.x, pose.y, pose.z, 0.6F);
+    const auto cpu = cost_->vegetationQuery(pose.x, pose.y, pose.z, 0.6F, true, true);
     EXPECT_EQ(cost_->egoIntersectsVegetation(pose.x, pose.y, pose.z), collision);
     for (auto query : {cpu, gpu[i]}) {
       EXPECT_EQ(query.collision, collision);
@@ -1174,6 +1199,33 @@ TEST_F(DistanceMapGpuTest, VegetationSoftCostAndCollisionAreIndependent)
   }
   // The inflated box includes corners beyond the Euclidean collision distance.
   EXPECT_TRUE(sampleVegetationCollision(*cost_, 3.75F, 0.75F, stream()));
+}
+
+TEST_F(DistanceMapGpuTest, VegetationPenetrationCostsWithoutSafetyChecks)
+{
+  auto params = distanceOnlyParams();
+  params.ego_length = params.ego_width = 1.0F;
+  params.ego_axle_to_box_center = 0.0F;
+  params.vegetation_collision_margin = params.vegetation_safe_margin = 0.0F;
+  params.vegetation_barrier_weight = 400.0F;
+  cost_->setParams(params);
+  cost_->setVegetationPoints({{-0.25, 0}, {0, 0}});
+  ASSERT_TRUE(cost_->egoIntersectsVegetation(0, 0, 0));
+  DeviceBuffer<VegetationCostSample> buffer(1);
+  for (bool check_safety : {false, true}) {
+    const auto cpu = sampleVegetationCost(cost_.get(), check_safety);
+    sampleVegetationCostKernel<<<1, 1, 0, stream()>>>(cost_->cost_d_, check_safety, buffer.get());
+    CUDA_CHECK(cudaGetLastError());
+    VegetationCostSample gpu{};
+    buffer.copyToHost(&gpu, stream());
+    CUDA_CHECK(cudaStreamSynchronize(stream()));
+    for (const auto & sample : {cpu, gpu}) {
+      EXPECT_FLOAT_EQ(sample.vegetation.distance, -0.5F);
+      EXPECT_EQ(sample.vegetation.collision, check_safety);
+      EXPECT_FLOAT_EQ(sample.obstacle, 100.0F);
+      EXPECT_EQ(sample.unsafe, check_safety);
+    }
+  }
 }
 
 TEST_F(DistanceMapGpuTest, ZeroSoftWeightsPreserveEnvironmentalSafety)

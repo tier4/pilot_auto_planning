@@ -288,7 +288,7 @@ void check_pose(
     result.vegetation = mppi::vegetation::query(
       vegetation.data(), static_cast<int>(vegetation.size()), pose.x, pose.y, pose.yaw,
       vehicle.ego_axle_to_box_center, vehicle.ego_length * 0.5F, vehicle.ego_width * 0.5F,
-      vegetation_margin, 0.0F).collision;
+      vegetation_margin, 0.0F, false, true).collision;
   }
   if (conditions.dynamic_object && !result.dynamic_object) {
     result.dynamic_object =
@@ -402,7 +402,10 @@ InputCollisionResult checkInputTrajectoryCollisions(
     segments.x0.empty() && objects.empty() && local_vegetation.empty() && dynamic_objects.empty()) {
     return result;
   }
-  const auto vegetation = mppi::vegetation::build(std::move(local_vegetation));
+  std::vector<mppi::vegetation::Node> vegetation;
+  if (conditions.static_object && !local_vegetation.empty()) {
+    vegetation = mppi::vegetation::build(std::move(local_vegetation));
+  }
   const std::size_t count =
     std::min(trajectory.points.size(), static_cast<std::size_t>(detail::kMppiHorizon));
   const double horizon_s = dynamic_obstacle_horizon_s > 0.0F
@@ -418,10 +421,17 @@ InputCollisionResult checkInputTrajectoryCollisions(
       static_obstacle_margin, dynamic_obstacle_margin, road_border_margin, vegetation_margin,
       active, result);
   };
-  check(previous, previous_time);
+  const bool dynamic_only =
+    conditions.dynamic_object && !conditions.road_border && !conditions.static_object;
+  if (!dynamic_only || previous_time <= horizon_s) check(previous, previous_time);
   for (std::size_t index = 1U; index < count && !result.triggered(); ++index) {
     const auto next = to_pose2d(trajectory.points[index].pose, frame);
     const double next_time = trajectory_time_s(trajectory, index);
+    if (dynamic_only && previous_time > horizon_s && next_time > horizon_s) {
+      previous = next;
+      previous_time = next_time;
+      continue;
+    }
     const auto steps = interpolation_steps(previous, next, vehicle);
     const float yaw_change = std::remainder(next.yaw - previous.yaw, kTwoPi);
     for (std::size_t step = 1U; step <= steps && !result.triggered(); ++step) {

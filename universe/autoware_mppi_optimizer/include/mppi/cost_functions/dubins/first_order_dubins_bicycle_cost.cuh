@@ -579,7 +579,8 @@ public:
     float x, float y, float yaw, float timestep) const;
 
   __host__ __device__ bool egoIntersectsVegetation(float x, float y, float yaw) const;
-  __host__ __device__ mppi::vegetation::Result vegetationQuery(float x, float y, float yaw, float radius) const;
+  __host__ __device__ mppi::vegetation::Result vegetationQuery(
+    float x, float y, float yaw, float max_distance, bool compute_distance, bool check_collision) const;
 
   /**
    * Signed clearance from the ego's four-circle spine approximation to the closest obstacle.
