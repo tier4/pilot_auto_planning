@@ -226,14 +226,14 @@ tl::expected<void, std::string> RoadFollowingChecker::update(
     return tl::make_unexpected("the routing graph is missing");
   }
 
-  const auto chains = build_lanelet_chains(*route, *lanelet_map, routing_graph);
-  if (!chains) {
-    return tl::make_unexpected(chains.error());
+  const auto lanelet_chains = build_lanelet_chains(*route, *lanelet_map, routing_graph);
+  if (!lanelet_chains) {
+    return tl::make_unexpected(lanelet_chains.error());
   }
 
   std::vector<LaneChain> lane_chains;
-  lane_chains.reserve(chains->size());
-  for (const auto & chain : *chains) {
+  lane_chains.reserve(lanelet_chains->size());
+  for (const auto & chain : *lanelet_chains) {
     auto lane_chain = build_lane_chain(chain);
     if (!lane_chain) {
       return tl::make_unexpected(lane_chain.error());

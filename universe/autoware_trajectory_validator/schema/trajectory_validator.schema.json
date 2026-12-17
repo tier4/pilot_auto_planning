@@ -414,7 +414,26 @@
                   "default": "turn_signal"
                 },
                 "ego_footprint_margin": {
-                  "$ref": "#/definitions/ego_footprint_margin"
+                  "type": "object",
+                  "properties": {
+                    "lateral": {
+                      "type": "number",
+                      "description": "Lateral margin added to both sides of the ego footprint for the road following test. A negative value shrinks the footprint [m].",
+                      "default": -0.1
+                    },
+                    "front": {
+                      "type": "number",
+                      "description": "Front margin added to the ego footprint for the road following test [m].",
+                      "default": 0.0
+                    },
+                    "rear": {
+                      "type": "number",
+                      "description": "Rear margin added to the ego footprint for the road following test [m].",
+                      "default": 0.0
+                    }
+                  },
+                  "required": [],
+                  "additionalProperties": false
                 },
                 "max_lateral_deviation": {
                   "type": "number",
