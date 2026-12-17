@@ -25,6 +25,8 @@
   <arg name="input_external_velocity_limit_mps" default="/planning/scenario_planning/max_velocity_default"/>
   <arg name="output_candidate_trajectories" default="~/output/candidate_trajectories"/>
 
+  <include file="$(find-pkg-share autoware_agnocast_wrapper)/launch/agnocast_env.launch.xml"/>
+
   <node pkg="autoware_safety_planner" exec="autoware_safety_planner_node" name="safety_planner_node" output="both">
     <param from="$(var safety_planner_param_path)" allow_substs="true"/>
     <param from="$(var safety_planner_vehicle_kinematics_param_path)" allow_substs="true"/>
@@ -44,5 +46,6 @@
     <remap from="~/input/pointcloud" to="$(var input_pointcloud)"/>
     <remap from="~/input/external_velocity_limit_mps" to="$(var input_external_velocity_limit_mps)"/>
     <remap from="~/output/candidate_trajectories" to="$(var output_candidate_trajectories)"/>
+    <env name="LD_PRELOAD" value="$(var ld_preload_value)"/>
   </node>
 </launch>

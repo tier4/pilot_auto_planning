@@ -20,6 +20,8 @@
 #include "safety_planner.hpp"
 #include "type_alias.hpp"
 
+#include <autoware/agnocast_wrapper/node.hpp>
+#include <autoware/agnocast_wrapper/polling_subscriber.hpp>
 #include <autoware/planning_factor_interface/planning_factor_interface.hpp>
 #include <autoware_safety_planner/safety_planner_parameters.hpp>
 #include <autoware_utils/ros/polling_subscriber.hpp>
@@ -40,8 +42,11 @@
 namespace autoware::safety_planner
 {
 
-class SafetyPlannerNode : public rclcpp::Node
+class SafetyPlannerNode : public autoware::agnocast_wrapper::Node
 {
+  using PlanningFactorInterface =
+    autoware::planning_factor_interface::PlanningFactorInterfaceT<autoware::agnocast_wrapper::Node>;
+
 public:
   explicit SafetyPlannerNode(const rclcpp::NodeOptions & options);
 
@@ -71,7 +76,7 @@ private:
   InputData take_data();
   void on_timer();
 
-  rclcpp::TimerBase::SharedPtr timer_;
+  AUTOWARE_TIMER_PTR timer_;
   std::shared_ptr<::safety_planner::ParamListener> param_listener_;
   const UUID normal_generator_uuid_;
   const UUID cautious_generator_uuid_;
@@ -80,6 +85,91 @@ private:
   safety_planner::Params params_;
 
   std::unique_ptr<SafetyPlanner> planner_;
+
+private:
+  /**
+   ***********************************************************
+   * @defgroup Interface
+   * @{
+   */
+  autoware::agnocast_wrapper::polling::PollingSubscriber<
+    LaneletRoute, autoware_utils::polling_policy::Newest>::SharedPtr route_subscriber_ =
+    autoware::agnocast_wrapper::polling::create_polling_subscriber<
+      LaneletRoute, autoware_utils::polling_policy::Newest>(
+      this, "~/input/route", rclcpp::QoS{1}.transient_local());
+  LaneletRoute::ConstSharedPtr route_ptr_;
+
+  autoware::agnocast_wrapper::polling::PollingSubscriber<
+    LaneletMapBin, autoware_utils::polling_policy::Newest>::SharedPtr vector_map_subscriber_ =
+    autoware::agnocast_wrapper::polling::create_polling_subscriber<
+      LaneletMapBin, autoware_utils::polling_policy::Newest>(
+      this, "~/input/vector_map", rclcpp::QoS{1}.transient_local());
+  LaneletMapBin::ConstSharedPtr lanelet_map_bin_ptr_;
+
+  autoware::agnocast_wrapper::polling::PollingSubscriber<Odometry>::SharedPtr odometry_subscriber_ =
+    autoware::agnocast_wrapper::polling::create_polling_subscriber<Odometry>(
+      this, "~/input/odometry");
+  Odometry::ConstSharedPtr odometry_ptr_;
+
+  autoware::agnocast_wrapper::polling::PollingSubscriber<AccelWithCovarianceStamped>::SharedPtr
+    acceleration_subscriber_ =
+      autoware::agnocast_wrapper::polling::create_polling_subscriber<AccelWithCovarianceStamped>(
+        this, "~/input/acceleration");
+  AccelWithCovarianceStamped::ConstSharedPtr acceleration_ptr_;
+
+  autoware::agnocast_wrapper::polling::PollingSubscriber<PredictedObjects>::SharedPtr
+    objects_subscriber_ =
+      autoware::agnocast_wrapper::polling::create_polling_subscriber<PredictedObjects>(
+        this, "~/input/objects");
+  PredictedObjects::ConstSharedPtr predicted_objects_ptr_;
+
+  autoware::agnocast_wrapper::polling::PollingSubscriber<SteeringReport>::SharedPtr
+    steering_subscriber_ =
+      autoware::agnocast_wrapper::polling::create_polling_subscriber<SteeringReport>(
+        this, "~/input/steering");
+  SteeringReport::ConstSharedPtr steering_ptr_;
+
+  autoware::agnocast_wrapper::polling::PollingSubscriber<PointCloud2>::SharedPtr
+    pointcloud_subscriber_ =
+      autoware::agnocast_wrapper::polling::create_polling_subscriber<PointCloud2>(
+        this, "~/input/pointcloud", autoware_utils::single_depth_sensor_qos());
+  PointCloud2::ConstSharedPtr obstacle_pointcloud_ptr_;
+
+  //! Latched by the publisher (the API adaptor, rviz), so the QoS has to be transient_local to get
+  //! the limit that was set before this node came up
+  autoware::agnocast_wrapper::polling::PollingSubscriber<VelocityLimit>::SharedPtr
+    external_velocity_limit_subscriber_ =
+      autoware::agnocast_wrapper::polling::create_polling_subscriber<VelocityLimit>(
+        this, "~/input/external_velocity_limit_mps", rclcpp::QoS{1}.transient_local());
+  VelocityLimit::ConstSharedPtr external_velocity_limit_ptr_;
+
+  AUTOWARE_PUBLISHER_PTR(autoware_utils_debug::ProcessingTimeDetail)
+  debug_processing_time_detail_pub_;
+  AUTOWARE_PUBLISHER_PTR(Trajectory) pub_debug_normal_trajectory_;
+  AUTOWARE_PUBLISHER_PTR(Trajectory) pub_debug_cautious_trajectory_;
+  AUTOWARE_PUBLISHER_PTR(MarkerArray) pub_debug_marker_;
+  AUTOWARE_PUBLISHER_PTR(MarkerArray) pub_debug_normal_constraints_marker_;
+  AUTOWARE_PUBLISHER_PTR(MarkerArray) pub_debug_cautious_constraints_marker_;
+  AUTOWARE_PUBLISHER_PTR(CandidateTrajectories) pub_candidate_trajectories_;
+
+  std::unique_ptr<PlanningFactorInterface> normal_planning_factor_interface_;
+  std::unique_ptr<PlanningFactorInterface> cautious_planning_factor_interface_;
+
+  //! Both sides go out in one CandidateTrajectories, each under its own generator_id
+  void publish_trajectories(const SafetyPlannerResult & result) const;
+  void publish_debug_markers(const SafetyPlannerResult::Debug & debug) const;
+  void publish_constraint_generator_debug_markers(
+    const std::map<std::string, ConstraintGeneratorOutput> & constraints) const;
+  std::map<std::string, AUTOWARE_PUBLISHER_PTR(MarkerArray)> constraint_debug_marker_publishers_;
+  void publish_constraints_markers(
+    const std::map<std::string, ConstraintGeneratorOutput> & constraints) const;
+  void publish_planner_debug_trajectories(const SafetyPlannerResult::Debug & debug);
+  void publish_planner_debug_trajectories(
+    const std::string & side, const TrajectoryPlannerDebug & debug);
+  std::map<std::string, AUTOWARE_PUBLISHER_PTR(Trajectory)> planner_debug_trajectory_pubs_;
+  std::map<std::string, AUTOWARE_PUBLISHER_PTR(Int32MultiArrayStamped)> planner_debug_status_pubs_;
+
+  /** @* */
 
 private:
   /**
@@ -94,80 +184,6 @@ private:
 
   std::optional<UUID> route_uuid_of_route_manager_;
   LaneletMapBin::ConstSharedPtr map_ptr_of_route_manager_;
-
-  /** @* */
-
-private:
-  /**
-   ***********************************************************
-   * @defgroup Interface
-   * @{
-   */
-  autoware_utils::InterProcessPollingSubscriber<
-    LaneletRoute, autoware_utils::polling_policy::Newest>
-    route_subscriber_{this, "~/input/route", rclcpp::QoS{1}.transient_local()};
-  LaneletRoute::ConstSharedPtr route_ptr_;
-
-  autoware_utils::InterProcessPollingSubscriber<
-    LaneletMapBin, autoware_utils::polling_policy::Newest>
-    vector_map_subscriber_{this, "~/input/vector_map", rclcpp::QoS{1}.transient_local()};
-  LaneletMapBin::ConstSharedPtr lanelet_map_bin_ptr_;
-
-  autoware_utils::InterProcessPollingSubscriber<Odometry> odometry_subscriber_{
-    this, "~/input/odometry"};
-  Odometry::ConstSharedPtr odometry_ptr_;
-
-  autoware_utils::InterProcessPollingSubscriber<AccelWithCovarianceStamped>
-    acceleration_subscriber_{this, "~/input/acceleration"};
-  AccelWithCovarianceStamped::ConstSharedPtr acceleration_ptr_;
-
-  autoware_utils::InterProcessPollingSubscriber<PredictedObjects> objects_subscriber_{
-    this, "~/input/objects"};
-  PredictedObjects::ConstSharedPtr predicted_objects_ptr_;
-
-  autoware_utils::InterProcessPollingSubscriber<SteeringReport> steering_subscriber_{
-    this, "~/input/steering"};
-  SteeringReport::ConstSharedPtr steering_ptr_;
-
-  autoware_utils_rclcpp::InterProcessPollingSubscriber<PointCloud2> pointcloud_subscriber_{
-    this, "~/input/pointcloud", autoware_utils::single_depth_sensor_qos()};
-  PointCloud2::ConstSharedPtr obstacle_pointcloud_ptr_;
-
-  //! Latched by the publisher (the API adaptor, rviz), so the QoS has to be transient_local to get
-  //! the limit that was set before this node came up
-  autoware_utils::InterProcessPollingSubscriber<VelocityLimit> external_velocity_limit_subscriber_{
-    this, "~/input/external_velocity_limit_mps", rclcpp::QoS{1}.transient_local()};
-  VelocityLimit::ConstSharedPtr external_velocity_limit_ptr_;
-
-  rclcpp::Publisher<autoware_utils_debug::ProcessingTimeDetail>::SharedPtr
-    debug_processing_time_detail_pub_;
-  rclcpp::Publisher<Trajectory>::SharedPtr pub_debug_normal_trajectory_;
-  rclcpp::Publisher<Trajectory>::SharedPtr pub_debug_cautious_trajectory_;
-  rclcpp::Publisher<MarkerArray>::SharedPtr pub_debug_marker_;
-  rclcpp::Publisher<MarkerArray>::SharedPtr pub_debug_normal_constraints_marker_;
-  rclcpp::Publisher<MarkerArray>::SharedPtr pub_debug_cautious_constraints_marker_;
-  rclcpp::Publisher<CandidateTrajectories>::SharedPtr pub_candidate_trajectories_;
-
-  std::unique_ptr<autoware::planning_factor_interface::PlanningFactorInterface>
-    normal_planning_factor_interface_;
-  std::unique_ptr<autoware::planning_factor_interface::PlanningFactorInterface>
-    cautious_planning_factor_interface_;
-
-  //! Both sides go out in one CandidateTrajectories, each under its own generator_id
-  void publish_trajectories(const SafetyPlannerResult & result) const;
-  void publish_debug_markers(const SafetyPlannerResult::Debug & debug) const;
-  void publish_constraint_generator_debug_markers(
-    const std::map<std::string, ConstraintGeneratorOutput> & constraints) const;
-  std::map<std::string, rclcpp::Publisher<MarkerArray>::SharedPtr>
-    constraint_debug_marker_publishers_;
-  void publish_constraints_markers(
-    const std::map<std::string, ConstraintGeneratorOutput> & constraints) const;
-  void publish_planner_debug_trajectories(const SafetyPlannerResult::Debug & debug);
-  void publish_planner_debug_trajectories(
-    const std::string & side, const TrajectoryPlannerDebug & debug);
-  std::map<std::string, rclcpp::Publisher<Trajectory>::SharedPtr> planner_debug_trajectory_pubs_;
-  std::map<std::string, rclcpp::Publisher<Int32MultiArrayStamped>::SharedPtr>
-    planner_debug_status_pubs_;
 
   /** @* */
 };
