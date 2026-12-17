@@ -402,6 +402,66 @@
               },
               "required": [],
               "additionalProperties": false
+            },
+            "road_following": {
+              "type": "object",
+              "description": "Road following test that replaces the blinker test in the map based DRAC assessment.",
+              "properties": {
+                "ego_priority_rule": {
+                  "type": "string",
+                  "enum": ["road_following", "turn_signal"],
+                  "description": "Ego priority rule of the map based DRAC assessment.",
+                  "default": "turn_signal"
+                },
+                "ego_footprint_margin": {
+                  "type": "object",
+                  "properties": {
+                    "lateral": {
+                      "type": "number",
+                      "description": "Lateral margin added to both sides of the ego footprint for the road following test. A negative value shrinks the footprint [m].",
+                      "default": -0.1
+                    },
+                    "front": {
+                      "type": "number",
+                      "description": "Front margin added to the ego footprint for the road following test [m].",
+                      "default": 0.0
+                    },
+                    "rear": {
+                      "type": "number",
+                      "description": "Rear margin added to the ego footprint for the road following test [m].",
+                      "default": 0.0
+                    }
+                  },
+                  "required": [],
+                  "additionalProperties": false
+                },
+                "max_lateral_deviation": {
+                  "type": "number",
+                  "description": "Maximum distance from the base link to the lane centerline [m].",
+                  "default": 0.5,
+                  "minimum": 0.0
+                },
+                "max_heading_deviation": {
+                  "type": "number",
+                  "description": "Maximum angle between the ego heading and the lane centerline tangent [rad].",
+                  "default": 0.1,
+                  "minimum": 0.0
+                },
+                "window_distance": {
+                  "type": "number",
+                  "description": "The window covers the trajectory points up to this arc length from the first point, or up to window_time, whichever is longer [m].",
+                  "default": 30.0,
+                  "minimum": 0.0
+                },
+                "window_time": {
+                  "type": "number",
+                  "description": "The window covers the trajectory points up to this time from the first point, or up to window_distance, whichever is longer [s].",
+                  "default": 3.0,
+                  "minimum": 0.0
+                }
+              },
+              "required": [],
+              "additionalProperties": false
             }
           },
           "required": [],
