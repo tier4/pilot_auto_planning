@@ -38,7 +38,7 @@ namespace autoware::safety_planner
 {
 
 SafetyPlannerNode::SafetyPlannerNode(const rclcpp::NodeOptions & options)
-: rclcpp::Node("safety_planner_node", options),
+: autoware::agnocast_wrapper::Node("safety_planner_node", options),
   normal_generator_uuid_(autoware_utils_uuid::generate_uuid()),
   cautious_generator_uuid_(autoware_utils_uuid::generate_uuid()),
   vehicle_info_(vehicle_info_utils::VehicleInfoUtils(*this).getVehicleInfo())
@@ -59,11 +59,9 @@ SafetyPlannerNode::SafetyPlannerNode(const rclcpp::NodeOptions & options)
     this->create_publisher<MarkerArray>("~/debug/cautious/constraints", 1);
 
   normal_planning_factor_interface_ =
-    std::make_unique<autoware::planning_factor_interface::PlanningFactorInterface>(
-      this, "safety_planner_normal");
+    std::make_unique<PlanningFactorInterface>(this, "safety_planner_normal");
   cautious_planning_factor_interface_ =
-    std::make_unique<autoware::planning_factor_interface::PlanningFactorInterface>(
-      this, "safety_planner_cautious");
+    std::make_unique<PlanningFactorInterface>(this, "safety_planner_cautious");
 
   debug_processing_time_detail_pub_ =
     this->create_publisher<autoware_utils_debug::ProcessingTimeDetail>(
@@ -78,7 +76,7 @@ SafetyPlannerNode::SafetyPlannerNode(const rclcpp::NodeOptions & options)
   }
 
   const auto planning_freq = rclcpp::Rate(10.0);
-  timer_ = rclcpp::create_timer(
+  timer_ = autoware::agnocast_wrapper::create_timer(
     this, get_clock(), planning_freq.period(), std::bind(&SafetyPlannerNode::on_timer, this));
 }
 
@@ -125,7 +123,7 @@ SafetyPlannerNode::InputData SafetyPlannerNode::take_data()
   autoware_utils_debug::ScopedTimeTrack st(__func__, *time_keeper_);
   InputData input_data;
 
-  if (const auto msg = route_subscriber_.take_data()) {
+  if (const auto msg = route_subscriber_->take_data()) {
     if (!msg->segments.empty()) {
       route_ptr_ = msg;
     } else {
@@ -134,37 +132,37 @@ SafetyPlannerNode::InputData SafetyPlannerNode::take_data()
   }
   input_data.route_ptr = route_ptr_;
 
-  if (const auto msg = vector_map_subscriber_.take_data()) {
+  if (const auto msg = vector_map_subscriber_->take_data()) {
     lanelet_map_bin_ptr_ = msg;
   }
   input_data.lanelet_map_bin_ptr = lanelet_map_bin_ptr_;
 
-  if (const auto msg = odometry_subscriber_.take_data()) {
+  if (const auto msg = odometry_subscriber_->take_data()) {
     odometry_ptr_ = msg;
   }
   input_data.odometry_ptr = odometry_ptr_;
 
-  if (const auto msg = acceleration_subscriber_.take_data()) {
+  if (const auto msg = acceleration_subscriber_->take_data()) {
     acceleration_ptr_ = msg;
   }
   input_data.acceleration_ptr = acceleration_ptr_;
 
-  if (const auto msg = objects_subscriber_.take_data()) {
+  if (const auto msg = objects_subscriber_->take_data()) {
     predicted_objects_ptr_ = msg;
   }
   input_data.predicted_objects_ptr = predicted_objects_ptr_;
 
-  if (const auto msg = steering_subscriber_.take_data()) {
+  if (const auto msg = steering_subscriber_->take_data()) {
     steering_ptr_ = msg;
   }
   input_data.steering_ptr = steering_ptr_;
 
-  if (const auto msg = pointcloud_subscriber_.take_data()) {
+  if (const auto msg = pointcloud_subscriber_->take_data()) {
     obstacle_pointcloud_ptr_ = msg;
   }
   input_data.obstacle_pointcloud_ptr = obstacle_pointcloud_ptr_;
 
-  if (const auto msg = external_velocity_limit_subscriber_.take_data()) {
+  if (const auto msg = external_velocity_limit_subscriber_->take_data()) {
     external_velocity_limit_ptr_ = msg;
   }
   input_data.external_velocity_limit_ptr = external_velocity_limit_ptr_;
