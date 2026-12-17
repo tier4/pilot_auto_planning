@@ -21,6 +21,7 @@
 #include "autoware/mppi_optimizer/mppi_debug_trajectory_logger.hpp"
 #include "autoware/mppi_optimizer/tracked_objects_obstacles.hpp"
 
+#include <autoware/cuda_utils/perf_counters.hpp>
 #include <mppi/controllers/MPPI/mppi_controller.cuh>
 #include <mppi/cost_functions/dubins/first_order_dubins_bicycle_cost.cuh>
 #include <mppi/cost_functions/dubins/first_order_dubins_bicycle_cost_bridge.hpp>
@@ -911,6 +912,7 @@ struct FirstOrderDubinsMppiInterface::Impl
   SAMPLER sampler;
   FB feedback;
   std::unique_ptr<MppiWithHistoryAccess> controller;
+  autoware::cuda_utils::PerfCounters perf_counters_;
   Mppi::control_trajectory u_nom = Mppi::control_trajectory::Zero();
   Mppi::control_trajectory u_opt = Mppi::control_trajectory::Zero();
   struct AcceptedWarmStart
@@ -2325,6 +2327,8 @@ struct FirstOrderDubinsMppiInterface::Impl
   FirstOrderDubinsMppiControl runStep(
     const FirstOrderDubinsMppiControlSequencePostprocessor & control_postprocessor)
   {
+    perf_counters_.begin_frame(rclcpp::Time(diffusion_reference.header.stamp).nanoseconds());
+
     // History taps used by this cycle's Savitzky–Golay (before slideControlSequence).
     snapshotControlHistoryForLog();
 
@@ -2432,7 +2436,9 @@ struct FirstOrderDubinsMppiInterface::Impl
         obstacle_count > 0 ? obs_half_width.data() : nullptr, obstacle_count, kRefHorizon);
       cost.setVegetationPoints(vegetation_points);
       uploadBoundarySegments();
+      perf_counters_.begin_section(controller->stream_, "distance_map");
       cost.commitDataUpdate();
+      perf_counters_.end_section();
     }
     if (obstacle_costmap_enabled || static_costmap_enabled) {
       // Queued on the rollout stream before computeControl(): the async copy of the texture slice
@@ -2448,7 +2454,9 @@ struct FirstOrderDubinsMppiInterface::Impl
     controller->updateImportanceSampler(u_nom);
     // u[0] is newly issuable. Already committed inputs are represented by the plant delay
     // queues, so no prefix of the new control sequence is excluded from sampling.
+    perf_counters_.begin_section(controller->stream_, "compute_control");
     controller->computeControl(x, 0);
+    perf_counters_.end_frame();
     checkCuda("computeControl");
 
     Mppi::control_trajectory u_opt_traj = controller->getControlSeq();
@@ -2580,6 +2588,11 @@ void FirstOrderDubinsMppiInterface::initialize()
 bool FirstOrderDubinsMppiInterface::isInitialized() const
 {
   return impl_ && impl_->initialized;
+}
+
+autoware::cuda_utils::PerfCounters & FirstOrderDubinsMppiInterface::perf_counters()
+{
+  return impl_->perf_counters_;
 }
 
 namespace
