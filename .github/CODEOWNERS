@@ -25,7 +25,7 @@ universe/autoware_manual_lane_change_handler/** arjun.ram@tier4.jp
 universe/autoware_minimum_rule_based_planner/** hayate.sugahara@tier4.jp mohammad.alqudah.dev@gmail.com takayuki.murooka@tier4.jp takumi.odashima@tier4.jp yuki.takagi@tier4.jp
 universe/autoware_mission_planner_universe/** isamu.takagi@tier4.jp mamoru.sobue@tier4.jp ryohsuke.mitsudome@tier4.jp taiki.yamada@tier4.jp takamasa.horibe@tier4.jp takayuki.murooka@tier4.jp
 universe/autoware_ml_planner/** daniel.sanchez@tier4.jp go.sakayori@tier4.jp shintaro.sakoda@tier4.jp yukihiro.saito@tier4.jp yukinari.hisaki.2@tier4.jp
-universe/autoware_mppi_optimizer/** daniel.sanchez@tier4.jp
+universe/autoware_mppi_optimizer/** arjun.ram@tier4.jp maxime.clement@tier4.jp
 universe/autoware_path_optimizer/** takamasa.horibe@tier4.jp takayuki.murooka@tier4.jp
 universe/autoware_path_smoother/** arjun.ram@tier4.jp maxime.clement@tier4.jp takayuki.murooka@tier4.jp
 universe/autoware_remaining_distance_time_calculator/** ahmed.ebrahim@leodrive.ai takumi.odashima@tier4.jp
