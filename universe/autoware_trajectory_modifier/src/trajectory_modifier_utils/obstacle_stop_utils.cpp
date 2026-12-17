@@ -721,11 +721,11 @@ Polygon2d get_object_polygon(
     auto s = shape;
     s.dimensions.x += 2.0 * margin;
     s.dimensions.y += 2.0 * margin;
-    return autoware_utils::to_polygon2d(pose, s);
+    return autoware_utils::to_polygon2d_safe(pose, s);
   }
-  auto polygon = autoware_utils::to_polygon2d(pose, shape);
+  auto polygon = autoware_utils::to_polygon2d_safe(pose, shape);
   if (polygon.outer().empty()) return polygon;
-  return autoware_utils::expand_polygon(polygon, margin);
+  return autoware_utils::expand_polygon_safe(polygon, margin);
 }
 }  // namespace
 
