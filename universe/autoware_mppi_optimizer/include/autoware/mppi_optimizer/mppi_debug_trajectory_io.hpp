@@ -284,11 +284,17 @@ inline std::vector<VegetationPoint> loadMppiDebugVegetationCsv(const std::string
   // Older logs did not capture vegetation.
   if (!std::filesystem::exists(path)) return {};
   std::ifstream in(path);
+  if (!in.is_open()) throw std::runtime_error("Failed to open " + path);
   std::string line;
-  if (!std::getline(in, line) || line != "x,y")
+  auto read_line = [&]() {
+    if (!std::getline(in, line)) return false;
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    return true;
+  };
+  if (!read_line() || line != "x,y")
     throw std::runtime_error("Invalid vegetation header in " + path);
   std::vector<VegetationPoint> points;
-  while (std::getline(in, line)) {
+  while (read_line()) {
     std::istringstream row(line);
     VegetationPoint p;
     char comma, extra;

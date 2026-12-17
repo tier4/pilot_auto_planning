@@ -20,25 +20,27 @@
 #include <Eigen/Geometry>
 #include <autoware/point_types/types.hpp>
 
-#include <sensor_msgs/point_cloud2_iterator.hpp>
+#include <sensor_msgs/msg/point_cloud2.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <vector>
 
 namespace autoware::mppi_optimizer::detail
 {
-inline bool has_point_field(
+inline const sensor_msgs::msg::PointField * vegetationField(
   const sensor_msgs::msg::PointCloud2 & cloud, const std::string & name, const std::uint8_t type,
   const std::uint32_t size)
 {
-  return std::any_of(cloud.fields.begin(), cloud.fields.end(), [&](const auto & field) {
+  const auto it = std::find_if(cloud.fields.begin(), cloud.fields.end(), [&](const auto & field) {
     return field.name == name && field.datatype == type && field.count == 1U &&
            field.offset <= cloud.point_step && size <= cloud.point_step - field.offset;
   });
+  return it == cloud.fields.end() ? nullptr : &*it;
 }
 
 inline bool supportedVegetationLayout(const sensor_msgs::msg::PointCloud2 & cloud)
@@ -47,10 +49,10 @@ inline bool supportedVegetationLayout(const sensor_msgs::msg::PointCloud2 & clou
   return !cloud.is_bigendian && cloud.point_step > 0 &&
          cloud.row_step == static_cast<std::size_t>(cloud.width) * cloud.point_step &&
          cloud.data.size() == static_cast<std::size_t>(cloud.row_step) * cloud.height &&
-         has_point_field(cloud, "x", Field::FLOAT32, 4) &&
-         has_point_field(cloud, "y", Field::FLOAT32, 4) &&
-         has_point_field(cloud, "z", Field::FLOAT32, 4) &&
-         has_point_field(cloud, "class_id", Field::UINT8, 1);
+         vegetationField(cloud, "x", Field::FLOAT32, 4) &&
+         vegetationField(cloud, "y", Field::FLOAT32, 4) &&
+         vegetationField(cloud, "z", Field::FLOAT32, 4) &&
+         vegetationField(cloud, "class_id", Field::UINT8, 1);
 }
 
 inline std::vector<VegetationPoint> selectVegetationPoints(
@@ -79,44 +81,53 @@ inline std::vector<VegetationPoint> selectVegetationPoints(
     const auto & b = trajectory.points[std::min(i + 1, trajectory_count - 1)].pose.position;
     const double dx = b.x - a.x, dy = b.y - a.y;
     const double length_squared = dx * dx + dy * dy;
-    segments.push_back({a.x, a.y, dx, dy, length_squared > 0 ? 1.0 / length_squared : 0.0});
+    const double inverse_length_squared =
+      length_squared > std::numeric_limits<double>::min() ? 1.0 / length_squared : 0.0;
+    segments.push_back({a.x, a.y, dx, dy, inverse_length_squared});
     minimum_x = std::min(minimum_x, point.pose.position.x);
     maximum_x = std::max(maximum_x, point.pose.position.x);
     minimum_y = std::min(minimum_y, point.pose.position.y);
     maximum_y = std::max(maximum_y, point.pose.position.y);
   }
   const double radius_squared = corridor_radius * corridor_radius;
-  sensor_msgs::PointCloud2ConstIterator<float> x(cloud, "x");
-  sensor_msgs::PointCloud2ConstIterator<float> y(cloud, "y");
-  sensor_msgs::PointCloud2ConstIterator<float> z(cloud, "z");
-  sensor_msgs::PointCloud2ConstIterator<std::uint8_t> class_id(cloud, "class_id");
+  using Field = sensor_msgs::msg::PointField;
+  const auto * x = vegetationField(cloud, "x", Field::FLOAT32, 4);
+  const auto * y = vegetationField(cloud, "y", Field::FLOAT32, 4);
+  const auto * z = vegetationField(cloud, "z", Field::FLOAT32, 4);
+  const auto * class_id = vegetationField(cloud, "class_id", Field::UINT8, 1);
+  if (!x || !y || !z || !class_id) return result;
   const auto vegetation_class =
     static_cast<std::uint8_t>(autoware::point_types::PointCloudClassification::VEGETATION);
   result.reserve(
     std::min<std::size_t>(static_cast<std::size_t>(cloud.width) * cloud.height, 4096U));
-  for (; x != x.end(); ++x, ++y, ++z, ++class_id) {
-    if (
-      *class_id != vegetation_class || !std::isfinite(*x) || !std::isfinite(*y) ||
-      !std::isfinite(*z)) {
-      continue;
-    }
-    ++classified;
-    const Eigen::Vector3d point = cloud_to_trajectory * Eigen::Vector3d(*x, *y, *z);
-    if (
-      !point.allFinite() || point.z() < minimum_z || point.z() > maximum_z ||
-      point.x() < minimum_x - corridor_radius || point.x() > maximum_x + corridor_radius ||
-      point.y() < minimum_y - corridor_radius || point.y() > maximum_y + corridor_radius) {
-      continue;
-    }
-    // Corridor membership only needs one matching segment, including a degenerate stop.
-    for (const auto & segment : segments) {
-      const double px = point.x() - segment.x, py = point.y() - segment.y;
-      const double t =
-        std::clamp((px * segment.dx + py * segment.dy) * segment.inverse_length_squared, 0.0, 1.0);
-      const double ex = px - t * segment.dx, ey = py - t * segment.dy;
-      if (ex * ex + ey * ey <= radius_squared) {
-        result.push_back({point.x(), point.y()});
-        break;
+  for (std::size_t row = 0; row < cloud.height; ++row) {
+    const auto * data = cloud.data.data() + row * cloud.row_step;
+    for (std::size_t col = 0; col < cloud.width; ++col) {
+      const auto * bytes = data + col * cloud.point_step;
+      if (bytes[class_id->offset] != vegetation_class) continue;
+      float fx, fy, fz;
+      std::memcpy(&fx, bytes + x->offset, sizeof(fx));
+      std::memcpy(&fy, bytes + y->offset, sizeof(fy));
+      std::memcpy(&fz, bytes + z->offset, sizeof(fz));
+      if (!std::isfinite(fx) || !std::isfinite(fy) || !std::isfinite(fz)) continue;
+      ++classified;
+      const Eigen::Vector3d point = cloud_to_trajectory * Eigen::Vector3d(fx, fy, fz);
+      if (
+        !point.allFinite() || point.z() < minimum_z || point.z() > maximum_z ||
+        point.x() < minimum_x - corridor_radius || point.x() > maximum_x + corridor_radius ||
+        point.y() < minimum_y - corridor_radius || point.y() > maximum_y + corridor_radius) {
+        continue;
+      }
+      // Corridor membership only needs one matching segment, including a degenerate stop.
+      for (const auto & segment : segments) {
+        const double px = point.x() - segment.x, py = point.y() - segment.y;
+        const double t =
+          std::clamp((px * segment.dx + py * segment.dy) * segment.inverse_length_squared, 0.0, 1.0);
+        const double ex = px - t * segment.dx, ey = py - t * segment.dy;
+        if (ex * ex + ey * ey <= radius_squared) {
+          result.push_back({point.x(), point.y()});
+          break;
+        }
       }
     }
   }

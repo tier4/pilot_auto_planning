@@ -16,7 +16,11 @@
 #include "autoware/mppi_optimizer/mppi_debug_trajectory_io.hpp"
 #include "autoware/mppi_optimizer/trajectory_mppi_optimizer.hpp"
 
+#include <sensor_msgs/point_cloud2_iterator.hpp>
+
 #include <gtest/gtest.h>
+
+#include <cstring>
 
 namespace autoware::mppi_optimizer::plugin
 {
@@ -71,6 +75,39 @@ TEST(TrajectoryMppiOptimizer, VegetationFiltering)
   EXPECT_FALSE(detail::supportedVegetationLayout(cloud));
 }
 
+TEST(TrajectoryMppiOptimizer, PackedVegetationAndShortSegments)
+{
+  sensor_msgs::msg::PointCloud2 cloud;
+  sensor_msgs::PointCloud2Modifier fields(cloud);
+  using Field = sensor_msgs::msg::PointField;
+  fields.setPointCloud2Fields(
+    4, "x", 1, Field::FLOAT32, "y", 1, Field::FLOAT32, "z", 1, Field::FLOAT32, "class_id", 1,
+    Field::UINT8);
+  ASSERT_EQ(cloud.point_step, 13U);
+  cloud.width = cloud.height = 2;
+  cloud.row_step = cloud.width * cloud.point_step;
+  cloud.data.resize(cloud.height * cloud.row_step);
+  ASSERT_TRUE(detail::supportedVegetationLayout(cloud));
+  const float xyz[] = {1.0F, 2.0F, 3.0F};
+  for (std::size_t row = 0; row < cloud.height; ++row) {
+    auto * bytes = cloud.data.data() + row * cloud.row_step + cloud.point_step;
+    std::memcpy(bytes, xyz, sizeof(xyz));
+    bytes[12] =
+      static_cast<uint8_t>(autoware::point_types::PointCloudClassification::VEGETATION);
+  }
+  Eigen::Affine3d tf = Eigen::Affine3d::Identity();
+  tf.translation() = Eigen::Vector3d(-1, -2, 0);
+  Trajectory ref;
+  ref.points.resize(2);
+  for (const double length : {0.0, 1e-160}) {
+    ref.points[1].pose.position.x = length;
+    std::size_t classified{};
+    const auto selected = detail::selectVegetationPoints(cloud, ref, tf, 3, 3, 0, classified);
+    EXPECT_EQ(classified, 2U);
+    EXPECT_EQ(selected.size(), 2U);
+  }
+}
+
 TEST(TrajectoryMppiOptimizer, VegetationLogRoundTrip)
 {
   const auto dir = std::filesystem::temp_directory_path() /
@@ -94,6 +131,11 @@ TEST(TrajectoryMppiOptimizer, VegetationLogRoundTrip)
   EXPECT_EQ(loaded.front().y, points.front().y);
   EXPECT_TRUE(loadMppiDebugVegetationCsv((dir / "000001_vegetation.csv").string()).empty());
   EXPECT_TRUE(loadMppiDebugVegetationCsv((dir / "older_log.csv").string()).empty());
+  std::ofstream(path) << "x,y\r\n1,2\r\n3,4\r\n";
+  const auto crlf = loadMppiDebugVegetationCsv(path);
+  ASSERT_EQ(crlf.size(), 2U);
+  EXPECT_DOUBLE_EQ(crlf.front().x, 1);
+  EXPECT_DOUBLE_EQ(crlf.back().y, 4);
   std::ofstream(path) << "x,y\n1,2,3\n";
   EXPECT_THROW(loadMppiDebugVegetationCsv(path), std::runtime_error);
   std::filesystem::remove_all(dir);
