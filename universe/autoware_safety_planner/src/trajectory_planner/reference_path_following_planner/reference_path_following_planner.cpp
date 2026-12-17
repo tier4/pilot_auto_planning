@@ -612,7 +612,6 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
   constexpr double MAX_LENGTH_RATIO = 3.0;
   if (shifted && !(shifted->length() <= MAX_LENGTH_RATIO * path.length())) {
     shifted.reset();
-    adopt(LateralAttempt::FAILED);
   }
   if (!shifted) {
     return std::nullopt;
