@@ -252,7 +252,6 @@ void TrajectorySelectorNode::process_trajectories()
   if (concatenated_trajectories.candidate_trajectories.empty()) {
     RCLCPP_WARN_THROTTLE(
       get_logger(), *get_clock(), 1000, "No concatenated trajectories received yet");
-    return;
   }
 
   pub_concatenated_trajectories_->publish(concatenated_trajectories);

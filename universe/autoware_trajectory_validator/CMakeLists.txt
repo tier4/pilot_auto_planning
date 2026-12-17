@@ -169,6 +169,13 @@ if(BUILD_TESTING)
     ${trajectory_validator_lib_target}
   )
 
+  ament_add_gtest(test_risk_action
+    test/detail/test_risk_action.cpp
+  )
+  target_link_libraries(test_risk_action
+    ${trajectory_validator_lib_target}
+  )
+
   ament_add_gtest(test_trajectory_validator
     test/detail/test_trajectory_validator.cpp
   )
@@ -190,6 +197,14 @@ if(BUILD_TESTING)
       test/diagnostic/diagnostic_shadow_mode.cpp
     )
     target_link_libraries(test_diagnostic_shadow_mode
+      ${trajectory_validator_lib_target}
+      rclcpp::rclcpp
+    )
+
+    ament_add_ros_isolated_gtest(test_diagnostic_no_valid_trajectory
+      test/diagnostic/diagnostic_no_valid_trajectory.cpp
+    )
+    target_link_libraries(test_diagnostic_no_valid_trajectory
       ${trajectory_validator_lib_target}
       rclcpp::rclcpp
     )

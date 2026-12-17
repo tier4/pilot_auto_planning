@@ -26,6 +26,7 @@
 #include <autoware_internal_planning_msgs/msg/validation_report.hpp>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -92,16 +93,17 @@ inline FilterConfiguredActionsMap make_filter_configured_actions_map(
 
 /**
  * @brief Creates one DiagnosticsInterface per distinct non-empty status name found in
- *        filter_configured_actions_map, plus one for no_candidates_diag_status_name if non-empty.
+ *        filter_configured_actions_map, plus one for each non-empty no-valid tier name.
  * @param node ROS 2 node used for publisher creation.
  * @param filter_configured_actions_map Mapping from filter_name to its configured_actions.
- * @param no_candidates_diag_status_name Status name published when no candidate trajectory is
- *        available.
+ * @param no_valid_trajectory_moderate_diag_status_name Moderate-tier status. Empty disables it.
+ * @param no_valid_trajectory_emergency_diag_status_name Emergency-tier status. Empty disables it.
  */
 DiagnosticInterfaceMap build_diagnostic_interface_map(
   autoware::agnocast_wrapper::Node & node,
   const FilterConfiguredActionsMap & filter_configured_actions_map,
-  const std::string & no_candidates_diag_status_name);
+  const std::string & no_valid_trajectory_moderate_diag_status_name,
+  const std::string & no_valid_trajectory_emergency_diag_status_name);
 
 /**
  * @brief Aggregates ValidationReports into a per-trajectory action and republishes every tracked
@@ -115,8 +117,8 @@ public:
   /**
    * @brief Constructs the diagnostic handler with pre-built DiagnosticsInterface objects.
    * @param filter_configured_actions_map Mapping from filter_name to its configured_actions.
-   * @param diagnostic_params Diagnostic parameters; no_candidates_diag_status_name is read from
-   *        here.
+   * @param diagnostic_params Diagnostic parameters. The no-valid tier names and
+   *        no_valid_trajectory_escalation_time_s are read from here.
    * @param active_filter_names Filter names (from plugin->get_name()) of active (non-shadow)
    *        filters. Only metrics from these filters contribute to action aggregation.
    *        An empty set means no active filters exist (all are shadow-mode): no metric
@@ -132,11 +134,13 @@ public:
   /**
    * @brief Aggregates reports into a best-available action and publishes all tracked statuses.
    * @param reports One ValidationReport per candidate trajectory.
+   * @param has_valid_trajectory True when at least one candidate passed every active filter.
+   *        False starts or continues the no-valid escalation timer. True resets it.
    * @param stamp Timestamp forwarded to each DiagnosticsInterface::publish call.
    */
   void update_and_publish(
     const std::vector<autoware_internal_planning_msgs::msg::ValidationReport> & reports,
-    const rclcpp::Time & stamp);
+    bool has_valid_trajectory, const rclcpp::Time & stamp);
 
 private:
   /**
@@ -168,7 +172,10 @@ private:
 
   FilterConfiguredActionsMap filter_configured_actions_map_;
   std::unordered_set<std::string> active_filter_names_;
-  std::string no_candidates_diag_status_name_;
+  std::string no_valid_trajectory_moderate_diag_status_name_;
+  std::string no_valid_trajectory_emergency_diag_status_name_;
+  double no_valid_escalation_time_s_;
+  std::optional<rclcpp::Time> no_valid_since_;
   DiagnosticInterfaceMap diag_by_name_;
 };
 
