@@ -17,6 +17,8 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <limits>
+#include <vector>
 
 // This translation unit tests the shared geometry with an ordinary C++17 compiler,
 // without constructing a cost/model or requiring CUDA headers, libraries or a device.
@@ -28,8 +30,82 @@
 
 namespace
 {
+using mppi::cost::detail::makePolylineSegmentDelta;
 using mppi::cost::detail::pathLengthAtProjection;
+using mppi::cost::detail::PolylineSegmentDelta;
 using mppi::cost::detail::projectPointToPolyline;
+using mppi::cost::detail::projectPointToPreparedPolyline;
+
+TEST(PathTrackingGeometry, GroupBoundsEncloseRoundedEndpointsAndRejectUnsupportedGeometry)
+{
+  using mppi::cost::detail::buildPolylineGroupBounds;
+  using mppi::cost::detail::kPolylinePruningCoordinateLimit;
+  using mppi::cost::detail::makePolylineSegmentDelta;
+  using mppi::cost::detail::PolylineGroupBounds;
+  using mppi::cost::detail::polylineGroupCount;
+  using mppi::cost::detail::PolylineSegmentDelta;
+  std::array<float, 18> x{}, y{};
+  std::array<PolylineSegmentDelta, 17> deltas{};
+  std::array<PolylineGroupBounds, polylineGroupCount(18)> bounds{};
+  x.fill(1.0F);
+  x[0] = 100000000.0F;
+  y.fill(-1.0F);
+  y[0] = -100000000.0F;
+  for (int i = 0; i < 17; ++i) {
+    deltas[i] = makePolylineSegmentDelta(x[i], y[i], x[i + 1], y[i + 1]);
+  }
+  ASSERT_TRUE(buildPolylineGroupBounds(x.data(), y.data(), deltas.data(), 18, bounds.data()));
+  // x0 + RN(x1 - x0) is zero, outside the ideal [1, 1e8] segment box.
+  EXPECT_LE(bounds[0].min_x, 0.0F);
+  EXPECT_GE(bounds[0].max_y, 0.0F);
+  EXPECT_EQ(polylineGroupCount(0), 0);
+  EXPECT_EQ(polylineGroupCount(1), 0);
+  EXPECT_EQ(polylineGroupCount(9), 1);
+  EXPECT_EQ(polylineGroupCount(10), 2);
+  EXPECT_EQ(polylineGroupCount(256), 32);
+  EXPECT_FALSE(buildPolylineGroupBounds(nullptr, nullptr, nullptr, 0, nullptr));
+  for (const float invalid :
+       {std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN(),
+        std::nextafter(kPolylinePruningCoordinateLimit, FLT_MAX)}) {
+    x[0] = invalid;
+    EXPECT_FALSE(buildPolylineGroupBounds(x.data(), y.data(), deltas.data(), 18, bounds.data()));
+  }
+}
+
+TEST(PathTrackingGeometry, PreparedProjectionMatchesIndependentExhaustiveSearch)
+{
+  for (const auto & c : autoware::mppi_optimizer::projection_test::cases()) {
+    SCOPED_TRACE(c.name);
+    const int n = static_cast<int>(c.x.size());
+    std::vector<PolylineSegmentDelta> deltas;
+    for (int i = 0; i + 1 < n; ++i) {
+      deltas.push_back(makePolylineSegmentDelta(c.x[i], c.y[i], c.x[i + 1], c.y[i + 1]));
+    }
+    for (int hint = -2; hint <= n + 1; ++hint) {
+      SCOPED_TRACE(hint);
+      const auto oracle =
+        projectPointToPolyline(c.query_x, c.query_y, c.x.data(), c.y.data(), n, hint);
+      const auto prepared = projectPointToPreparedPolyline(
+        c.query_x, c.query_y, c.x.data(), c.y.data(), deltas.data(), n, hint);
+      EXPECT_EQ(prepared.best_i, oracle.best_i);
+      EXPECT_FLOAT_EQ(prepared.best_t_raw, oracle.best_t_raw);
+      EXPECT_FLOAT_EQ(prepared.lateral_distance, oracle.lateral_distance);
+    }
+  }
+  const auto empty = projectPointToPreparedPolyline(2, 3, nullptr, nullptr, nullptr, 0, 10);
+  EXPECT_EQ(empty.best_i, 0);
+  EXPECT_FLOAT_EQ(empty.lateral_distance, 0.0F);
+  const float x[] = {1, 1, 1};
+  const float y[] = {2, 2, 2};
+  const PolylineSegmentDelta deltas[] = {{0, 0}, {0, 0}};
+  for (int n : {1, 2, 3}) {
+    const auto oracle = projectPointToPolyline(2, 3, x, y, n, 1);
+    const auto prepared = projectPointToPreparedPolyline(2, 3, x, y, deltas, n, 1);
+    EXPECT_EQ(prepared.best_i, oracle.best_i);
+    EXPECT_FLOAT_EQ(prepared.best_t_raw, oracle.best_t_raw);
+    EXPECT_FLOAT_EQ(prepared.lateral_distance, oracle.lateral_distance);
+  }
+}
 
 TEST(PathTrackingGeometry, GlobalProjectionIsIndependentOfHintAndLegacyStepBudget)
 {
