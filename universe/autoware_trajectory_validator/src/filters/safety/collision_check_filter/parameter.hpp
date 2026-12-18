@@ -18,6 +18,8 @@
 #include <autoware/object_recognition_utils/object_recognition_utils.hpp>
 #include <autoware_trajectory_validator/autoware_trajectory_validator_param.hpp>
 
+#include <autoware_internal_planning_msgs/msg/risk_level.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -31,6 +33,7 @@
 
 namespace autoware::trajectory_validator::plugin::safety
 {
+using autoware_internal_planning_msgs::msg::RiskLevel;
 using autoware_perception_msgs::msg::ObjectClassification;
 
 inline constexpr const char * kCollisionCheckParamBaseKey = "base";
@@ -171,16 +174,37 @@ struct EgoFootprintMargin
   double rear{0.0};
 };
 
+inline RiskLevel::_level_type parse_risk_level(const std::string_view level)
+{
+  static constexpr std::pair<std::string_view, RiskLevel::_level_type> kRiskLevels[] = {
+    {"safe", RiskLevel::SAFE},
+    {"low_caution", RiskLevel::LOW_CAUTION},
+    {"high_caution", RiskLevel::HIGH_CAUTION},
+    {"danger", RiskLevel::DANGER},
+    {"fatal", RiskLevel::FATAL},
+  };
+  for (const auto & [name, value] : kRiskLevels) {
+    if (name == level) {
+      return value;
+    }
+  }
+  throw std::invalid_argument("unknown risk level: " + std::string(level));
+}
+
 struct GlobalParams
 {
   // todo(takagi): For this variable and related parts, use int instead of double, as floating-point
   // equality errors are not negligible.
   double time_resolution{0.1};
+  // Upper bound on the reported metric level. HIGH_CAUTION keeps every candidate feasible, so the
+  // filter only affects ranking.
+  RiskLevel::_level_type max_risk_level{RiskLevel::FATAL};
 
   GlobalParams() = default;
   explicit GlobalParams(const validator::Params::CollisionCheck::GlobalSetting & params)
   {
     time_resolution = params.time_resolution;
+    max_risk_level = parse_risk_level(params.max_risk_level);
   }
 };
 

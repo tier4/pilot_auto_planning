@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "../../../src/filters/safety/collision_check_filter/parameter.hpp"
 #include "../../../src/filters/safety/collision_check_filter/trajectory_utils.hpp"
 
 #include <geometry_msgs/msg/point32.hpp>
@@ -22,6 +23,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace autoware::trajectory_validator::plugin::safety::geometry
@@ -616,6 +618,35 @@ TEST(TargetShapeTypeParamsTest, RejectsUnsupportedShapeTypes)
 {
   EXPECT_THROW(TargetShapeTypeParams({"cylinder"}), std::invalid_argument);
   EXPECT_THROW(TargetShapeTypeParams({"", "bbox"}), std::invalid_argument);
+}
+
+TEST(GlobalParamsTest, MaxRiskLevelDefaultsToNoCap)
+{
+  validator::Params::CollisionCheck::GlobalSetting setting;
+  setting.time_resolution = 0.1;
+  EXPECT_EQ(GlobalParams(setting).max_risk_level, RiskLevel::FATAL);
+}
+
+TEST(GlobalParamsTest, ParsesEveryMaxRiskLevel)
+{
+  validator::Params::CollisionCheck::GlobalSetting setting;
+  setting.time_resolution = 0.1;
+  const std::vector<std::pair<std::string, RiskLevel::_level_type>> cases{
+    {"safe", RiskLevel::SAFE},
+    {"low_caution", RiskLevel::LOW_CAUTION},
+    {"high_caution", RiskLevel::HIGH_CAUTION},
+    {"danger", RiskLevel::DANGER},
+    {"fatal", RiskLevel::FATAL},
+  };
+  for (const auto & [name, expected] : cases) {
+    setting.max_risk_level = name;
+    EXPECT_EQ(GlobalParams(setting).max_risk_level, expected) << name;
+  }
+}
+
+TEST(GlobalParamsTest, RejectsUnknownMaxRiskLevel)
+{
+  EXPECT_THROW(parse_risk_level("warn"), std::invalid_argument);
 }
 
 }  // namespace
