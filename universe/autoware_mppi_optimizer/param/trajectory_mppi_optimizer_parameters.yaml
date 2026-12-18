@@ -34,6 +34,11 @@ trajectory_mppi_optimizer:
     default_value: true
     description: In conditional mode, run MPPI when the input footprint intersects a stationary avoidance target
     read_only: false
+  trigger_on_dynamic_object_collision:
+    type: bool
+    default_value: false
+    description: In conditional mode, run MPPI when the input footprint intersects a time-aligned predicted path of a driving-along / dynamic target
+    read_only: false
   use_soft_margins_for_input_collision:
     type: bool
     default_value: false
@@ -317,11 +322,37 @@ trajectory_mppi_optimizer:
     description: Lateral boundary soft margin in meters
     validation: { gt_eq<>: [0.0] }
     read_only: false
-  obstacle_collision_margin:
+  obstacle_collision_margin_lateral_static:
     type: double
     default_value: 0.2
-    description: Obstacle collision margin in meters
+    description: >-
+      Static-obstacle collision margin in meters on the obstacle's sides (lateral, in the
+      obstacle's own box axes). See obstacle_collision_margin_longitudinal_static for its front
+      and back.
     validation: { gt_eq<>: [0.0] }
+    read_only: false
+  obstacle_collision_margin_longitudinal_static:
+    type: double
+    default_value: -1.0
+    description: >-
+      Static-obstacle collision margin in meters along the obstacle's heading (its front and
+      back). A negative value means use obstacle_collision_margin_lateral_static.
+    read_only: false
+  obstacle_collision_margin_lateral_dynamic:
+    type: double
+    default_value: 0.2
+    description: >-
+      Dynamic-obstacle collision margin in meters on the obstacle's sides (lateral, in the
+      obstacle's own box axes). See obstacle_collision_margin_longitudinal_dynamic for its front
+      and back.
+    validation: { gt_eq<>: [0.0] }
+    read_only: false
+  obstacle_collision_margin_longitudinal_dynamic:
+    type: double
+    default_value: -1.0
+    description: >-
+      Dynamic-obstacle collision margin in meters along the obstacle's heading (its front and
+      back). A negative value means use obstacle_collision_margin_lateral_dynamic.
     read_only: false
   road_border_collision_margin:
     type: double
@@ -329,11 +360,35 @@ trajectory_mppi_optimizer:
     description: Road border collision margin in meters
     validation: { gt_eq<>: [0.0] }
     read_only: false
-  obstacle_safe_margin:
+  obstacle_safe_margin_lateral_static:
     type: double
     default_value: 0.4
-    description: Obstacle safety margin in meters
+    description: >-
+      Static-obstacle safety margin in meters on the obstacle's sides (lateral, in the obstacle's
+      own box axes). See obstacle_safe_margin_longitudinal_static for its front and back.
     validation: { gt_eq<>: [0.0] }
+    read_only: false
+  obstacle_safe_margin_longitudinal_static:
+    type: double
+    default_value: -1.0
+    description: >-
+      Static-obstacle safety margin in meters along the obstacle's heading (its front and back). A
+      negative value means use obstacle_safe_margin_lateral_static.
+    read_only: false
+  obstacle_safe_margin_lateral_dynamic:
+    type: double
+    default_value: 0.4
+    description: >-
+      Dynamic-obstacle safety margin in meters on the obstacle's sides (lateral, in the obstacle's
+      own box axes). See obstacle_safe_margin_longitudinal_dynamic for its front and back.
+    validation: { gt_eq<>: [0.0] }
+    read_only: false
+  obstacle_safe_margin_longitudinal_dynamic:
+    type: double
+    default_value: -1.0
+    description: >-
+      Dynamic-obstacle safety margin in meters along the obstacle's heading (its front and back). A
+      negative value means use obstacle_safe_margin_lateral_dynamic.
     read_only: false
   use_vegetation_pointcloud:
     type: bool
@@ -569,10 +624,29 @@ trajectory_mppi_optimizer:
     default_value: ""
     description: Directory for offline trajectory logs (empty = current working directory)
     read_only: false
-  enable_distance_map_texture_debug:
+  enable_static_costmap_debug:
     type: bool
     default_value: false
-    description: Open a CUDA-OpenGL window visualizing the static and dynamic distance textures
+    description: >-
+      Copy the static (road-border and drivable-area) distance texture to the host and publish it
+      as two heatmaps (nav_msgs/OccupancyGrid, axis-aligned, centered on the reference path). The
+      copy is queued on the rollout stream, adds no synchronization point, and is skipped while
+      the texture is unchanged.
+    read_only: false
+  enable_obstacle_costmap_debug:
+    type: bool
+    default_value: false
+    description: >-
+      Copy one slice of the obstacle distance texture to the host and publish it as a heatmap
+      (nav_msgs/OccupancyGrid, axis-aligned, centered on the reference path). The copy is queued
+      on the rollout stream, adds no synchronization point, and is skipped while the texture is
+      unchanged.
+    read_only: false
+  obstacle_costmap_time_step:
+    type: int
+    default_value: 0
+    description: Obstacle texture time slice (post-step index, 0 = first step) shown by the costmap
+    validation: { gt_eq<>: [0] }
     read_only: false
   enable_iteration_rollout_debug:
     type: bool

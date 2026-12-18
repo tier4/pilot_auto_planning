@@ -1,11 +1,9 @@
-# This file is automatically synced from:
-# https://github.com/autowarefoundation/sync-file-templates
-# To make changes, update the source repository and follow the guidelines in its README.
+# Diverges from autowarefoundation/sync-file-templates: GitHub blocks pull_request_target on public repositories by default.
 
 name: semantic-pull-request
 
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - edited

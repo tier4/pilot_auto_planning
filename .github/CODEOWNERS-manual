@@ -1,0 +1,5 @@
+# Files outside packages. Keep patterns specific: the last matching pattern wins, so `*` here would override every package.
+/* taiki.yamada@tier4.jp takumi.odashima@tier4.jp
+/.github/** taiki.yamada@tier4.jp takumi.odashima@tier4.jp
+/docs/** taiki.yamada@tier4.jp takumi.odashima@tier4.jp
+/tools/** taiki.yamada@tier4.jp takumi.odashima@tier4.jp
