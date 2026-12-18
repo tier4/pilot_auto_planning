@@ -150,7 +150,7 @@ bool CollisionCheckFilter::is_road_following(
   return road_following_checker_.is_road_following(
     road_following::build_road_following_trajectory_data(
       candidate_trajectory, *vehicle_info_ptr_, road_following_params_.ego_footprint_margin),
-    road_following_params_);
+    *vehicle_info_ptr_, road_following_params_);
 }
 
 CollisionCheckFilter::result_t CollisionCheckFilter::is_feasible(
