@@ -26,6 +26,7 @@
 #include <rclcpp/rclcpp.hpp>
 
 #include <gtest/gtest.h>
+#include <sys/resource.h>
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
@@ -91,8 +92,13 @@ Scenario load_scenario(const std::string & yaml_filename)
         "constraint_generator/obstacle_slow_down.param.yaml",
         "trajectory_planner/frenet_sampling_based_planner.param.yaml",
         "trajectory_planner/reference_path_following_planner.param.yaml"}) {
+    // SAFETY_PLANNER_CONFIG_DIR=<dir> reads the files from there instead, e.g. the launcher's
+    // config the vehicle runs with (it turns the lateral optimization on; the package's is off)
+    const char * config_dir = std::getenv("SAFETY_PLANNER_CONFIG_DIR");
     param_files.push_back(
-      autoware::test_utils::get_absolute_path_to_config("autoware_safety_planner", relative_path));
+      config_dir ? std::string(config_dir) + "/" + relative_path
+                 : autoware::test_utils::get_absolute_path_to_config(
+                     "autoware_safety_planner", relative_path));
   }
   rclcpp::NodeOptions node_options;
   autoware::test_utils::updateNodeOptions(node_options, param_files);
@@ -120,13 +126,30 @@ Scenario load_scenario(const std::string & yaml_filename)
     scenario.config.lane_change_duration_steps = lane_change["duration_steps"].as<size_t>();
     scenario.config.lane_change_offset_m = lane_change["offset_m"].as<double>();
   }
+  if (const auto manual_drive = config["manual_drive"]) {
+    scenario.config.manual_drive_start_step = manual_drive["start_step"].as<size_t>();
+    scenario.config.manual_drive_speed_mps = manual_drive["speed_mps"].as<double>();
+    for (const auto & segment : manual_drive["segments"]) {
+      scenario.config.manual_drive_segments.push_back(
+        {segment["steps"].as<size_t>(), segment["curvature"].as<double>()});
+    }
+  }
   return scenario;
 }
+
+constexpr rlim_t ADDRESS_SPACE_LIMIT_BYTES = 16ULL << 30;
 
 class ClosedLoopTest : public ::testing::TestWithParam<std::string>
 {
 protected:
-  void SetUp() override { rclcpp::init(0, nullptr); }
+  void SetUp() override
+  {
+    // A runaway allocation (the bad_alloc that killed the node) fails here instead of swapping
+    // the machine to death
+    const rlimit limit{ADDRESS_SPACE_LIMIT_BYTES, ADDRESS_SPACE_LIMIT_BYTES};
+    setrlimit(RLIMIT_AS, &limit);
+    rclcpp::init(0, nullptr);
+  }
   void TearDown() override { rclcpp::shutdown(); }
 
   static void plot_footprint(
@@ -269,6 +292,49 @@ TEST_P(ClosedLoopTest, ReachesGoalWithValidTrajectories)
     for (const auto & v : result.violations) s += v + "\n";
     return s;
   }();
+}
+
+// Manual driving off the route, where the node has died in the field: on every scenario the ego
+// is taken over at several points of the route and driven left / right off it along an arc and
+// then straight on (a turn at a junction, an exit into private land, a U-turn). The planner need
+// not output anything useful there, but it must neither throw nor hang
+TEST_P(ClosedLoopTest, SurvivesManualDriveOffRoute)
+{
+  constexpr double SPEED_MPS = 3.0;
+  constexpr double DT_S = 0.1;
+  constexpr size_t STRAIGHT_STEPS = 80;
+  constexpr double MAX_PLAN_TIME_S = 1.0;
+  auto scenario = load_scenario(GetParam());
+  // On as on the vehicle (the package's config has it off); the shift is what went wrong there
+  scenario.params.reference_path_following_planner.lateral_optimization.enable = true;
+  for (const size_t start_step : {30, 150, 400, 800}) {
+    for (const double curvature : {0.03, 0.08, 0.15}) {
+      for (const double turn_deg : {30.0, 90.0, 180.0}) {
+        for (const double sign : {1.0, -1.0}) {
+          auto config = scenario.config;
+          config.manual_drive_start_step = start_step;
+          config.manual_drive_speed_mps = SPEED_MPS;
+          const auto turn_steps =
+            static_cast<size_t>(turn_deg * M_PI / 180.0 / (SPEED_MPS * curvature * DT_S));
+          config.manual_drive_segments = {{turn_steps, sign * curvature}, {STRAIGHT_STEPS, 0.0}};
+          ClosedLoopSimulator simulator(
+            scenario.params, scenario.vehicle_info, scenario.map_bin, scenario.route,
+            scenario.predicted_objects, config);
+          const auto result = simulator.run();
+          const auto label = "manual_drive: { start_step: " + std::to_string(start_step) +
+                             ", speed_mps: " + std::to_string(SPEED_MPS) +
+                             ", segments: [{ steps: " + std::to_string(turn_steps) +
+                             ", curvature: " + std::to_string(sign * curvature) +
+                             " }, { steps: " + std::to_string(STRAIGHT_STEPS) +
+                             ", curvature: 0.0 }] } -> " + result.termination_reason;
+          EXPECT_EQ(result.termination_reason.find("plan threw"), std::string::npos)
+            << label << "\n"
+            << (result.violations.empty() ? "" : result.violations.back());
+          EXPECT_LT(result.max_plan_time_s, MAX_PLAN_TIME_S) << label;
+        }
+      }
+    }
+  }
 }
 
 // The list of scenarios to run is test_data/scenarios.yaml (read during static initialization)
