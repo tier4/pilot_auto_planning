@@ -5,6 +5,7 @@
       velocity_optimizer:
         resolution_m: 1.0 # [m] arc length spacing of the QP grid
         max_length_m: 150.0 # [m] arc length of the reference_path the QP covers
+        steer_rate_window_m: 0.0 # [m] window the steer rate is averaged over
         weights:
           jerk: 10.0
           over_velocity: 100000.0
