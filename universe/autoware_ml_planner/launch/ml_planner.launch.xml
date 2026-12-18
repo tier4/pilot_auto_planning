@@ -24,6 +24,8 @@
   />
   <arg name="build_only" default="false" description="shutdown node after model initialization"/>
 
+  <include file="$(find-pkg-share autoware_agnocast_wrapper)/launch/agnocast_env.launch.xml"/>
+
   <node pkg="autoware_ml_planner" exec="autoware_ml_planner_node" name="ml_planner_node" output="both">
     <param from="$(var ml_planner_param_path)" allow_substs="true"/>
     <param from="$(var vehicle_info_param_path)" allow_substs="true"/>
@@ -42,5 +44,6 @@
     <remap from="~/input/turn_indicators" to="$(var input_turn_indicators)"/>
     <remap from="/planning/planning_factors/ml_planner" to="$(var output_planning_factors)"/>
     <param name="build_only" value="$(var build_only)"/>
+    <env name="LD_PRELOAD" value="$(var ld_preload_value)"/>
   </node>
 </launch>
