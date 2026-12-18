@@ -48,6 +48,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <variant>
 #include <vector>
 
 namespace autoware::diffusion_planner
@@ -106,7 +107,7 @@ struct DiffusionPlannerPlanningFactorParams
  * @brief
  * - set_up_params: Initialize and declare node parameters.
  * - load_model: Load TensorRT model via core.
- * - on_timer: Timer callback for periodic processing and publishing.
+ * - plan: Run one planning cycle (on the timer or on each tracked-objects message) and publish.
  * - on_map: Callback for receiving and processing map data.
  * - publish_debug_markers: Publish visualization markers for debugging.
  * - publish_first_traffic_light_on_route: Publish first traffic light for debug.
@@ -143,10 +144,12 @@ private:
   void load_model();
 
   /**
-   * @brief Plan and publish, on the timer or, with plan_on_timer false, on each tracked-objects
-   * message.
+   * @brief Run one planning cycle on the given objects and publish.
+   *
+   * Called by the timer with the newest polled objects, or, with plan_on_timer false, with each
+   * received tracked-objects message.
    */
-  void on_timer();
+  void plan(const std::shared_ptr<const TrackedObjects> & objects);
 
   /**
    * @brief Callback for receiving and processing map data.
@@ -251,10 +254,12 @@ private:
     sub_current_acceleration_ =
       autoware::agnocast_wrapper::polling::create_polling_subscriber<AccelWithCovarianceStamped>(
         this, "~/input/acceleration", 1);
-  autoware::agnocast_wrapper::polling::PollingSubscriber<TrackedObjects>::SharedPtr
-    sub_tracked_objects_ =
-      autoware::agnocast_wrapper::polling::create_polling_subscriber<TrackedObjects>(
-        this, "~/input/tracked_objects", 1);
+  // Exactly one subscription to ~/input/tracked_objects: polled by the timer when plan_on_timer
+  // is true, otherwise a callback subscription that triggers planning on each message.
+  using TrackedObjectsPoller =
+    autoware::agnocast_wrapper::polling::PollingSubscriber<TrackedObjects>::SharedPtr;
+  using TrackedObjectsSubscription = AUTOWARE_SUBSCRIPTION_PTR(TrackedObjects);
+  std::variant<TrackedObjectsPoller, TrackedObjectsSubscription> sub_tracked_objects_;
   autoware::agnocast_wrapper::polling::PollingSubscriber<
     autoware_perception_msgs::msg::TrafficLightGroupArray,
     autoware_utils::polling_policy::All>::SharedPtr sub_traffic_signals_ =
@@ -276,7 +281,6 @@ private:
       LaneletMapBin, autoware_utils::polling_policy::Newest>(
       this, "~/input/vector_map", rclcpp::QoS{1}.transient_local());
   AUTOWARE_SUBSCRIPTION_PTR(HADMapBin) sub_map_;
-  AUTOWARE_SUBSCRIPTION_PTR(TrackedObjects) sub_planning_trigger_;
   UUID generator_uuid_;
   VehicleInfo vehicle_info_;
 
