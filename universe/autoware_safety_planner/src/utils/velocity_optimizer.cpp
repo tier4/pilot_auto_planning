@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// cspell:ignore igamma isigma
 #include "velocity_optimizer.hpp"
 
 #include <Eigen/Sparse>
@@ -37,8 +38,8 @@ constexpr double STOP_VELOCITY_MPS = 1.0e-3;
 //! JerkFilteredSmoother::forwardJerkFilter on a uniform grid: from (v, a), accelerate at the jerk
 //! j_max up to a_max, clipped by v_max. Only the velocity is kept, the QP takes nothing else
 std::vector<double> forward_jerk_filter(
-  double v, double a, const double a_max, const double j_max, const std::vector<double> & v_max,
-  const double ds)
+  double v, double a, const double a_max, const double j_max, const double j_min,
+  const std::vector<double> & v_max, const double ds)
 {
   // The time a start from rest at the jerk j_max takes over ds, which bounds the step at low speed
   const double max_dt = std::cbrt(6.0 * ds / j_max);
@@ -46,7 +47,11 @@ std::vector<double> forward_jerk_filter(
   for (std::size_t i = 0; i < v_max.size(); ++i) {
     if (i > 0) {
       const double dt = std::min(ds / std::max(v, 1.0e-6), max_dt);
-      if (a + j_max * dt >= a_max) {
+      if (a > a_max) {
+        const double j = std::max((a_max - a) / dt, j_min);
+        v += a * dt + 0.5 * j * dt * dt;
+        a += j * dt;
+      } else if (a + j_max * dt >= a_max) {
         const double j = std::min((a_max - a) / dt, j_max);
         v += a * dt + 0.5 * j * dt * dt;
         a = a_max;
@@ -149,11 +154,12 @@ std::optional<VelocityOptimizerResult> optimize_velocity(
 
   // The filtered profile is both the soft bound on v and the velocity the pseudo jerk is
   // linearized around, as in JerkFilteredSmoother
-  const auto forward =
-    forward_jerk_filter(v0, std::max(a_start, params.a_min), params.a_max, params.j_max, limit, ds);
+  const auto forward = forward_jerk_filter(
+    v0, std::max(a_start, params.a_min), params.a_max, params.j_max, params.j_min, limit, ds);
   std::vector<double> reversed(limit.rbegin(), limit.rend());
   auto backward = forward_jerk_filter(
-    reversed.front(), 0.0, std::abs(params.a_min), std::abs(params.j_min), reversed, ds);
+    reversed.front(), 0.0, std::abs(params.a_min), std::abs(params.j_min), -std::abs(params.j_max),
+    reversed, ds);
   std::reverse(backward.begin(), backward.end());
   auto ref = merge_filtered(v0, a_start, params.a_min, params.j_min, forward, backward, ds);
   // The second point is where (v0, a0) leads whatever the plan; a bound below it is always
@@ -406,7 +412,15 @@ std::optional<TrajectoryPoints> plan_velocity(
   const double ds = length / static_cast<double>(intervals);
   constexpr double EPS = 1e-6;
   std::vector<double> v_max(intervals + 1);
-  double prev_steer = std::atan(path.curvature(s0) * params.wheel_base_m);
+  // The steer rate is averaged over steer_rate_window_m, around the interval ending at the grid
+  // point: read over one interval, a short wiggle of the curvature of the path, which the steering
+  // does not follow, lowers the speed bound and brakes the plan hard
+  std::vector<double> steers(intervals + 1);
+  for (std::size_t i = 0; i <= intervals; ++i) {
+    steers[i] = std::atan(path.curvature(s0 + static_cast<double>(i) * ds) * params.wheel_base_m);
+  }
+  const auto window = std::max<std::size_t>(
+    1, static_cast<std::size_t>(std::lround(params.steer_rate_window_m / ds)));
   for (std::size_t i = 0; i <= intervals; ++i) {
     const double s = s0 + static_cast<double>(i) * ds;
     const double lo = std::clamp(s - ds + EPS, 0.0, path_length);
@@ -420,9 +434,12 @@ std::optional<TrajectoryPoints> plan_velocity(
     if (std::abs(kappa) > 1e-6) {
       v = std::min(v, std::sqrt(params.lat_accel / std::abs(kappa)));
     }
-    const double steer = std::atan(kappa * params.wheel_base_m);
-    const double steer_grad = std::abs(steer - prev_steer) / ds;  // [rad/m]
-    prev_steer = steer;
+    double steer_grad = 0.0;  // [rad/m]
+    if (i > 0) {
+      const std::size_t last = std::min(intervals, i + window / 2);
+      const std::size_t span = std::min(last, window);
+      steer_grad = std::abs(steers[last] - steers[last - span]) / (static_cast<double>(span) * ds);
+    }
     if (steer_grad > 1e-6) {
       v = std::min(v, params.steer_rate / steer_grad);
     }

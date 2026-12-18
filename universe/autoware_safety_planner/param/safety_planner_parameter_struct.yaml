@@ -1021,6 +1021,13 @@ safety_planner:
         description: "[m] arc length of the reference_path the QP covers; beyond it the path is left free, without a stop at its end"
         validation:
           gt<>: [0.0]
+      steer_rate_window_m:
+        type: double
+        default_value: 0.0
+        read_only: true
+        description: "[m] window the steer rate that bounds the speed is averaged over, filtering out short wiggles of the path; 0 means no averaging"
+        validation:
+          gt_eq<>: [0.0]
       weights:
         jerk:
           type: double
@@ -1084,6 +1091,13 @@ safety_planner:
           the normals of this cycle's reference_path, against a smoothing term of 1; 0 disables
         validation:
           gt_eq<>: [0.0]
+      max_length_m:
+        type: double
+        default_value: 150.0
+        read_only: true
+        description: "[m] arc length from the ego the shift is solved over"
+        validation:
+          gt<>: [0.0]
       ego_curvature_policy:
         type: string
         default_value: previous_path
