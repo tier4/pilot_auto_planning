@@ -311,7 +311,7 @@ std::optional<std::vector<double>> optimize_goal_shift(
   const double ds, const double max_curvature, const std::vector<double> & lower_bound,
   const std::vector<double> & upper_bound, const double deviation_weight, const bool hold_end,
   const std::vector<double> & previous, const double previous_weight,
-  const std::optional<double> start_curvature, const double max_curvature_rate,
+  const std::optional<double> start_curvature, const std::vector<double> & max_curvature_rates,
   LateralOptimizationDiagnostics * diagnostics, const std::vector<Pose2d> & reference_poses)
 {
   LateralOptimizationDiagnostics unused;
@@ -343,7 +343,9 @@ std::optional<std::vector<double>> optimize_goal_shift(
       LateralOptimizationStatus::TOO_SHORT);  // the end conditions leave nothing to optimize
   }
   const bool use_curvature_in_map = !reference_poses.empty();
-  if (use_curvature_in_map && reference_poses.size() != n) {
+  if (
+    (use_curvature_in_map && reference_poses.size() != n) ||
+    (!max_curvature_rates.empty() && max_curvature_rates.size() != n)) {
     return fail(LateralOptimizationStatus::INVALID_INPUT);
   }
   const int ni = static_cast<int>(n);
@@ -371,7 +373,7 @@ std::optional<std::vector<double>> optimize_goal_shift(
   // is limited. The second difference at the ends is left free on purpose: pinning it at the start
   // of the ramp takes away the freedom the tight lanelets need
   constexpr int NUM_END_CONDITIONS = 4;
-  const bool limit_rate = std::isfinite(max_curvature_rate);
+  const bool limit_rate = !max_curvature_rates.empty();
   const int num_rows = NUM_END_CONDITIONS + ni + ni - 2 + (limit_rate ? ni - 3 : 0);
   const int curvature_row = NUM_END_CONDITIONS + ni;
   const int rate_row = curvature_row + ni - 2;
@@ -463,8 +465,8 @@ std::optional<std::vector<double>> optimize_goal_shift(
       a_matrix(row, i + 1) = gradient[idx + 1][1] - gradient[idx][2];
       a_matrix(row, i + 2) = gradient[idx + 1][2];
       const double constant = offset[idx + 1] - offset[idx];
-      lower[static_cast<std::size_t>(row)] = -max_curvature_rate * ds - constant;
-      upper[static_cast<std::size_t>(row)] = max_curvature_rate * ds - constant;
+      lower[static_cast<std::size_t>(row)] = -max_curvature_rates[idx] * ds - constant;
+      upper[static_cast<std::size_t>(row)] = max_curvature_rates[idx] * ds - constant;
     }
     for (int i = 1; !use_curvature_in_map && i + 1 < ni; ++i) {
       const auto idx = static_cast<std::size_t>(i);
@@ -494,8 +496,8 @@ std::optional<std::vector<double>> optimize_goal_shift(
       a_matrix(row, i + 1) = -2.0 * coefficient[idx + 1] - coefficient[idx];
       a_matrix(row, i + 2) = coefficient[idx + 1];
       const double constant = offset[idx + 1] - offset[idx];
-      lower[static_cast<std::size_t>(row)] = -max_curvature_rate * ds - constant;
-      upper[static_cast<std::size_t>(row)] = max_curvature_rate * ds - constant;
+      lower[static_cast<std::size_t>(row)] = -max_curvature_rates[idx] * ds - constant;
+      upper[static_cast<std::size_t>(row)] = max_curvature_rates[idx] * ds - constant;
     }
 
     for (std::size_t row = 0; row < lower.size(); ++row) {

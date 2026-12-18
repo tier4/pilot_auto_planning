@@ -38,8 +38,8 @@ constexpr double STOP_VELOCITY_MPS = 1.0e-3;
 //! JerkFilteredSmoother::forwardJerkFilter on a uniform grid: from (v, a), accelerate at the jerk
 //! j_max up to a_max, clipped by v_max. Only the velocity is kept, the QP takes nothing else
 std::vector<double> forward_jerk_filter(
-  double v, double a, const double a_max, const double j_max, const std::vector<double> & v_max,
-  const double ds)
+  double v, double a, const double a_max, const double j_max, const double j_min,
+  const std::vector<double> & v_max, const double ds)
 {
   // The time a start from rest at the jerk j_max takes over ds, which bounds the step at low speed
   const double max_dt = std::cbrt(6.0 * ds / j_max);
@@ -47,7 +47,11 @@ std::vector<double> forward_jerk_filter(
   for (std::size_t i = 0; i < v_max.size(); ++i) {
     if (i > 0) {
       const double dt = std::min(ds / std::max(v, 1.0e-6), max_dt);
-      if (a + j_max * dt >= a_max) {
+      if (a > a_max) {
+        const double j = std::max((a_max - a) / dt, j_min);
+        v += a * dt + 0.5 * j * dt * dt;
+        a += j * dt;
+      } else if (a + j_max * dt >= a_max) {
         const double j = std::min((a_max - a) / dt, j_max);
         v += a * dt + 0.5 * j * dt * dt;
         a = a_max;
@@ -150,11 +154,12 @@ std::optional<VelocityOptimizerResult> optimize_velocity(
 
   // The filtered profile is both the soft bound on v and the velocity the pseudo jerk is
   // linearized around, as in JerkFilteredSmoother
-  const auto forward =
-    forward_jerk_filter(v0, std::max(a_start, params.a_min), params.a_max, params.j_max, limit, ds);
+  const auto forward = forward_jerk_filter(
+    v0, std::max(a_start, params.a_min), params.a_max, params.j_max, params.j_min, limit, ds);
   std::vector<double> reversed(limit.rbegin(), limit.rend());
   auto backward = forward_jerk_filter(
-    reversed.front(), 0.0, std::abs(params.a_min), std::abs(params.j_min), reversed, ds);
+    reversed.front(), 0.0, std::abs(params.a_min), std::abs(params.j_min), -std::abs(params.j_max),
+    reversed, ds);
   std::reverse(backward.begin(), backward.end());
   auto ref = merge_filtered(v0, a_start, params.a_min, params.j_min, forward, backward, ds);
   // The second point is where (v0, a0) leads whatever the plan; a bound below it is always
