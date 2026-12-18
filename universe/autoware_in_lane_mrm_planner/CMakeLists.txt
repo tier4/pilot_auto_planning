@@ -64,6 +64,7 @@ if(BUILD_TESTING)
     test/test_param_validation.cpp
     test/test_mrm_road_border_stop_planner.cpp
     test/test_stop_profile.cpp
+    test/test_connection_path.cpp
   )
 
   target_include_directories(test_${PROJECT_NAME} PRIVATE

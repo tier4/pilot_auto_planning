@@ -71,18 +71,38 @@ in_lane_mrm_planner:
 
       minimum_shift_length:
         type: double
-        default_value: 0.1
-        description: lateral offset threshold to trigger path shifting [m]
+        default_value: 0.0
+        description: lateral offset threshold to connect ego to the trajectory; the connection is skipped only when both the lateral offset and the yaw deviation are below their thresholds (0 connects at any deviation) [m]
+        validation:
+          gt_eq<>: [0.0]
 
       minimum_shift_yaw:
         type: double
-        default_value: 0.1
-        description: yaw deviation threshold to trigger path shifting [rad]
+        default_value: 0.0
+        description: yaw deviation threshold to connect ego to the trajectory (see minimum_shift_length) [rad]
+        validation:
+          gt_eq<>: [0.0]
+
+      lane_change_minimum_shift_length:
+        type: double
+        default_value: 0.5
+        description: gap between consecutive lanelet centerlines to treat the boundary as a lane change and interpolate it [m]
+        validation:
+          gt<>: [0.0]
 
       minimum_shift_distance:
         type: double
         default_value: 5.0
         description: floor for shift distance ahead of ego [m]
+        validation:
+          gt<>: [0.0]
+
+      maximum_shift_distance:
+        type: double
+        default_value: 100.0
+        description: cap of the connection length from ego to the trajectory. Above it the lateral acceleration and jerk limits are exceeded [m]
+        validation:
+          gt<>: [0.0]
 
       min_speed_for_curvature:
         type: double
@@ -95,6 +115,13 @@ in_lane_mrm_planner:
         type: double
         default_value: 0.5
         description: allowed lateral acceleration budget for the shift polynomial (comfort/safety limit) [m/s^2]
+        validation:
+          gt<>: [0.0]
+
+      lateral_jerk_limit:
+        type: double
+        default_value: 1.0
+        description: allowed lateral jerk budget for the connection from ego to the trajectory (keep it at or below the control_command_gate limit) [m/s^3]
         validation:
           gt<>: [0.0]
 

@@ -81,21 +81,33 @@
               },
               "minimum_shift_length": {
                 "type": "number",
-                "description": "Lateral offset threshold to trigger shift [m]",
-                "default": 0.5,
+                "description": "Lateral offset threshold to connect ego to the trajectory; skipped only when both deviations are below their thresholds [m]",
+                "default": 0.0,
                 "minimum": 0.0
               },
               "minimum_shift_yaw": {
                 "type": "number",
-                "description": "Yaw deviation threshold to trigger shift [rad]",
-                "default": 0.349,
+                "description": "Yaw deviation threshold to connect ego to the trajectory [rad]",
+                "default": 0.0,
                 "minimum": 0.0
+              },
+              "lane_change_minimum_shift_length": {
+                "type": "number",
+                "description": "Gap between consecutive lanelet centerlines to treat the boundary as a lane change [m]",
+                "default": 0.5,
+                "exclusiveMinimum": 0.0
               },
               "minimum_shift_distance": {
                 "type": "number",
                 "description": "Floor for shift distance [m]",
                 "default": 5.0,
                 "minimum": 0.0
+              },
+              "maximum_shift_distance": {
+                "type": "number",
+                "description": "Cap of the connection length from ego to the trajectory [m]",
+                "default": 100.0,
+                "exclusiveMinimum": 0.0
               },
               "min_speed_for_curvature": {
                 "type": "number",
@@ -108,6 +120,12 @@
                 "description": "Lateral acceleration limit for shift [m/s^2]",
                 "default": 1.0,
                 "minimum": 0.0
+              },
+              "lateral_jerk_limit": {
+                "type": "number",
+                "description": "Lateral jerk limit for the connection from ego to the trajectory [m/s^3]",
+                "default": 1.0,
+                "exclusiveMinimum": 0.0
               }
             },
             "required": [],

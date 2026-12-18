@@ -18,11 +18,14 @@
 
       path_shift:
         enable: true
-        minimum_shift_length: 0.5
-        minimum_shift_yaw: 0.349 # 20 deg
-        minimum_shift_distance: 5.0
+        minimum_shift_length: 0.0  # [m] connect at any deviation (Phase3)
+        minimum_shift_yaw: 0.0  # [rad] connect at any deviation (Phase3)
+        lane_change_minimum_shift_length: 0.5  # [m]
+        minimum_shift_distance: 5.0  # [m]
+        maximum_shift_distance: 100.0  # [m]
         min_speed_for_curvature: 2.77  # [m/s] 10 km/h
-        lateral_accel_limit: 1.0      # [m/s^2]
+        lateral_accel_limit: 1.0  # [m/s^2]
+        lateral_jerk_limit: 1.0  # [m/s^3]
 
       waypoint_group:
         separation_threshold: 1.0
