@@ -42,6 +42,10 @@ struct OptimizationResult
   double solve_time_ms{0.0};
   bool goal_snap_active{false};
   bool temporal_applied{false};
+  /// The previous plan was available but dropped because it deviated too far.
+  bool temporal_rejected_by_deviation{false};
+  /// Largest distance between this cycle's reference and the previous plan [m].
+  double temporal_max_deviation_m{0.0};
 };
 
 /**

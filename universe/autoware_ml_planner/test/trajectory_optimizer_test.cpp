@@ -296,4 +296,60 @@ TEST_F(TrajectoryOptimizerTest, GoalPositionChangeClearsPreviousSolutions)
   EXPECT_FALSE(changed.temporal_applied);
 }
 
+TEST_F(TrajectoryOptimizerTest, LargeDeviationSkipsTemporal)
+{
+  TrajectoryOptimizationParams params;
+  params.enable = true;
+  params.temporal_consistency.enable = true;
+  params.temporal_consistency.max_deviation_m = 1.0;
+  TrajectoryOptimizer optimizer(params, vehicle_info_, 1);
+
+  constexpr double speed = 8.0;
+  auto raw = make_straight_trajectory(0.0, speed);
+  raw.header.stamp.sec = 0;
+  ASSERT_TRUE(optimizer.optimize(raw, odometry_, 0.0, 0.0, 0).optimized);
+
+  // Same path: the previous plan is kept as a temporal reference.
+  raw.header.stamp.nanosec = 100000000;
+  const auto same = optimizer.optimize(raw, odometry_, 0.0, 0.0, 0);
+  ASSERT_TRUE(same.optimized);
+  EXPECT_TRUE(same.temporal_applied);
+  EXPECT_FALSE(same.temporal_rejected_by_deviation);
+  EXPECT_LT(same.temporal_max_deviation_m, 1.0);
+
+  // The model jumps 3 m to the side: the previous plan is dropped for this cycle.
+  auto shifted = raw;
+  for (auto & point : shifted.points) {
+    point.pose.position.y += 3.0;
+  }
+  shifted.header.stamp.nanosec = 200000000;
+  const auto jumped = optimizer.optimize(shifted, odometry_, 0.0, 0.0, 0);
+  ASSERT_TRUE(jumped.optimized) << "acados status: " << jumped.solver_status;
+  EXPECT_FALSE(jumped.temporal_applied);
+  EXPECT_TRUE(jumped.temporal_rejected_by_deviation);
+  EXPECT_GT(jumped.temporal_max_deviation_m, 1.0);
+}
+
+TEST_F(TrajectoryOptimizerTest, ZeroDeviationThresholdKeepsTemporal)
+{
+  TrajectoryOptimizationParams params;
+  params.enable = true;
+  params.temporal_consistency.enable = true;
+  params.temporal_consistency.max_deviation_m = 0.0;
+  TrajectoryOptimizer optimizer(params, vehicle_info_, 1);
+
+  auto raw = make_straight_trajectory(0.0, 8.0);
+  raw.header.stamp.sec = 0;
+  ASSERT_TRUE(optimizer.optimize(raw, odometry_, 0.0, 0.0, 0).optimized);
+
+  for (auto & point : raw.points) {
+    point.pose.position.y += 3.0;
+  }
+  raw.header.stamp.nanosec = 100000000;
+  const auto jumped = optimizer.optimize(raw, odometry_, 0.0, 0.0, 0);
+  ASSERT_TRUE(jumped.optimized);
+  EXPECT_TRUE(jumped.temporal_applied);
+  EXPECT_FALSE(jumped.temporal_rejected_by_deviation);
+}
+
 }  // namespace autoware::ml_planner::test

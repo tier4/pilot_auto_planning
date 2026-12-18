@@ -249,6 +249,8 @@ void MLPlanner::set_up_params()
     "trajectory_optimization.temporal_consistency.decay_time_constant_s", 1.0);
   temporal.far_weight_ratio = this->declare_parameter<double>(
     "trajectory_optimization.temporal_consistency.far_weight_ratio", 0.05);
+  temporal.max_deviation_m = this->declare_parameter<double>(
+    "trajectory_optimization.temporal_consistency.max_deviation_m", 0.0);
 #ifndef AUTOWARE_ML_PLANNER_USE_ACADOS
   if (opt.enable) {
     RCLCPP_WARN(
@@ -436,6 +438,9 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   update_param<double>(
     parameters, "trajectory_optimization.temporal_consistency.far_weight_ratio",
     temporal.far_weight_ratio);
+  update_param<double>(
+    parameters, "trajectory_optimization.temporal_consistency.max_deviation_m",
+    temporal.max_deviation_m);
 
   auto & avoidance = new_params.road_border_avoidance;
   update_param<bool>(parameters, "road_border_avoidance.enable", avoidance.enable);

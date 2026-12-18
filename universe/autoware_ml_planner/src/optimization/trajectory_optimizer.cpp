@@ -176,7 +176,10 @@ OptimizationResult TrajectoryOptimizer::optimize(
   // the previous plan is index k + (t_now - t_prev) / dt, so the whole plan is shifted by
   // the elapsed interval and interpolated. `warm_start` is already re-centered on the
   // current ego position, so it shares the solver's frame. Skipped on a goal-snap latch
-  // mismatch so a latched terminal does not keep pulling after unlatch.
+  // mismatch so a latched terminal does not keep pulling after unlatch. Also skipped when
+  // the current model output departs from the previous plan by more than
+  // max_deviation_m: the model has switched to a different path (e.g. a lane change
+  // or an avoidance) and holding on to the old plan would only delay following it.
   std::array<StageTemporalReference, opt_horizon> temporal_references;
   const std::array<StageTemporalReference, opt_horizon> * temporal_references_ptr = nullptr;
   result.temporal_applied = false;
@@ -206,8 +209,24 @@ OptimizationResult TrajectoryOptimizer::optimize(
                 autoware_utils::normalize_radian(previous_solution_yaw - references[k].yaw);
       ref.velocity = interpolate(from[3], to[3]);
     }
-    temporal_references_ptr = &temporal_references;
-    result.temporal_applied = true;
+
+    // Distance between each stage's tracking reference and the previous plan at the same time.
+    double max_deviation_m = 0.0;
+    for (size_t k = 0; k < opt_horizon; ++k) {
+      max_deviation_m = std::max(
+        max_deviation_m, std::hypot(
+                           references[k].x - temporal_references[k].x,
+                           references[k].y - temporal_references[k].y));
+    }
+    result.temporal_max_deviation_m = max_deviation_m;
+
+    const double threshold_m = params_.temporal_consistency.max_deviation_m;
+    if (threshold_m > 0.0 && max_deviation_m > threshold_m) {
+      result.temporal_rejected_by_deviation = true;
+    } else {
+      temporal_references_ptr = &temporal_references;
+      result.temporal_applied = true;
+    }
   }
 
   SolverSolution solution = solver_->solve(

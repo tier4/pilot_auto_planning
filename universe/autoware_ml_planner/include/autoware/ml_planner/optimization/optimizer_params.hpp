@@ -115,6 +115,9 @@ struct TrajectoryOptimizationParams
     double decay_time_constant_s{1.0};
     /// Fraction of the weight that remains at the far end of the horizon, in [0, 1].
     double far_weight_ratio{0.05};
+    /// Skip the term for a cycle when the current model output is farther than this from the
+    /// shifted previous plan at any stage [m]. <= 0 disables the check.
+    double max_deviation_m{0.0};
   } temporal_consistency;
 };
 

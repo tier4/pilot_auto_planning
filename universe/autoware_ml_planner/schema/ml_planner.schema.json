@@ -280,6 +280,11 @@
                   "minimum": 0.0,
                   "maximum": 1.0,
                   "description": "Fraction of the consistency weight that remains at the far end of the horizon"
+                },
+                "max_deviation_m": {
+                  "type": "number",
+                  "default": 0.0,
+                  "description": "Skip the consistency term for a cycle when the current model output is farther than this from the shifted previous plan at any stage [m]. Zero or negative disables the check"
                 }
               },
               "required": ["enable"]
