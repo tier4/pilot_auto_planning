@@ -127,9 +127,20 @@ MLPlanner::MLPlanner(const rclcpp::NodeOptions & options)
     }
   }
 
-  timer_ = rclcpp::create_timer(
-    this, get_clock(), rclcpp::Rate(params_.planning_frequency_hz).period(),
-    std::bind(&MLPlanner::on_timer, this));
+  if (plan_on_timer_) {
+    sub_tracked_objects_poller_.emplace(this, "~/input/tracked_objects");
+    timer_ = rclcpp::create_timer(
+      this, get_clock(), rclcpp::Rate(params_.planning_frequency_hz).period(),
+      [this]() { plan(sub_tracked_objects_poller_->take_data()); });
+  } else {
+    RCLCPP_INFO(
+      get_logger(),
+      "plan_on_timer is false: planning on each ~/input/tracked_objects message, "
+      "planning_frequency_hz is ignored");
+    sub_tracked_objects_ = create_subscription<TrackedObjects>(
+      "~/input/tracked_objects", rclcpp::QoS{1},
+      [this](const TrackedObjects::ConstSharedPtr msg) { plan({msg}); });
+  }
 
   sub_map_ = create_subscription<HADMapBin>(
     "~/input/vector_map", rclcpp::QoS{1}.transient_local(),
@@ -169,7 +180,17 @@ void MLPlanner::set_up_params()
   params_.use_cuda_graph = this->declare_parameter<bool>("model.use_cuda_graph", true);
   params_.plugins_path = this->declare_parameter<std::string>("plugins_path", "");
   params_.build_only = this->declare_parameter<bool>("build_only", false);
-  params_.planning_frequency_hz = this->declare_parameter<double>("planning_frequency_hz", 10.0);
+  {
+    // The planning trigger is fixed at startup: neither parameter can be changed at runtime.
+    rcl_interfaces::msg::ParameterDescriptor read_only;
+    read_only.read_only = true;
+    plan_on_timer_ = this->declare_parameter<bool>("plan_on_timer", true, read_only);
+    params_.planning_frequency_hz =
+      this->declare_parameter<double>("planning_frequency_hz", 10.0, read_only);
+    if (plan_on_timer_ && params_.planning_frequency_hz <= 0.0) {
+      throw std::invalid_argument("planning_frequency_hz must be greater than zero");
+    }
+  }
   remap_unsupported_objects_to_pedestrian_ =
     this->declare_parameter<bool>("remap_unsupported_objects_to_pedestrian", false);
   params_.traffic_light_group_msg_timeout_seconds =
@@ -354,7 +375,6 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   update_param<bool>(parameters, "model.use_cuda_graph", new_params.use_cuda_graph);
   update_param<std::string>(parameters, "plugins_path", new_params.plugins_path);
   update_param<bool>(parameters, "build_only", requested_build_only);
-  update_param<double>(parameters, "planning_frequency_hz", new_params.planning_frequency_hz);
   update_param<bool>(
     parameters, "remap_unsupported_objects_to_pedestrian",
     new_remap_unsupported_objects_to_pedestrian);
@@ -519,9 +539,6 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
     return failure(
       "batch_size must be 1 or 2 and noise_scale must contain exactly batch_size values");
   }
-  if (new_params.planning_frequency_hz <= 0.0) {
-    return failure("planning_frequency_hz must be greater than zero");
-  }
   if (new_params.traffic_light_group_msg_timeout_seconds < 0.0) {
     return failure("traffic_light_group_msg_timeout_seconds must be non-negative");
   }
@@ -607,7 +624,6 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
                             new_params.backend != params_.backend ||
                             new_params.trt_precision != params_.trt_precision ||
                             new_params.use_cuda_graph != params_.use_cuda_graph;
-  const bool recreate_timer = new_params.planning_frequency_hz != params_.planning_frequency_hz;
   const MLPlannerParams old_params = params_;
   const MLPlannerPlanningFactorParams old_planning_factor_params = planning_factor_params_;
   const MLPlannerDebugParams old_debug_params = debug_params_;
@@ -621,11 +637,6 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
     remap_unsupported_objects_to_pedestrian_ = new_remap_unsupported_objects_to_pedestrian;
     if (reload_model) {
       load_model();
-    }
-    if (recreate_timer) {
-      timer_ = rclcpp::create_timer(
-        this, get_clock(), rclcpp::Rate(params_.planning_frequency_hz).period(),
-        std::bind(&MLPlanner::on_timer, this));
     }
   } catch (const std::exception & e) {
     RCLCPP_ERROR_STREAM(get_logger(), e.what() << ". Failed to update parameters.");
@@ -698,9 +709,8 @@ void MLPlanner::publish_debug_markers(
   }
 }
 
-void MLPlanner::on_timer()
+void MLPlanner::plan(std::vector<TrackedObjects::ConstSharedPtr> objects)
 {
-  // Timer callback function
   autoware_utils_debug::ScopedTimeTrack st(__func__, *time_keeper_);
   stop_watch_ptr_ = std::make_unique<autoware_utils_system::StopWatch<std::chrono::milliseconds>>();
   stop_watch_ptr_->tic("processing_time");
@@ -727,7 +737,6 @@ void MLPlanner::on_timer()
   }
 
   // Take data from subscribers
-  auto objects = sub_tracked_objects_.take_data();
   if (remap_unsupported_objects_to_pedestrian_) {
     // Rewrite here, before the messages reach the core buffers, so that the preprocessing
     // pipeline sees ordinary PEDESTRIAN objects and needs no knowledge of this feature.

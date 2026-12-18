@@ -46,6 +46,7 @@
 #include <visualization_msgs/msg/marker_array.hpp>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -102,7 +103,7 @@ struct MLPlannerPlanningFactorParams
  * @brief
  * - set_up_params: Initialize and declare node parameters.
  * - load_model: Load TensorRT model via core.
- * - on_timer: Timer callback for periodic processing and publishing.
+ * - plan: Run one planning cycle (on the timer or on each tracked-objects message) and publish.
  * - on_map: Callback for receiving and processing map data.
  * - publish_debug_markers: Publish visualization markers for debugging.
  * - publish_first_traffic_light_on_route: Publish first traffic light for debug.
@@ -135,9 +136,12 @@ private:
   void load_model();
 
   /**
-   * @brief Timer callback for periodic processing and publishing.
+   * @brief Run one planning cycle and publish.
+   *
+   * Called by the timer with the tracked-objects messages polled since the last cycle, or, with
+   * plan_on_timer false, with each received tracked-objects message.
    */
-  void on_timer();
+  void plan(std::vector<TrackedObjects::ConstSharedPtr> objects);
 
   /**
    * @brief Callback for receiving and processing map data.
@@ -190,6 +194,7 @@ private:
   OnSetParametersCallbackHandle::SharedPtr set_param_res_;
   MLPlannerParams params_;
   MLPlannerDebugParams debug_params_;
+  bool plan_on_timer_{true};
 
   // Node elements
   rclcpp::TimerBase::SharedPtr timer_;
@@ -237,7 +242,10 @@ private:
     autoware_utils::InterProcessPollingSubscriber<MessageT, autoware_utils::polling_policy::Newest>;
 
   BufferingPollingSubscriber<Odometry> sub_current_odometry_{this, "~/input/odometry"};
-  BufferingPollingSubscriber<TrackedObjects> sub_tracked_objects_{this, "~/input/tracked_objects"};
+  // Exactly one subscription to ~/input/tracked_objects: polled by the timer when plan_on_timer
+  // is true, otherwise a callback subscription that triggers planning on each message.
+  std::optional<BufferingPollingSubscriber<TrackedObjects>> sub_tracked_objects_poller_;
+  rclcpp::Subscription<TrackedObjects>::SharedPtr sub_tracked_objects_;
   BufferingPollingSubscriber<autoware_perception_msgs::msg::TrafficLightGroupArray>
     sub_traffic_signals_{this, "~/input/traffic_signals", rclcpp::QoS{10}};
   BufferingPollingSubscriber<TurnIndicatorsReport> sub_turn_indicators_{
