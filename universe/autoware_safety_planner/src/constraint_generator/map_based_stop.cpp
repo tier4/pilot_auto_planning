@@ -38,6 +38,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -997,12 +999,24 @@ std::optional<double> MapBasedStopConstraintGenerator::select_road_shoulder_stop
 
 void MapBasedStopConstraintGenerator::update_stop_lines(const RouteManager & route_manager)
 {
-  const auto lanelets =
-    route_manager.get_lanelet_sequence_on_route(params_.reference_path.forward_length_m, 0.0)
+  auto lanelets =
+    route_manager
+      .get_lanelet_sequence_on_route(
+        params_.reference_path.forward_length_m, std::numeric_limits<double>::infinity())
       .as_lanelets();
 
-  // The collection depends only on the map and the lanelets of the route ahead, so it is re-run
-  // only when either changes
+  // Behind ego only the lanelet before the current one is kept, which is what the private area
+  // entry needs. Going farther back would let a crosswalk the route crosses twice keep the stop
+  // line of the first pass. A backward length cannot express "one lanelet", hence the trim.
+  const auto current = std::find_if(lanelets.begin(), lanelets.end(), [&](const auto & lanelet) {
+    return lanelet.id() == route_manager.current_lanelet().id();
+  });
+  if (current != lanelets.end() && std::distance(lanelets.begin(), current) > 1) {
+    lanelets.erase(lanelets.begin(), std::prev(current));
+  }
+
+  // The collection depends only on the map and the lanelets of the route up to the look-ahead,
+  // so it is re-run only when either changes
   std::vector<lanelet::Id> lanelet_ids;
   lanelet_ids.reserve(lanelets.size());
   for (const auto & lanelet : lanelets) {
