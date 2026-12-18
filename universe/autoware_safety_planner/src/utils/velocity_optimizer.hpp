@@ -48,7 +48,11 @@ struct VelocityOptimizerResult
 //! b = v^2 and a minimizes the time and the pseudo jerk under soft bounds on v, a and j. v_max is
 //! sampled every ds [m] from the ego (v0, a0); the first point with v_max == 0 is a stop point and
 //! every point after it stays stopped. Without a0 the first acceleration is left to the QP, within
-//! [a_min, a_max]. Returns nullopt when the QP does not solve
+//! [a_min, a_max]. The bounds are made reachable from the start: an a0 that stops the ego inside
+//! the first interval is raised to the deceleration that stops at its end, an a0 outside
+//! [a_min, a_max] widens that range by what the nominal jerk can reach from it, and v_max below the
+//! fastest braking from the start is raised to it (not when a stop point is out of its reach).
+//! Returns nullopt when the QP does not solve
 std::optional<VelocityOptimizerResult> optimize_velocity(
   const std::vector<double> & v_max, double ds, double v0, std::optional<double> a0,
   const VelocityOptimizerParams & params);

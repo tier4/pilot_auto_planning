@@ -111,6 +111,53 @@ std::vector<double> merge_filtered(
   return merged;
 }
 
+//! [m/s] a floor on the mean speed of a grid interval, where the jerk divides by it
+constexpr double MIN_MEAN_SPEED_MPS = 0.1;
+
+double mean_speed(const std::vector<double> & v, const std::size_t i)
+{
+  return std::max(0.5 * (v[i] + v[i + 1]), MIN_MEAN_SPEED_MPS);
+}
+
+//! Raises ref to the fastest braking from (v0, a0) in the QP's own model, the jerk linearized at
+//! ref: below it the speed bound cannot be met from the start, whatever the plan. The braking
+//! tightens at j_min until a_min; an a0 already below a_min is released towards a_min no faster
+//! than j_max, as the QP's jerk rows allow (it cannot jump back to a_min). 0 once stopped
+void raise_to_fastest_braking(
+  std::vector<double> & ref, const double v0, const double a0, const double a_min,
+  const double j_min, const double j_max, const double ds)
+{
+  const double two_ds = 2.0 * ds;
+  const double release_step = j_max * ds;
+  const double tighten_step = j_min * ds;
+  double b = v0 * v0;
+  double a = a0;
+  ref.front() = std::max(ref.front(), v0);
+  for (std::size_t i = 0; i + 1 < ref.size(); ++i) {
+    b = std::max(0.0, b + two_ds * a);
+    ref[i + 1] = std::max(ref[i + 1], std::sqrt(b));
+    const double v_mean = mean_speed(ref, i);
+    if (b <= 0.0) {
+      a = 0.0;
+    } else if (a < a_min) {
+      a = std::min(a_min, a + release_step / v_mean);
+    } else {
+      a = std::max(a_min, a + tighten_step / v_mean);
+    }
+  }
+}
+
+//! [m/s] the fastest braking from (v0, a0) at every grid point, the jerk linearized at the speed
+//! reached
+std::vector<double> fastest_braking(
+  const double v0, const double a0, const double a_min, const double j_min, const double j_max,
+  const double ds, const std::size_t n)
+{
+  std::vector<double> v(n, std::numeric_limits<double>::lowest());
+  raise_to_fastest_braking(v, v0, a0, a_min, j_min, j_max, ds);
+  return v;
+}
+
 TrajectoryPoint make_trajectory_point(
   const PathPointTrajectory & path, const double s, const double t, const double vel,
   const double acc, const double wheel_base_m)
@@ -135,29 +182,56 @@ std::optional<VelocityOptimizerResult> optimize_velocity(
   const std::vector<double> & v_max, const double ds, const double v0,
   const std::optional<double> a0, const VelocityOptimizerParams & params)
 {
+  // A start that stops inside the first interval drives b below 0 at its end, which no plan
+  // can follow: it brakes at the mean deceleration that stops at the end of the interval instead
+  const double v0_sq = v0 * v0;
+  std::optional<double> a_init = a0;
+  if (a_init && v0_sq + 2.0 * ds * *a_init < 0.0) {
+    a_init = -v0_sq / (2.0 * ds);
+  }
   // The filters and the linearization need a start; with a0 free it is the one at rest
-  const double a_start = a0.value_or(0.0);
+  const double a_start = a_init.value_or(0.0);
   // The points after the first stop stay stopped and are left out of the QP
   const auto stop_it =
     std::find_if(v_max.begin(), v_max.end(), [](const double v) { return v < STOP_VELOCITY_MPS; });
   const auto n = static_cast<std::size_t>(
     stop_it == v_max.end() ? v_max.size() : std::distance(v_max.begin(), stop_it) + 1);
   const std::vector<double> limit(v_max.begin(), v_max.begin() + static_cast<std::ptrdiff_t>(n));
-
   // The filtered profile is both the soft bound on v and the velocity the pseudo jerk is
   // linearized around, as in JerkFilteredSmoother
-  const auto forward = forward_jerk_filter(
-    v0, std::max(a_start, params.a_min), params.a_max, params.j_max, params.j_min, limit, ds);
-  std::vector<double> reversed(limit.rbegin(), limit.rend());
-  auto backward = forward_jerk_filter(
-    reversed.front(), 0.0, std::abs(params.a_min), std::abs(params.j_min), -std::abs(params.j_max),
-    reversed, ds);
-  std::reverse(backward.begin(), backward.end());
-  auto ref = merge_filtered(v0, a_start, params.a_min, params.j_min, forward, backward, ds);
-  // The second point is where (v0, a0) leads whatever the plan; a bound below it is always
-  // violated, which slows OSQP down to thousands of iterations
-  if (a0 && n > 1) {
-    ref[1] = std::max(ref[1], std::sqrt(std::max(v0 * v0 + 2.0 * *a0 * ds, 0.0)));
+  const auto build_ref = [&](const std::vector<double> & caps) {
+    const auto forward = forward_jerk_filter(
+      v0, std::max(a_start, params.a_min), params.a_max, params.j_max, params.j_min, caps, ds);
+    std::vector<double> reversed(caps.rbegin(), caps.rend());
+    auto backward = forward_jerk_filter(
+      reversed.front(), 0.0, std::abs(params.a_min), std::abs(params.j_min),
+      -std::abs(params.j_max), reversed, ds);
+    std::reverse(backward.begin(), backward.end());
+    auto ref = merge_filtered(v0, a_start, params.a_min, params.j_min, forward, backward, ds);
+    // The second point is where (v0, a0) leads whatever the plan; a bound below it is always
+    // violated, which slows OSQP down to thousands of iterations
+    if (a_init && n > 1) {
+      ref[1] = std::max(ref[1], std::sqrt(std::max(v0_sq + 2.0 * *a_init * ds, 0.0)));
+    }
+    return ref;
+  };
+  // Bounds below the fastest braking from the start are out of reach and only make the QP break
+  // the jerk limit, slowly. The caps are raised to it before the filters (braking linearized at its
+  // own speed), ref after them (linearized at ref, as the QP's jerk rows are). Not when ref then
+  // stays above 0 at a stop point ahead: the stop would be lifted, so ref is rebuilt from the
+  // unraised caps and the soft QP brakes harder than the limits instead
+  const double a_braking_start = a_init ? *a_init : params.a_min;
+  const auto braking_v =
+    fastest_braking(v0, a_braking_start, params.a_min, params.j_min, params.j_max, ds, n);
+  std::vector<double> raised_caps(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    raised_caps[i] = std::max(limit[i], braking_v[i]);
+  }
+  auto ref = build_ref(raised_caps);
+  raise_to_fastest_braking(ref, v0, a_braking_start, params.a_min, params.j_min, params.j_max, ds);
+  const bool stop_out_of_reach = limit.back() < STOP_VELOCITY_MPS && ref.back() > STOP_VELOCITY_MPS;
+  if (stop_out_of_reach) {
+    ref = build_ref(limit);
   }
 
   // x = [b (v^2), a, delta (over v^2), sigma (over a), gamma (over j)], n each
@@ -195,6 +269,25 @@ std::optional<VelocityOptimizerResult> optimize_velocity(
   std::vector<Eigen::Triplet<double>> a_entries;
   std::vector<double> lower(static_cast<std::size_t>(num_rows));
   std::vector<double> upper(static_cast<std::size_t>(num_rows));
+  // An a0 outside [a_min, a_max] is held: the range widens to what a0 can reach at the nominal
+  // jerk, or the fixed slack it would cost loosens the solver's stopping test for every variable
+  std::vector<double> a_lower(n, params.a_min);
+  std::vector<double> a_upper(n, params.a_max);
+  if (a_init && (*a_init < params.a_min || *a_init > params.a_max)) {
+    const double release_step = params.j_max * ds;
+    const double tighten_step = params.j_min * ds;
+    double reach_lower = *a_init;
+    double reach_upper = *a_init;
+    for (std::size_t i = 0; i < n; ++i) {
+      a_lower[i] = std::min(params.a_min, reach_lower);
+      a_upper[i] = std::max(params.a_max, reach_upper);
+      if (i + 1 < n) {
+        const double v_mean = mean_speed(ref, i);
+        reach_lower += release_step / v_mean;
+        reach_upper += tighten_step / v_mean;
+      }
+    }
+  }
   int row = 0;
   const auto bound = [&](const double lo, const double hi) {
     lower[static_cast<std::size_t>(row)] = lo;
@@ -214,7 +307,7 @@ std::optional<VelocityOptimizerResult> optimize_velocity(
     if (ref[i] < STOP_VELOCITY_MPS) {
       bound(0.0, 0.0);
     } else {
-      bound(params.a_min, params.a_max);
+      bound(a_lower[static_cast<std::size_t>(i)], a_upper[static_cast<std::size_t>(i)]);
     }
   }
   // j = da/ds * v, with v frozen at the reference
@@ -233,11 +326,11 @@ std::optional<VelocityOptimizerResult> optimize_velocity(
     bound(0.0, 0.0);
   }
   a_entries.emplace_back(row, ib, 1.0);
-  bound(v0 * v0, v0 * v0);
+  bound(v0_sq, v0_sq);
   // Hard when free: a slack on the first acceleration would go straight to the controller
   a_entries.emplace_back(row, ia, 1.0);
-  if (a0) {
-    bound(*a0, *a0);
+  if (a_init) {
+    bound(*a_init, *a_init);
   } else {
     bound(params.a_min, params.a_max);
   }
