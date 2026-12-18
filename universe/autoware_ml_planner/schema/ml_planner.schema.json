@@ -236,6 +236,12 @@
               "minimum": 1,
               "description": "Maximum SQP iterations per solve"
             },
+            "max_solve_time_ms": {
+              "type": "number",
+              "default": 150.0,
+              "minimum": 0.0,
+              "description": "Wall-time budget per solve [ms]; 0 disables it. The solver stops before an SQP iteration predicted to exceed the budget and the cycle counts as a failed solve (acados status 7, ACADOS_TIMEOUT)"
+            },
             "temporal_consistency": {
               "type": "object",
               "description": "Weakly tracks the previous cycle's own plan, shifted by the elapsed interval, so consecutive outputs stay coherent. Keep the weights clearly below the tracking weights; at comparable magnitude the term becomes a memory that stops the planner reacting to new model output",

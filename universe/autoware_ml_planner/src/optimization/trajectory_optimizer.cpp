@@ -223,25 +223,50 @@ OptimizationResult TrajectoryOptimizer::optimize(
   // Build the output trajectory from stages 1..N (t = 0.1..8.0 s, same timing convention
   // as the raw model output). Stage 0 is the base_link initial state and is not published,
   // but the whole solution is dynamically consistent with it.
+  //
+  // The velocity lower bound is soft, so hard braking can dip slightly below min_velocity_mps.
+  // Publish such stages as a standstill (clamped velocity, zero acceleration, held pose).
   Trajectory optimized;
   optimized.header = raw_trajectory.header;
   optimized.points.reserve(opt_horizon);
+  // Clamped pose: starts at the current pose (stage 0) and follows the solution while it
+  // moves forward; stays in place once the solution stops or reverses.
+  double clamped_x = solution.states[0][0];
+  double clamped_y = solution.states[0][1];
+  double clamped_yaw = solution.states[0][2];
   for (size_t i = 1; i <= opt_horizon; ++i) {
     const auto & state = solution.states[i];
+    // Velocity dipped below the minimum (soft-bound slack in use).
+    const bool is_velocity_undershoot = state[kV] < params_.min_velocity_mps;
+    // Signed distance ahead of the clamped pose; negative means the solution moved backward.
+    const double forward_progress = (state[0] - clamped_x) * std::cos(clamped_yaw) +
+                                    (state[1] - clamped_y) * std::sin(clamped_yaw);
+    // When braking, a real vehicle stops rather than running backward,
+    // so treat a velocity undershoot or backward motion as stopped.
+    const bool is_stopped = is_velocity_undershoot || forward_progress < 0.0;
+    if (!is_stopped) {
+      clamped_x = state[0];
+      clamped_y = state[1];
+      clamped_yaw = state[2];
+    }
+    // Never publish a velocity below the minimum.
+    const double clamped_velocity = std::max(state[kV], params_.min_velocity_mps);
+
     TrajectoryPoint point;
     const double time_s = opt_dt_s * static_cast<double>(i);
     point.time_from_start.sec = static_cast<int32_t>(time_s);
     point.time_from_start.nanosec =
       static_cast<uint32_t>((time_s - point.time_from_start.sec) * 1e9);
-    point.pose.position.x = state[0] + base_x;
-    point.pose.position.y = state[1] + base_y;
+    point.pose.position.x = clamped_x + base_x;
+    point.pose.position.y = clamped_y + base_y;
     point.pose.position.z = raw_trajectory.points[i - 1].pose.position.z;
     point.pose.orientation =
-      autoware_utils::create_quaternion_from_yaw(autoware_utils::normalize_radian(state[2]));
-    point.longitudinal_velocity_mps = static_cast<float>(state[kV]);
+      autoware_utils::create_quaternion_from_yaw(autoware_utils::normalize_radian(clamped_yaw));
+    point.longitudinal_velocity_mps = static_cast<float>(clamped_velocity);
     point.front_wheel_angle_rad = static_cast<float>(state[kDelta]);
-    point.acceleration_mps2 = static_cast<float>(state[kA]);
-    point.heading_rate_rps = static_cast<float>(state[kV] * std::tan(state[kDelta]) / wheelbase_m_);
+    point.acceleration_mps2 = is_velocity_undershoot ? 0.0F : static_cast<float>(state[kA]);
+    point.heading_rate_rps =
+      static_cast<float>(clamped_velocity * std::tan(state[kDelta]) / wheelbase_m_);
     optimized.points.push_back(point);
   }
   result.trajectory = std::move(optimized);

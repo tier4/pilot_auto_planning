@@ -182,6 +182,13 @@ AcadosSolverWrapper::AcadosSolverWrapper(
 
   int max_iter = std::max(params.max_sqp_iterations, 1);
   ocp_nlp_solver_opts_set(impl_->config, impl_->opts, "max_iter", &max_iter);
+
+  // Time budget: 0 disables it. MAX_CALL predicts the next SQP iteration to take as long as
+  // the slowest one so far in the same solve.
+  double timeout_max_time_s = std::max(params.max_solve_time_ms, 0.0) * 1e-3;
+  ocp_nlp_solver_opts_set(impl_->config, impl_->opts, "timeout_max_time", &timeout_max_time_s);
+  ocp_nlp_timeout_heuristic_t timeout_heuristic = MAX_CALL;
+  ocp_nlp_solver_opts_set(impl_->config, impl_->opts, "timeout_heuristic", &timeout_heuristic);
 }
 
 AcadosSolverWrapper::~AcadosSolverWrapper()

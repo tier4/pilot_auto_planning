@@ -71,6 +71,7 @@ bool optimization_params_changed(
          lhs.max_steering_rate_rps != rhs.max_steering_rate_rps ||
          lhs.max_lateral_acceleration_mps2 != rhs.max_lateral_acceleration_mps2 ||
          lhs.max_sqp_iterations != rhs.max_sqp_iterations ||
+         lhs.max_solve_time_ms != rhs.max_solve_time_ms ||
          lhs.temporal_consistency.enable != rhs.temporal_consistency.enable ||
          lhs.temporal_consistency.weight_longitudinal !=
            rhs.temporal_consistency.weight_longitudinal ||
