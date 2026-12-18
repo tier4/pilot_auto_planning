@@ -20,15 +20,21 @@
 #include <autoware/lanelet2_utils/intersection.hpp>
 #include <autoware/lanelet2_utils/topology.hpp>
 #include <autoware/motion_utils/trajectory/trajectory.hpp>
+#include <autoware_utils_geometry/boost_geometry.hpp>
 #include <autoware_utils_math/normalization.hpp>
 #include <rclcpp/duration.hpp>
 
 #include <geometry_msgs/msg/point.hpp>
 #include <visualization_msgs/msg/marker.hpp>
 
+#include <boost/geometry/algorithms/area.hpp>
+#include <boost/geometry/algorithms/correct.hpp>
+#include <boost/geometry/algorithms/intersection.hpp>
 #include <boost/geometry/algorithms/within.hpp>
 
+#include <lanelet2_core/geometry/Lanelet.h>
 #include <lanelet2_core/geometry/Polygon.h>
+#include <lanelet2_core/primitives/Polygon.h>
 #include <lanelet2_routing/RoutingGraph.h>
 #include <tf2/utils.h>
 
@@ -58,6 +64,46 @@ namespace
          autoware::experimental::lanelet2_utils::is_right_direction(lanelet);
 }
 
+[[nodiscard]] bool is_intersection_area(const lanelet::ConstPolygon3d & polygon)
+{
+  const std::string polygon_type = polygon.attributeOr("type", "");
+  return polygon_type == "intersection_area";
+}
+
+[[nodiscard]] autoware_utils_geometry::Polygon2d to_polygon2d(
+  const lanelet::BasicPolygon2d & points)
+{
+  autoware_utils_geometry::Polygon2d polygon;
+  for (const auto & point : points) {
+    polygon.outer().emplace_back(point.x(), point.y());
+  }
+  boost::geometry::correct(polygon);
+  return polygon;
+}
+
+[[nodiscard]] bool is_in_intersection_area(
+  const lanelet::ConstLanelet & lanelet, const lanelet::LaneletMap & lanelet_map)
+{
+  if (lanelet.hasAttribute("intersection_area")) {
+    return true;
+  }
+  const auto lanelet_polygon = to_polygon2d(lanelet.polygon2d().basicPolygon());
+  const auto nearby_polygons =
+    lanelet_map.polygonLayer.search(lanelet::geometry::boundingBox2d(lanelet));
+  return std::any_of(nearby_polygons.begin(), nearby_polygons.end(), [&](const auto & polygon) {
+    if (!is_intersection_area(polygon)) {
+      return false;
+    }
+    autoware_utils_geometry::MultiPolygon2d overlap;
+
+    boost::geometry::intersection(
+      lanelet_polygon, to_polygon2d(lanelet::utils::to2D(polygon.basicPolygon())), overlap);
+    // Ignore a small overlap that comes from a map drawing error at the area edge.
+    constexpr double k_min_area_overlap_m2 = 1.0;
+    return boost::geometry::area(overlap) > k_min_area_overlap_m2;
+  });
+}
+
 // The route lanelets can come from another map copy, so look up the graph lanelet by id.
 [[nodiscard]] lanelet::ConstLanelets next_lanelets_of(
   const lanelet::ConstLanelet & lanelet,
@@ -77,6 +123,10 @@ tl::expected<std::vector<lanelet::ConstLanelets>, std::string> build_lanelet_cha
   const LaneletRoute & route, const lanelet::LaneletMap & lanelet_map,
   const lanelet::routing::RoutingGraphConstPtr & routing_graph)
 {
+  // Without intersection areas in the map, a turn lanelet can be in an intersection.
+  const bool map_has_intersection_areas = std::any_of(
+    lanelet_map.polygonLayer.begin(), lanelet_map.polygonLayer.end(),
+    [](const auto & polygon) { return is_intersection_area(polygon); });
   std::vector<lanelet::ConstLanelets> chains;
   for (const auto & segment : route.segments) {
     for (const auto & primitive : segment.primitives) {
@@ -86,7 +136,9 @@ tl::expected<std::vector<lanelet::ConstLanelets>, std::string> build_lanelet_cha
           "route lanelet " + std::to_string(primitive.id) + " is not in the map");
       }
       const auto & lanelet = *lanelet_it;
-      if (is_turn_lanelet(lanelet)) {
+      if (
+        is_turn_lanelet(lanelet) &&
+        (!map_has_intersection_areas || is_in_intersection_area(lanelet, lanelet_map))) {
         continue;
       }
 
@@ -170,7 +222,7 @@ size_t find_window_end(const TrajectoryData & trajectory, const RoadFollowingPar
 
 bool is_following_lane(
   const LaneChain & chain, const TrajectoryData & trajectory, const size_t window_end,
-  const RoadFollowingParams & params)
+  const VehicleInfo & vehicle_info, const RoadFollowingParams & params)
 {
   if (window_end == 0U) {
     return true;
@@ -188,16 +240,14 @@ bool is_following_lane(
     const auto & pose = trajectory.getPoses().at(i);
     const double lateral_distance =
       autoware::experimental::lanelet2_utils::get_lateral_distance_to_centerline(chain.shape, pose);
-    if (std::abs(lateral_distance) > params.max_lateral_deviation) {
-      return false;
-    }
-
     const lanelet::BasicPoint3d position(pose.position.x, pose.position.y, pose.position.z);
     const double centerline_angle =
       autoware::experimental::lanelet2_utils::get_lanelet_angle(chain.shape, position);
     const double heading_deviation =
       autoware_utils_math::normalize_radian(tf2::getYaw(pose.orientation) - centerline_angle);
-    if (std::abs(heading_deviation) > params.max_heading_deviation) {
+    const double front_lateral_deviation =
+      lateral_distance + heading_deviation * vehicle_info.max_longitudinal_offset_m;
+    if (std::abs(front_lateral_deviation) > params.max_front_lateral_deviation) {
       return false;
     }
   }
@@ -306,11 +356,12 @@ visualization_msgs::msg::MarkerArray create_chain_markers(
 }
 
 bool RoadFollowingChecker::is_road_following(
-  const TrajectoryData & trajectory, const RoadFollowingParams & params) const
+  const TrajectoryData & trajectory, const VehicleInfo & vehicle_info,
+  const RoadFollowingParams & params) const
 {
   const size_t window_end = find_window_end(trajectory, params);
   return std::any_of(chains_.begin(), chains_.end(), [&](const LaneChain & chain) {
-    return is_following_lane(chain, trajectory, window_end, params);
+    return is_following_lane(chain, trajectory, window_end, vehicle_info, params);
   });
 }
 

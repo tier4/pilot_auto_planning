@@ -970,19 +970,18 @@ std::optional<double> MapBasedStopConstraintGenerator::select_road_shoulder_stop
       arc_length += autoware_utils_geometry::calc_distance2d(traj_points[i - 1], traj_points[i]);
     }
     if (arc_length < ego_arc_length) continue;
+    // Each lanelet query is made only where its result is read: most poses need just one.
     const auto footprint = make_vehicle_footprint(traj_points[i].pose, vehicle_info);
-    const bool in_road_lane = overlaps(footprint, /*road_lane=*/true);
-    const bool in_shoulder_lane = overlaps(footprint, /*road_lane=*/false);
 
     if (departing) {
-      if (in_road_lane) return stop_arc_length(arc_length);
+      if (overlaps(footprint, /*road_lane=*/true)) return stop_arc_length(arc_length);
       continue;
     }
 
     // Entering: stop where the footprint starts to straddle the boundary, but only once the
     // trajectory is known to end up wholly inside the shoulder: merely clipping a shoulder while
     // staying in the road lane is normal driving and must not stop the vehicle.
-    if (!in_shoulder_lane) {
+    if (!overlaps(footprint, /*road_lane=*/false)) {
       // The straddle that led here did not complete, so a later one anchors the stop instead.
       shoulder_touched = false;
       continue;
@@ -991,7 +990,7 @@ std::optional<double> MapBasedStopConstraintGenerator::select_road_shoulder_stop
       shoulder_touch_arc_length = arc_length;
       shoulder_touched = true;
     }
-    if (!in_road_lane) {
+    if (!overlaps(footprint, /*road_lane=*/true)) {
       return stop_arc_length(shoulder_touch_arc_length);
     }
   }

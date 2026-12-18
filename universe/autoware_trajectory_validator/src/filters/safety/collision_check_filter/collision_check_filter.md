@@ -5,6 +5,15 @@
 - DRAC+PET 自車、及び他車の双方が、適切な減速を行うことにより（PETマージンを確保して）衝突を回避できるかを判定
 - RSS 自車の通過領域にいる物体が急停止した際に、衝突前に停止できるかを判定
 
+## 報告レベルの上限（`global_setting.max_risk_level`）
+
+各メトリクスの risk level は `max_risk_level` で頭打ちにしてから報告する。報告したレベルが、validator の棄却判定、ranker の safety penalty、diag のすべてに使われる。
+
+- `fatal`（デフォルト）: 上限なし。
+- `high_caution`: ランク付けだけに使う。HIGH_CAUTION は feasible なので候補は棄却されない。diag は CCF に設定された moderate / emergency に一致しないので、MRM も出ない。
+
+デバッグマーカーと PlanningFactor は、上限をかける前のレベルで作る。
+
 ## 軌跡生成
 
 物体や自身が、”どの時刻”に”どのような位置と向き”にいるかを予測し、その結果を衝突判定に用いています。
