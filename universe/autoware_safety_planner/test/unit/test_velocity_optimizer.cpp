@@ -44,6 +44,15 @@ void expect_within_limits(
   }
 }
 
+//! The vehicle's nominal jerk limits, with the package's acceleration range and weights
+VelocityOptimizerParams make_vehicle_params()
+{
+  VelocityOptimizerParams params;
+  params.j_min = -0.6;
+  params.j_max = 0.6;
+  return params;
+}
+
 constexpr double TIME_STEP_S = 0.1;
 constexpr std::size_t NUM_POINTS = 201;
 
@@ -167,6 +176,157 @@ TEST(OptimizeVelocity, ShedsAnAccelerationAboveTheLimitAtTheJerkLimit)
   const double start_jerk = (result->a[1] - result->a[0]) / DS * V0;
   EXPECT_GE(start_jerk, params.j_min - 0.2);
   expect_within_limits(*result, v_max, params, 3);
+}
+
+TEST(OptimizeVelocity, HoldsAnA0AboveTheRangeAndReachesTheLimit)
+{
+  // The measured acceleration above a_max taken as a0 on a free road: the
+  // plan starts at a0 and still accelerates to the limit instead of slowing down
+  const std::vector<double> v_max(151, 11.11);
+  const auto params = make_vehicle_params();
+  constexpr double A0 = 1.575;
+  const auto result = optimize_velocity(v_max, DS, 6.88, A0, params);
+  ASSERT_TRUE(result);
+  EXPECT_NEAR(result->a[0], A0, 1.0e-3);
+  EXPECT_GE(*std::min_element(result->a.begin(), result->a.end()), -TOLERANCE);
+  EXPECT_NEAR(result->v.back(), 11.11, TOLERANCE);
+}
+
+TEST(OptimizeVelocity, HoldsAnA0BelowTheRangeAndReachesTheLimit)
+{
+  // Braking harder than a_min at the start on a free road: released at the jerk limit, then up to
+  // the limit
+  const std::vector<double> v_max(151, 11.11);
+  const auto params = make_vehicle_params();
+  constexpr double A0 = -1.6;
+  const auto result = optimize_velocity(v_max, DS, 8.0, A0, params);
+  ASSERT_TRUE(result);
+  EXPECT_NEAR(result->a[0], A0, 1.0e-3);
+  EXPECT_NEAR(result->v.back(), 11.11, TOLERANCE);
+}
+
+TEST(OptimizeVelocity, BrakesAtTheMeanDecelerationWhenA0StopsInsideTheFirstInterval)
+{
+  // v0^2 + 2 ds a0 < 0: held over the first interval, a0 would drive b below 0. The start brakes
+  // at the deceleration that stops at the end of the interval, and the plan then accelerates
+  const std::vector<double> v_max(151, 11.11);
+  const auto params = make_vehicle_params();
+  constexpr double V0 = 0.517;
+  const auto result = optimize_velocity(v_max, DS, V0, -0.635, params);
+  ASSERT_TRUE(result);
+  EXPECT_NEAR(result->a[0], -V0 * V0 / (2.0 * DS), 1.0e-3);
+  EXPECT_NEAR(result->v.back(), 11.11, TOLERANCE);
+}
+
+TEST(OptimizeVelocity, PlansWhenTheCapsAheadAreBelowTheFastestBraking)
+{
+  // Above the caps of the next metres while braking: no plan, even at a_min and
+  // j_min, gets under them. The caps out of reach rise to the fastest braking, and the plan brakes
+  // within the limits
+  std::vector<double> v_max(151, 11.11);
+  const std::vector<double> head{7.4565, 7.3931, 7.6397, 8.7023, 9.7941};
+  std::copy(head.begin(), head.end(), v_max.begin());
+  const auto params = make_vehicle_params();
+  constexpr double A0 = -0.788;
+  const auto result = optimize_velocity(v_max, DS, 7.70, A0, params);
+  ASSERT_TRUE(result);
+  EXPECT_NEAR(result->a[0], A0, 1.0e-3);
+  EXPECT_GE(*std::min_element(result->a.begin(), result->a.end()), params.a_min - TOLERANCE);
+  expect_within_limits(*result, v_max, params, 10);
+}
+
+TEST(OptimizeVelocity, ReleasesAnA0BelowTheRangeWhenJudgingAStopAhead)
+{
+  // Braking at a0 below a_min with caps under the braking curve right ahead and a stop at 31 m:
+  // released at j_max, the start stops at 30 m, so the stop is in reach and the caps rise to the
+  // braking curve. Snapped to a_min at once, the start would seem to need 32 m: the caps would stay
+  // out of reach and the plan would brake far beyond a0 and the jerk limit
+  constexpr std::size_t STOP_INDEX = 31;
+  std::vector<double> v_max(STOP_INDEX + 1, 11.11);
+  std::fill(v_max.begin() + 1, v_max.begin() + 4, 6.5);
+  v_max[STOP_INDEX] = 0.0;
+  const auto params = make_vehicle_params();
+  constexpr double V0 = 8.0;
+  constexpr double A0 = -1.6;
+  const auto result = optimize_velocity(v_max, DS, V0, A0, params);
+  ASSERT_TRUE(result);
+  EXPECT_GE(*std::min_element(result->a.begin(), result->a.end()), A0 - TOLERANCE);
+  for (std::size_t i = 0; i + 1 < result->v.size(); ++i) {
+    const double jerk =
+      0.5 * (result->v[i] + result->v[i + 1]) * (result->a[i + 1] - result->a[i]) / DS;
+    EXPECT_GE(jerk, params.j_min - 0.1) << "i=" << i;
+    EXPECT_LE(jerk, params.j_max + 0.1) << "i=" << i;
+  }
+  EXPECT_NEAR(result->v.back(), 0.0, TOLERANCE);
+}
+
+TEST(OptimizeVelocity, KeepsAStopAtTheReachOfTheQpsOwnBraking)
+{
+  // Accelerating on a free road with a stop at 51 m: braking with the jerk linearized at its own
+  // speed just stops there, the QP's own braking (linearized at the free-road ref) does not. The
+  // caps stay as they are, and the plan stops at the stop point
+  constexpr std::size_t STOP_INDEX = 51;
+  std::vector<double> v_max(STOP_INDEX + 1, 11.11);
+  v_max[STOP_INDEX] = 0.0;
+  const auto params = make_vehicle_params();
+  const auto result = optimize_velocity(v_max, DS, 7.0, 1.0, params);
+  ASSERT_TRUE(result);
+  EXPECT_NEAR(result->v[STOP_INDEX], 0.0, TOLERANCE);
+}
+
+TEST(OptimizeVelocity, RaisesCapsBelowTheBrakingWithAFreeA0)
+{
+  // a0 left to the QP above the caps of the next metres: the braking starts at a_min, the caps rise
+  // to it, and the plan stays within the acceleration and jerk limits
+  std::vector<double> v_max(151, 11.11);
+  std::fill(v_max.begin() + 1, v_max.begin() + 4, 6.5);
+  const auto params = make_vehicle_params();
+  const auto result = optimize_velocity(v_max, DS, 8.0, std::nullopt, params);
+  ASSERT_TRUE(result);
+  EXPECT_GE(*std::min_element(result->a.begin(), result->a.end()), params.a_min - TOLERANCE);
+  for (std::size_t i = 0; i + 1 < result->v.size(); ++i) {
+    const double jerk =
+      0.5 * (result->v[i] + result->v[i + 1]) * (result->a[i + 1] - result->a[i]) / DS;
+    EXPECT_GE(jerk, params.j_min - 0.1) << "i=" << i;
+    EXPECT_LE(jerk, params.j_max + 0.1) << "i=" << i;
+  }
+  EXPECT_NEAR(result->v.back(), 11.11, TOLERANCE);
+}
+
+TEST(OptimizeVelocity, BringsAnA0AboveTheRangeDownWithinTheJerkLimitBeforeAStop)
+{
+  // a0 above a_max with a stop at 60 m in reach: a comes down at the jerk limit, the plan stops
+  constexpr std::size_t STOP_INDEX = 60;
+  std::vector<double> v_max(STOP_INDEX + 1, 11.11);
+  v_max[STOP_INDEX] = 0.0;
+  const auto params = make_vehicle_params();
+  constexpr double A0 = 1.5;
+  const auto result = optimize_velocity(v_max, DS, 6.0, A0, params);
+  ASSERT_TRUE(result);
+  EXPECT_NEAR(result->a[0], A0, 1.0e-3);
+  EXPECT_LE(result->a[10], params.a_max + TOLERANCE);
+  // In reach: the plan brakes no harder than a_min, unlike the fallback for a stop out of reach
+  EXPECT_GE(*std::min_element(result->a.begin(), result->a.end()), params.a_min - TOLERANCE);
+  for (std::size_t i = 0; i < STOP_INDEX; ++i) {
+    const double jerk =
+      0.5 * (result->v[i] + result->v[i + 1]) * (result->a[i + 1] - result->a[i]) / DS;
+    EXPECT_GE(jerk, params.j_min - 0.1) << "i=" << i;
+  }
+  EXPECT_NEAR(result->v[STOP_INDEX], 0.0, TOLERANCE);
+}
+
+TEST(OptimizeVelocity, KeepsBrakingTowardsAStopOutOfReach)
+{
+  // A stop 29 m ahead at 10 m/s, out of reach of the nominal braking: the caps are not raised (the
+  // stop would be lifted), and the plan brakes harder than a_min towards it
+  constexpr std::size_t STOP_INDEX = 29;
+  std::vector<double> v_max(STOP_INDEX + 1, 11.11);
+  v_max[STOP_INDEX] = 0.0;
+  const auto params = make_vehicle_params();
+  const auto result = optimize_velocity(v_max, DS, 10.0, 0.0, params);
+  ASSERT_TRUE(result);
+  EXPECT_LT(*std::min_element(result->a.begin(), result->a.end()), params.a_min);
+  EXPECT_LT(result->v[STOP_INDEX], 0.3);
 }
 
 TEST(OptimizeVelocity, StopsAtTheFirstStopPoint)
