@@ -8,6 +8,7 @@
   <maintainer email="takumi.odashima@tier4.jp">Takumi Odashima</maintainer>
   <maintainer email="hayate.sugahara@tier4.jp">Hayate Sugahara</maintainer>
   <maintainer email="mamoru.sobue@tier4.jp">Mamoru Sobue</maintainer>
+  <maintainer email="yulin.li@tier4.jp">Yulin Li</maintainer>
 
   <license>Apache License 2.0</license>
 
@@ -21,8 +22,8 @@
   <depend>autoware_lanelet2_utils</depend>
   <depend>autoware_map_msgs</depend>
   <depend>autoware_motion_utils</depend>
-  <depend>autoware_mppi_optimizer</depend>
   <depend>autoware_object_recognition_utils</depend>
+  <depend>autoware_obstacle_proximity_checker</depend>
   <depend>autoware_osqp_interface</depend>
   <depend>autoware_perception_msgs</depend>
   <depend>autoware_planning_factor_interface</depend>

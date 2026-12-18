@@ -5,7 +5,7 @@
   <version>0.0.0</version>
   <description>Experimental package for avoidance target detection</description>
 
-  <maintainer email="taikiyamada@example.com">Taiki Yamada</maintainer>
+  <maintainer email="taiki.yamada@tier4.jp">Taiki Yamada</maintainer>
   <license>Apache License 2.0</license>
 
   <author email="taikiyamada@example.com">Taiki Yamada</author>

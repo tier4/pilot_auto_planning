@@ -19,6 +19,12 @@
         time_margin_on_target_velocity: 1.5 # [s]
         moving_object_speed_threshold: 0.5 # [m/s]
         moving_object_hysteresis_range: 0.1 # [m/s]
+        time_to_confirm_moving: 0.5 # [s]
+        time_to_confirm_stationary: 0.5 # [s]
+        reaction_range_deceleration: 1.0 # [m/s^2]
+        reaction_range_jerk: 3.0 # [m/s^3]
+        reaction_range_delay_time: 0.5 # [s]
+        reaction_range_margin: 7.0 # [m]
 
         object_type_specified_params:
           car:
@@ -30,8 +36,8 @@
                 max_ego_velocity: 12.0 # [m/s]
               stationary:
                 min_lat_margin: 0.2 # [m]
-                max_lat_margin: 1.8 # [m]
-                min_ego_velocity: 4.0 # [m/s]
+                max_lat_margin: 1.5 # [m]
+                min_ego_velocity: 5.5 # [m/s]
                 max_ego_velocity: 12.0 # [m/s]
             right:
               moving:
@@ -41,8 +47,8 @@
                 max_ego_velocity: 12.0 # [m/s]
               stationary:
                 min_lat_margin: 0.2 # [m]
-                max_lat_margin: 1.8 # [m]
-                min_ego_velocity: 4.0 # [m/s]
+                max_lat_margin: 1.5 # [m]
+                min_ego_velocity: 5.5 # [m/s]
                 max_ego_velocity: 12.0 # [m/s]
             wheel_off_track_scale: 0.0
           truck:
@@ -54,8 +60,8 @@
                 max_ego_velocity: 12.0 # [m/s]
               stationary:
                 min_lat_margin: 0.2 # [m]
-                max_lat_margin: 1.8 # [m]
-                min_ego_velocity: 4.0 # [m/s]
+                max_lat_margin: 1.5 # [m]
+                min_ego_velocity: 5.5 # [m/s]
                 max_ego_velocity: 12.0 # [m/s]
             right:
               moving:
@@ -65,8 +71,8 @@
                 max_ego_velocity: 12.0 # [m/s]
               stationary:
                 min_lat_margin: 0.2 # [m]
-                max_lat_margin: 1.8 # [m]
-                min_ego_velocity: 4.0 # [m/s]
+                max_lat_margin: 1.5 # [m]
+                min_ego_velocity: 5.5 # [m/s]
                 max_ego_velocity: 12.0 # [m/s]
             wheel_off_track_scale: 0.0
           bus:
@@ -78,8 +84,8 @@
                 max_ego_velocity: 12.0 # [m/s]
               stationary:
                 min_lat_margin: 0.2 # [m]
-                max_lat_margin: 1.8 # [m]
-                min_ego_velocity: 4.0 # [m/s]
+                max_lat_margin: 1.5 # [m]
+                min_ego_velocity: 5.5 # [m/s]
                 max_ego_velocity: 12.0 # [m/s]
             right:
               moving:
@@ -89,8 +95,8 @@
                 max_ego_velocity: 12.0 # [m/s]
               stationary:
                 min_lat_margin: 0.2 # [m]
-                max_lat_margin: 1.8 # [m]
-                min_ego_velocity: 4.0 # [m/s]
+                max_lat_margin: 1.5 # [m]
+                min_ego_velocity: 5.5 # [m/s]
                 max_ego_velocity: 12.0 # [m/s]
             wheel_off_track_scale: 0.0
           trailer:

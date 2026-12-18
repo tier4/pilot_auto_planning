@@ -32,6 +32,7 @@ using autoware::trajectory_modifier::plugin::ModelPlanningFactorID;
 using autoware::trajectory_modifier::plugin::ProcessingResult;
 using autoware::trajectory_modifier::plugin::TrajectoryPoints;
 using autoware_internal_planning_msgs::msg::PlanningFactor;
+using autoware_internal_planning_msgs::msg::PlanningFactorArray;
 using autoware_planning_msgs::msg::TrajectoryPoint;
 
 TrajectoryPoint make_point(
@@ -182,4 +183,56 @@ TEST_F(ModelPlanningFactorIDIntegrationTest, StopDisabledSkipsStopFactor)
 
   EXPECT_EQ(plugin_->process(trajectory, data), ProcessingResult::Unchanged);
   EXPECT_TRUE(plugin_->get_planning_factors().empty());
+}
+
+TEST_F(ModelPlanningFactorIDIntegrationTest, DisabledPluginDoesNotPublishPlanningFactorMessage)
+{
+  size_t received_count = 0;
+  auto sub = node_->create_subscription<PlanningFactorArray>(
+    "/planning/planning_factors/diffusion_planner", rclcpp::QoS{10},
+    [&received_count](const PlanningFactorArray::ConstSharedPtr) { ++received_count; });
+
+  params_.use_model_planning_factor_id = false;
+  plugin_->update_params(params_);
+
+  TrajectoryPoints trajectory;
+  trajectory.push_back(make_point(0.0, 0.0, 0.0f, 0.0f));
+  TrajectoryModifierData data;
+
+  EXPECT_EQ(plugin_->process(trajectory, data), ProcessingResult::Unchanged);
+  plugin_->publish_planning_factor();
+  rclcpp::spin_some(node_);
+  EXPECT_EQ(received_count, 0u);
+
+  // Re-enabling should resume publishing.
+  params_.use_model_planning_factor_id = true;
+  plugin_->update_params(params_);
+  EXPECT_EQ(plugin_->process(trajectory, data), ProcessingResult::Unchanged);
+  plugin_->publish_planning_factor();
+  rclcpp::spin_some(node_);
+  EXPECT_EQ(received_count, 1u);
+}
+
+TEST_F(
+  ModelPlanningFactorIDIntegrationTest, BothFactorFlagsDisabledDoesNotPublishPlanningFactorMessage)
+{
+  size_t received_count = 0;
+  auto sub = node_->create_subscription<PlanningFactorArray>(
+    "/planning/planning_factors/diffusion_planner", rclcpp::QoS{10},
+    [&received_count](const PlanningFactorArray::ConstSharedPtr) { ++received_count; });
+
+  params_.model_planning_factor_id.enable_stop = false;
+  params_.model_planning_factor_id.enable_slowdown = false;
+  plugin_->update_params(params_);
+
+  TrajectoryPoints trajectory;
+  trajectory.push_back(make_point(0.0, 0.0, 3.0f, 0.0f));
+  trajectory.push_back(make_point(1.5, 3.0, 0.0f, 0.0f));
+  trajectory.push_back(make_point(2.5, 4.0, 0.0f, 0.0f));
+  TrajectoryModifierData data;
+
+  EXPECT_EQ(plugin_->process(trajectory, data), ProcessingResult::Unchanged);
+  plugin_->publish_planning_factor();
+  rclcpp::spin_some(node_);
+  EXPECT_EQ(received_count, 0u);
 }

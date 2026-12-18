@@ -40,8 +40,7 @@ std::optional<CollisionDetail> find_collision_timing(
 
 DracArtifact assess(
   const trajectory::EgoTrajectoryCache & ego_trajectory_cache,
-  const trajectory::ObjectTrajectoryCache & object_trajectory_cache,
-  const autoware_vehicle_msgs::msg::TurnIndicatorsCommand & ego_turn_indicator,
+  const trajectory::ObjectTrajectoryCache & object_trajectory_cache, bool is_road_following,
   const nav_msgs::msg::Odometry & odometry,
   const autoware_perception_msgs::msg::PredictedObjects & predicted_objects,
   const lanelet::LaneletMap & lanelet_map, StopTrackers & stop_trackers,
@@ -77,7 +76,7 @@ double compute_longitudinal_velocity(const PosePoints & points, const Object & o
   return object_velocity_in_points_frame.x();
 }
 
-std::optional<double> compute_distance_to_collision(
+std::optional<RssCollision> compute_distance_to_collision(
   const TrajectoryData & ego_trajectory,
   const autoware_perception_msgs::msg::PredictedObject & object);
 

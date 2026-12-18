@@ -30,6 +30,9 @@
 #include <rclcpp/rclcpp.hpp>
 #include <tl/expected.hpp>
 
+#include <tf2_ros/buffer.h>
+#include <tf2_ros/transform_listener.h>
+
 #include <map>
 #include <memory>
 #include <optional>
@@ -139,6 +142,9 @@ private:
     this, "~/input/external_velocity_limit_mps", rclcpp::QoS{1}.transient_local()};
   VelocityLimit::ConstSharedPtr external_velocity_limit_ptr_;
 
+  tf2_ros::Buffer tf_buffer_;
+  tf2_ros::TransformListener tf_listener_;
+
   rclcpp::Publisher<autoware_utils_debug::ProcessingTimeDetail>::SharedPtr
     debug_processing_time_detail_pub_;
   rclcpp::Publisher<Trajectory>::SharedPtr pub_debug_normal_trajectory_;
@@ -166,6 +172,8 @@ private:
   void publish_planner_debug_trajectories(
     const std::string & side, const TrajectoryPlannerDebug & debug);
   std::map<std::string, rclcpp::Publisher<Trajectory>::SharedPtr> planner_debug_trajectory_pubs_;
+  std::map<std::string, rclcpp::Publisher<Int32MultiArrayStamped>::SharedPtr>
+    planner_debug_status_pubs_;
 
   /** @* */
 };

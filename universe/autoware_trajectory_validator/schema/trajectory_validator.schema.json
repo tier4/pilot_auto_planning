@@ -402,6 +402,66 @@
               },
               "required": [],
               "additionalProperties": false
+            },
+            "road_following": {
+              "type": "object",
+              "description": "Road following test that replaces the blinker test in the map based DRAC assessment.",
+              "properties": {
+                "ego_priority_rule": {
+                  "type": "string",
+                  "enum": ["road_following", "turn_signal"],
+                  "description": "Ego priority rule of the map based DRAC assessment.",
+                  "default": "turn_signal"
+                },
+                "ego_footprint_margin": {
+                  "type": "object",
+                  "properties": {
+                    "lateral": {
+                      "type": "number",
+                      "description": "Lateral margin added to both sides of the ego footprint for the road following test. A negative value shrinks the footprint [m].",
+                      "default": -0.1
+                    },
+                    "front": {
+                      "type": "number",
+                      "description": "Front margin added to the ego footprint for the road following test [m].",
+                      "default": 0.0
+                    },
+                    "rear": {
+                      "type": "number",
+                      "description": "Rear margin added to the ego footprint for the road following test [m].",
+                      "default": 0.0
+                    }
+                  },
+                  "required": [],
+                  "additionalProperties": false
+                },
+                "max_lateral_deviation": {
+                  "type": "number",
+                  "description": "Maximum distance from the base link to the lane centerline [m].",
+                  "default": 0.5,
+                  "minimum": 0.0
+                },
+                "max_heading_deviation": {
+                  "type": "number",
+                  "description": "Maximum angle between the ego heading and the lane centerline tangent [rad].",
+                  "default": 0.1,
+                  "minimum": 0.0
+                },
+                "window_distance": {
+                  "type": "number",
+                  "description": "The window covers the trajectory points up to this arc length from the first point, or up to window_time, whichever is longer [m].",
+                  "default": 30.0,
+                  "minimum": 0.0
+                },
+                "window_time": {
+                  "type": "number",
+                  "description": "The window covers the trajectory points up to this time from the first point, or up to window_distance, whichever is longer [s].",
+                  "default": 3.0,
+                  "minimum": 0.0
+                }
+              },
+              "required": [],
+              "additionalProperties": false
             }
           },
           "required": [],
@@ -537,6 +597,13 @@
               "default": 0.3,
               "minimum": 0.0
             },
+            "object_confirm_time_th": {
+              "type": "number",
+              "description": "Duration a target object must be seen before it can obstruct [s].",
+              "default": 0.3,
+              "minimum": 0.0,
+              "maximum": 10.0
+            },
             "distance_hysteresis_th": {
               "type": "number",
               "description": "Hysteresis threshold to consider the object as the same object [m].",
@@ -565,6 +632,13 @@
               "type": "boolean",
               "description": "Whether to use the embedded trajectory time to evaluate the stop duration.",
               "default": false
+            },
+            "max_approach_angle": {
+              "type": "number",
+              "description": "Maximum angle between object velocity and the crosswalk crossing axis for a moving object to be treated as approaching [rad].",
+              "default": 1.047,
+              "minimum": 0.0,
+              "maximum": 1.5707963267948966
             },
             "stopping_params": {
               "type": "object",
@@ -817,6 +891,48 @@
               "items": { "type": "string" },
               "description": "List of lanelet boundary type strings to treat as uncrossable (e.g., 'road_border').",
               "default": ["road_border"]
+            },
+            "low_boundary": {
+              "type": "object",
+              "description": "Footprint selection for boundaries that are lower than a height threshold, such as curbs. The boundary height is the boundary z at the point closest to the trajectory point, minus the z of the trajectory point.",
+              "properties": {
+                "height_threshold_m": {
+                  "type": "number",
+                  "description": "A boundary lower than this height uses the footprint with footprint_offset. The value 0.0 turns this off [m].",
+                  "default": 0.0,
+                  "minimum": 0.0
+                },
+                "footprint_offset": {
+                  "type": "object",
+                  "description": "Offset of each side of the footprint for low boundaries. A positive value expands that side and a negative value shrinks it. The footprint length and width must stay more than zero.",
+                  "properties": {
+                    "front_m": {
+                      "type": "number",
+                      "description": "Offset of the front edge [m].",
+                      "default": 0.0
+                    },
+                    "rear_m": {
+                      "type": "number",
+                      "description": "Offset of the rear edge [m].",
+                      "default": 0.0
+                    },
+                    "left_m": {
+                      "type": "number",
+                      "description": "Offset of the left edge [m].",
+                      "default": 0.0
+                    },
+                    "right_m": {
+                      "type": "number",
+                      "description": "Offset of the right edge [m].",
+                      "default": 0.0
+                    }
+                  },
+                  "required": [],
+                  "additionalProperties": false
+                }
+              },
+              "required": [],
+              "additionalProperties": false
             }
           },
           "required": [],
