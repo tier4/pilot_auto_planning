@@ -166,6 +166,12 @@ private:
   void publish_first_traffic_light_on_route() const;
 
   /**
+   * @brief Log the route line chosen for a new route message, and warn (throttled) when the ego is
+   * far from it.
+   */
+  void log_route_line();
+
+  /**
    * @brief Publish planning factors (stop/slowdown) derived from the trajectory.
    * @param trajectory The planned trajectory.
    */

@@ -179,12 +179,22 @@ If any check fails, the model is not loaded and inference is disabled.
 
 Each `lanes` point holds the left and right boundary points (4 values), without the centerline. Models that read the centerline and the boundary offsets (6 values) do not match this input.
 
-The route is given as `route_waypoints` (1 x 25 x 4): x, y, cos, sin of the route direction at points 5 m apart along the centerlines of the route lanelets, starting at the point the `route_type` parameter gives, with points beyond the end of the route set to zero. It replaces `route_lanes`, `route_lane_types`, `route_lanes_speed_limit`, `route_traffic_light_past` and `route_traffic_light_future`, so models that read those route lanelet inputs do not match this input.
+The route is given as `route_waypoints` (1 x 20 x 4): x, y, cos, sin of the route direction at points 5 m apart along the route line (measured in x and y of the ego frame, as in training), from the ego's place on the line, with points beyond the end of the route set to zero. The lane centre line to drive lies within `ROUTE_WAYPOINT_TOLERANCE_M` (1.0 m) of the route line. It replaces the 25 route waypoints that started where `route_type` said, so models that read those do not match this input.
 
-`route_type` selects where the first route waypoint lies, and must match the value the model was trained with:
+The route line is chosen once for each route message. `stored_routes_file` names the stored route lines of this map (`.npy`, layout in `route_line.hpp`). The node picks the stored route with the same goal (within 2 m) and the nearest start (within 30 m); without one, the route with this goal whose line passes within 10 m of the ego. Without a fitting stored route, or with an empty `stored_routes_file`, the line is the centerline of the route's preferred lanelets. A file that cannot be read stops the node at start. The file holds no map version: run `check-map` after every map update.
 
-- `ego_start` (default): at the ego's projection on the route.
-- `segment_start`: at the start of the route lane segment the ego is on (a lanelet piece of at most 40 m). While the selected segments stay the same, the waypoints do not depend on the ego position.
+The ego's place on the line is first searched on the whole line with the rule of the training code (`ROUTE_PLACE_STRETCH_M`, `ROUTE_PLACE_HEADING_RAD`), then only from 5 m behind to 60 m ahead of the furthest place reached. The node warns when the ego is more than 5 m from the line, and beyond 10 m it searches the whole line again.
+
+`autoware_ml_planner_stored_route_tool` (run it without arguments for all options):
+
+- `export --map <lanelet2_map.osm> --routes <routes.json> --out <stored_routes.npy>`: writes the stored route file from the preferred lanelets of each route (routes file form at the top of `stored_route_tool.cpp`).
+- `check --map ... --routes ... --stored <stored_routes.npy> --route <name> --poses <poses.csv> --out <result.csv>`: compares the route waypoints of a stored route and of the lanelet route along recorded ego poses.
+- `check-map --stored-routes <stored_routes.npy> --map <lanelet2_map.osm> [--out <stretches.csv>]`: lists the stretches of each stored line further than `ROUTE_WAYPOINT_TOLERANCE_M` from every lanelet centerline of its direction, with exit code 1 when there is one; then export the route again on the new map.
+- `from-poses --poses <poses.csv> --out <stored_routes.npy> [--name <text>]`: makes a stored route from a recorded drive (CSV with a header line and x, y, z in the map frame), without a map. Run `check-map` on the result.
+
+The sub-commands that load a map take its projection from `map_projector_info.yaml` next to the map, or from `--map-projector-info <yaml>`.
+
+The model version numbers:
 
 - **Major version**
   Incremented when there are changes in the model **inputs/outputs or architecture**.

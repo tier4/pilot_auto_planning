@@ -105,6 +105,15 @@ MLPlanner::MLPlanner(const rclcpp::NodeOptions & options)
 
   // Create core instance
   core_ = std::make_unique<MLPlannerCore>(params_, vehicle_info_);
+  if (params_.stored_routes_file.empty()) {
+    RCLCPP_INFO(
+      get_logger(), "stored_routes_file is empty: the route line comes from the lanelet route");
+  } else {
+    RCLCPP_INFO_STREAM(
+      get_logger(), "Loaded " << core_->stored_routes() << " stored routes ("
+                              << core_->stored_route_points() << " line points) from "
+                              << params_.stored_routes_file);
+  }
 
   planning_factor_interface_ = std::make_unique<PlanningFactorInterface>(this, "ml_planner");
 
@@ -172,15 +181,7 @@ void MLPlanner::set_up_params()
     this->declare_parameter<bool>("remap_unsupported_objects_to_pedestrian", false);
   params_.traffic_light_group_msg_timeout_seconds =
     this->declare_parameter<double>("traffic_light_group_msg_timeout_seconds", 0.2);
-  {
-    const auto route_type_value = this->declare_parameter<std::string>("route_type", "ego_start");
-    const auto route_type = preprocess::parse_route_type(route_type_value);
-    if (!route_type) {
-      throw std::invalid_argument(
-        "route_type must be 'ego_start' or 'segment_start', got '" + route_type_value + "'");
-    }
-    params_.route_type = *route_type;
-  }
+  params_.stored_routes_file = this->declare_parameter<std::string>("stored_routes_file", "");
   params_.batch_size = this->declare_parameter<int>("batch_size", 1);
   params_.noise_scale_list = this->declare_parameter<std::vector<double>>("noise_scale", {1.0});
 
@@ -346,6 +347,7 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   MLPlannerDebugParams new_debug_params = debug_params_;
   bool new_remap_unsupported_objects_to_pedestrian = remap_unsupported_objects_to_pedestrian_;
   bool requested_build_only = params_.build_only;
+  std::string requested_stored_routes_file = params_.stored_routes_file;
 
   update_param<std::string>(
     parameters, "model.base_model_directory", new_params.base_model_directory);
@@ -356,6 +358,7 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   update_param<bool>(parameters, "model.use_cuda_graph", new_params.use_cuda_graph);
   update_param<std::string>(parameters, "plugins_path", new_params.plugins_path);
   update_param<bool>(parameters, "build_only", requested_build_only);
+  update_param<std::string>(parameters, "stored_routes_file", requested_stored_routes_file);
   update_param<double>(parameters, "planning_frequency_hz", new_params.planning_frequency_hz);
   update_param<bool>(
     parameters, "remap_unsupported_objects_to_pedestrian",
@@ -363,13 +366,6 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   update_param<double>(
     parameters, "traffic_light_group_msg_timeout_seconds",
     new_params.traffic_light_group_msg_timeout_seconds);
-  std::optional<std::string> requested_route_type;
-  {
-    std::string route_type_value;
-    if (update_param<std::string>(parameters, "route_type", route_type_value)) {
-      requested_route_type = route_type_value;
-    }
-  }
   update_param<int>(parameters, "batch_size", new_params.batch_size);
   update_param<std::vector<double>>(parameters, "noise_scale", new_params.noise_scale_list);
 
@@ -499,6 +495,10 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   if (requested_build_only != params_.build_only) {
     return failure("build_only is a startup-only parameter and cannot be changed at runtime");
   }
+  if (requested_stored_routes_file != params_.stored_routes_file) {
+    return failure(
+      "stored_routes_file is a startup-only parameter and cannot be changed at runtime");
+  }
   if (new_params.trt_precision != "fp32" && new_params.trt_precision != "fp16") {
     return failure("model.precision must be either 'fp32' or 'fp16'");
   }
@@ -529,13 +529,6 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   }
   if (new_params.traffic_light_group_msg_timeout_seconds < 0.0) {
     return failure("traffic_light_group_msg_timeout_seconds must be non-negative");
-  }
-  if (requested_route_type) {
-    const auto route_type = preprocess::parse_route_type(*requested_route_type);
-    if (!route_type) {
-      return failure("route_type must be 'ego_start' or 'segment_start'");
-    }
-    new_params.route_type = *route_type;
   }
 #ifndef AUTOWARE_ML_PLANNER_USE_ACADOS
   if (opt.enable) {
@@ -661,6 +654,37 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   return result;
 }
 
+void MLPlanner::log_route_line()
+{
+  const MLPlannerCore::RouteLineChoice & choice = core_->route_line_choice();
+  if (choice.changed) {
+    if (choice.stored_route) {
+      RCLCPP_INFO(
+        get_logger(), "Route line: stored route %zu (picked by %s), %zu points, %.1f m",
+        *choice.stored_route, choice.picked_by_start ? "start and goal" : "goal and ego place",
+        choice.num_points, choice.length_m);
+    } else if (choice.num_points > 0) {
+      if (core_->stored_routes() > 0) {
+        RCLCPP_WARN(
+          get_logger(), "No stored route fits the start and goal of the route: lanelet route used");
+      }
+      RCLCPP_INFO(
+        get_logger(), "Route line: lanelet route, %zu points, %.1f m", choice.num_points,
+        choice.length_m);
+    } else {
+      RCLCPP_WARN(
+        get_logger(), "The lanelet route gives no route line: route_waypoints is all zero");
+    }
+  }
+  const preprocess::RouteLineStatus & status = core_->route_line_status();
+  if (choice.num_points > 0 && status.distance_m > constants::ROUTE_LINE_WARNING_DISTANCE_M) {
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *this->get_clock(), constants::LOG_THROTTLE_INTERVAL_MS,
+      "Ego is %.1f m from the route line%s", status.distance_m,
+      status.searched_whole_line ? " (lost: the whole line was searched)" : "");
+  }
+}
+
 void MLPlanner::publish_first_traffic_light_on_route() const
 {
   const auto msg = core_->get_first_traffic_light_on_route();
@@ -768,6 +792,8 @@ void MLPlanner::on_timer()
   }
 
   auto input_data_result = core_->create_input_data(buffer_result.value());
+  // Also when the input fails, so the route line chosen for a new route is logged
+  log_route_line();
   if (!input_data_result) {
     RCLCPP_WARN_THROTTLE(
       get_logger(), *this->get_clock(), constants::LOG_THROTTLE_INTERVAL_MS,

@@ -41,7 +41,8 @@ std::unique_ptr<LaneSegmentContext> build_map_context(
 
 InputBuilderResult create_input_data_map(
   const FrameInputs & frame_inputs, const LaneSegmentContext & map_context,
-  const VehicleSpec & vehicle_spec, const InputBuilderParams & params)
+  const RouteLine & route_line, const double route_place_arc_m, const VehicleSpec & vehicle_spec,
+  const InputBuilderParams & params)
 {
   if (frame_inputs.ego_history.empty()) {
     return tl::unexpected(std::string{"Ego history is empty"});
@@ -56,10 +57,6 @@ InputBuilderResult create_input_data_map(
   const geometry_msgs::msg::Pose & pose_center = kinematic_state.pose.pose;
   const Eigen::Matrix4d ego_to_map_transform = utils::pose_to_matrix4d(pose_center);
   const Eigen::Matrix4d map_to_ego_transform = utils::inverse(ego_to_map_transform);
-  const auto center_x = static_cast<float>(pose_center.position.x);
-  const auto center_y = static_cast<float>(pose_center.position.y);
-  const auto center_z = static_cast<float>(pose_center.position.z);
-  const double center_yaw = utils::yaw_from_quaternion(pose_center.orientation);
 
   // Ego history
   input_data_map["ego_agent_past"] = create_ego_history(
@@ -98,15 +95,9 @@ InputBuilderResult create_input_data_map(
       infer_traffic_light_future(input_data_map.at("lane_traffic_light_past"));
   }
 
-  // Route waypoints on ego reference frame, along the centerlines of the route segments
-  {
-    const std::vector<int64_t> segment_indices = map_context.select_route_segment_indices(
-      frame_inputs.route, map_to_ego_transform, center_x, center_y, center_z, center_yaw,
-      NUM_SEGMENTS_IN_ROUTE);
-    input_data_map["route_waypoints"] = map_context.create_route_waypoint_tensor(
-      map_to_ego_transform, segment_indices, NUM_ROUTE_WAYPOINTS, ROUTE_WAYPOINT_SPACING_M,
-      params.route_type);
-  }
+  // Route waypoints on ego reference frame, from the ego's place on the route line
+  input_data_map["route_waypoints"] =
+    create_route_waypoints(route_line, route_place_arc_m, map_to_ego_transform);
 
   // Intersection areas, stop lines, and road borders
   input_data_map["intersection_area"] =

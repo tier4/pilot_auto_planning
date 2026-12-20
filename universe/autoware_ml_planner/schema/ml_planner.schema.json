@@ -67,11 +67,10 @@
           "exclusiveMinimum": 0,
           "description": "Timeout for traffic light group messages (seconds)"
         },
-        "route_type": {
+        "stored_routes_file": {
           "type": "string",
-          "default": "ego_start",
-          "enum": ["ego_start", "segment_start"],
-          "description": "Start of route_waypoints: the ego projection on the route (ego_start) or the start of the ego's route segment (segment_start). Must match the model."
+          "default": "",
+          "description": "Absolute path of the stored route lines of this map (.npy float64 table, layout in route_line.hpp), picked by the start and the goal of the route message. Empty, or no fitting stored route: the line of the route's lanelets is used. Read at start only."
         },
         "build_only": {
           "type": "boolean",
@@ -437,7 +436,7 @@
         "model",
         "planning_frequency_hz",
         "traffic_light_group_msg_timeout_seconds",
-        "route_type",
+        "stored_routes_file",
         "batch_size",
         "noise_scale",
         "planning_factor",

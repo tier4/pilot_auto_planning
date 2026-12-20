@@ -50,6 +50,19 @@ constexpr double LANE_SEGMENT_MAX_LENGTH_M = 40.0;
 // linear interpolation. Original points are always kept. A road border piece of
 // POINTS_PER_ROAD_BORDER points is at most (POINTS_PER_ROAD_BORDER - 1) * this long.
 constexpr double ROAD_BORDER_MAX_STEP_M = 2.5;
+// Route line (preprocessing/items/route_line.hpp).
+// Largest distance between neighboring points of a stored route line [m].
+constexpr double STORED_ROUTE_POINT_SPACING_M = 0.5;
+// A stored route belongs to a route message whose goal and start are within these distances [m].
+constexpr double STORED_ROUTE_SAME_GOAL_M = 2.0;
+constexpr double STORED_ROUTE_SAME_START_M = 30.0;
+// Search window around the furthest place reached on the line [m].
+constexpr double ROUTE_LINE_WINDOW_BEHIND_M = 5.0;
+constexpr double ROUTE_LINE_WINDOW_AHEAD_M = 60.0;
+// The node warns when the ego is further than this from the line [m].
+constexpr double ROUTE_LINE_WARNING_DISTANCE_M = 5.0;
+// Further than this from the line [m] the ego is lost and the whole line is searched again.
+constexpr double ROUTE_LINE_LOST_DISTANCE_M = 10.0;
 
 }  // namespace autoware::ml_planner::constants
 

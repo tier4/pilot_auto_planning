@@ -25,6 +25,7 @@
 #include "autoware/ml_planner/postprocessing/road_border_avoidance.hpp"
 #include "autoware/ml_planner/preprocessing/input_builder.hpp"
 #include "autoware/ml_planner/preprocessing/items/map.hpp"
+#include "autoware/ml_planner/preprocessing/items/route_line.hpp"
 #include "autoware/ml_planner/preprocessing/items/traffic_signals.hpp"
 #include "autoware/ml_planner/utils/timed_buffer.hpp"
 
@@ -114,7 +115,7 @@ struct MLPlannerParams
   bool build_only;
   double planning_frequency_hz;
   double traffic_light_group_msg_timeout_seconds;
-  preprocess::RouteType route_type{preprocess::RouteType::EgoStart};
+  std::string stored_routes_file;
   int batch_size;
   std::vector<double> noise_scale_list;
   optimization::TrajectoryOptimizationParams trajectory_optimization;
@@ -272,7 +273,35 @@ public:
    */
   const LaneletRoute::ConstSharedPtr & get_route() const { return route_ptr_; }
 
+  /// The route line chosen for a route message.
+  struct RouteLineChoice
+  {
+    bool changed{false};                 ///< Chosen in the last create_input_data.
+    std::optional<size_t> stored_route;  ///< Index of the stored route; nothing: the lanelet route.
+    bool picked_by_start{false};         ///< See preprocess::StoredRoutePick::by_start.
+    size_t num_points{0};                ///< Line points; 0: no line, the input is zero.
+    double length_m{0.0};
+  };
+
+  /// Number of stored routes; 0 when no stored route file is given.
+  size_t stored_routes() const { return stored_routes_.size(); }
+
+  /// Number of line points of all stored routes.
+  size_t stored_route_points() const;
+
+  const RouteLineChoice & route_line_choice() const { return route_line_choice_; }
+
+  /// The ego's place on the route line in the last create_input_data.
+  const preprocess::RouteLineStatus & route_line_status() const
+  {
+    return route_line_follower_.status();
+  }
+
 private:
+  /// Choose the route line for the current route message: the stored route that fits it, or
+  /// without one the line of the route's lanelets.
+  void choose_route_line(const LaneletRoute & route, const geometry_msgs::msg::Pose & ego_pose);
+
   // Parameters
   MLPlannerParams params_;
   VehicleInfo vehicle_info_;
@@ -313,6 +342,14 @@ private:
   std::shared_ptr<const lanelet::LaneletMap> lanelet_map_ptr_;
   LaneletRoute::ConstSharedPtr route_ptr_;
   std::unique_ptr<preprocess::LaneSegmentContext> lane_segment_context_;
+
+  // Stored routes, read once at start
+  std::vector<preprocess::StoredRoute> stored_routes_;
+  // The route message the route line was chosen for; reset to choose again
+  std::optional<LaneletRoute> route_line_route_;
+  RouteLineChoice route_line_choice_;
+  // The route line and the ego's place on it
+  preprocess::RouteLineFollower route_line_follower_;
 };
 
 }  // namespace autoware::ml_planner

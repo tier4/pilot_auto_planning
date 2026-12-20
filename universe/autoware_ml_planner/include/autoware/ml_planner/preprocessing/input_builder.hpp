@@ -17,6 +17,7 @@
 
 #include "autoware/ml_planner/preprocessing/items/agent.hpp"
 #include "autoware/ml_planner/preprocessing/items/map.hpp"
+#include "autoware/ml_planner/preprocessing/items/route_line.hpp"
 #include "autoware/ml_planner/preprocessing/message_view.hpp"
 #include "autoware/ml_planner/preprocessing/preprocessing_utils.hpp"
 
@@ -95,7 +96,6 @@ struct FrameInputs
 struct InputBuilderParams
 {
   double traffic_light_group_msg_timeout_seconds{0.2};
-  RouteType route_type{RouteType::EgoStart};
 };
 
 struct InputBuilderOutput
@@ -122,10 +122,14 @@ std::unique_ptr<LaneSegmentContext> build_map_context(
  * "initial_noise" (inference-only random noise). No normalization and
  * no batch replication is applied; callers layer those on top as needed.
  * All features are expressed in the ego frame at frame_inputs.frame_time.
+ *
+ * @param route_line Route line in the map frame; without points the route waypoints are zero.
+ * @param route_place_arc_m The ego's place on route_line [m].
  */
 InputBuilderResult create_input_data_map(
   const FrameInputs & frame_inputs, const LaneSegmentContext & map_context,
-  const VehicleSpec & vehicle_spec, const InputBuilderParams & params);
+  const RouteLine & route_line, const double route_place_arc_m, const VehicleSpec & vehicle_spec,
+  const InputBuilderParams & params);
 
 }  // namespace preprocess
 }  // namespace autoware::ml_planner

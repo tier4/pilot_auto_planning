@@ -132,6 +132,7 @@ MLPlannerCore::MLPlannerCore(const MLPlannerParams & params, const VehicleInfo &
     throw std::invalid_argument(
       "batch_size must be 1 or 2 and noise_scale must contain exactly batch_size values");
   }
+  stored_routes_ = preprocess::load_stored_routes(params_.stored_routes_file);
 #ifdef AUTOWARE_ML_PLANNER_USE_ACADOS
   if (params_.trajectory_optimization.enable) {
     trajectory_optimizer_ = std::make_unique<optimization::TrajectoryOptimizer>(
@@ -215,6 +216,7 @@ void MLPlannerCore::set_map(const std::shared_ptr<const lanelet::LaneletMap> & l
 {
   lanelet_map_ptr_ = lanelet_map_ptr;
   lane_segment_context_ = std::make_unique<preprocess::LaneSegmentContext>(lanelet_map_ptr);
+  route_line_route_.reset();
   if (road_border_avoidance_ && lanelet_map_ptr) {
     road_border_avoidance_->set_map(*lanelet_map_ptr);
   }
@@ -304,11 +306,26 @@ preprocess::TensorMapResult MLPlannerCore::create_input_data(
   if (!lane_segment_context_) {
     return tl::unexpected(std::string{"Map context is unavailable"});
   }
+  if (frame_inputs.ego_history.empty()) {
+    return tl::unexpected(std::string{"Ego history is empty"});
+  }
+
+  // The route line is chosen once per route message; the ego's place on it is updated every frame
+  const geometry_msgs::msg::Pose & ego_pose = frame_inputs.ego_history.back().pose.pose;
+  route_line_choice_.changed = false;
+  if (!route_line_route_ || *route_line_route_ != frame_inputs.route) {
+    choose_route_line(frame_inputs.route, ego_pose);
+  }
+  const bool has_place = route_line_follower_.update(
+    ego_pose.position.x, ego_pose.position.y, utils::yaw_from_quaternion(ego_pose.orientation));
+  const preprocess::RouteLine no_line;
+  const preprocess::RouteLine & route_line = has_place ? route_line_follower_.line() : no_line;
 
   const preprocess::InputBuilderParams builder_params{
-    params_.traffic_light_group_msg_timeout_seconds, params_.route_type};
+    params_.traffic_light_group_msg_timeout_seconds};
   auto single_input_result = preprocess::create_input_data_map(
-    frame_inputs, *lane_segment_context_, vehicle_spec_, builder_params);
+    frame_inputs, *lane_segment_context_, route_line, route_line_follower_.status().arc_m,
+    vehicle_spec_, builder_params);
   if (!single_input_result) {
     return tl::unexpected(single_input_result.error());
   }
@@ -326,6 +343,44 @@ preprocess::TensorMapResult MLPlannerCore::create_input_data(
   input_data_map["initial_noise"] = create_initial_noise(params_.noise_scale_list);
 
   return input_data_map;
+}
+
+void MLPlannerCore::choose_route_line(
+  const LaneletRoute & route, const geometry_msgs::msg::Pose & ego_pose)
+{
+  route_line_route_ = route;
+  route_line_choice_ = RouteLineChoice{};
+  route_line_choice_.changed = true;
+  const geometry_msgs::msg::Point & start = route.start_pose.position;
+  const geometry_msgs::msg::Point & goal = route.goal_pose.position;
+  const std::optional<preprocess::StoredRoutePick> pick = preprocess::pick_stored_route(
+    stored_routes_, start.x, start.y, goal.x, goal.y, ego_pose.position.x, ego_pose.position.y,
+    utils::yaw_from_quaternion(ego_pose.orientation));
+  preprocess::RouteLine line;
+  if (pick) {
+    line = stored_routes_[pick->route].line;
+    route_line_choice_.stored_route = pick->route;
+    route_line_choice_.picked_by_start = pick->by_start;
+  } else {
+    try {
+      line = preprocess::make_route_line(lane_segment_context_->create_route_line(route));
+    } catch (const std::invalid_argument &) {
+      // Fewer than two line points: no line, the route_waypoints input is zero
+      line = preprocess::RouteLine{};
+    }
+  }
+  route_line_choice_.num_points = line.points.size();
+  route_line_choice_.length_m = line.arc.empty() ? 0.0 : line.arc.back();
+  route_line_follower_ = preprocess::RouteLineFollower(std::move(line));
+}
+
+size_t MLPlannerCore::stored_route_points() const
+{
+  size_t num_points = 0;
+  for (const preprocess::StoredRoute & route : stored_routes_) {
+    num_points += route.line.points.size();
+  }
+  return num_points;
 }
 
 rclcpp::Time MLPlannerCore::frame_time() const

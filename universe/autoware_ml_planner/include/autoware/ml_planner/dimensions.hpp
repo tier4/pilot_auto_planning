@@ -18,6 +18,7 @@
 #include "autoware/ml_planner/preprocessing/items/map.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 
 namespace autoware::ml_planner
@@ -94,10 +95,19 @@ inline constexpr std::array<int64_t, 3> LANE_TYPES_SHAPE = {1, NUM_SEGMENTS_IN_L
 inline constexpr std::array<int64_t, 3> LANES_HAS_SPEED_LIMIT_SHAPE = {1, NUM_SEGMENTS_IN_LANE, 1};
 inline constexpr std::array<int64_t, 3> LANES_SPEED_LIMIT_SHAPE = {1, NUM_SEGMENTS_IN_LANE, 1};
 // Route waypoints: x, y, cos, sin of the route direction at points ROUTE_WAYPOINT_SPACING_M apart
-// along the route from the start given by route_type. Points past the route end are zero.
-inline constexpr int64_t NUM_ROUTE_WAYPOINTS = 25;
+// along the route line from the ego's place on it. Points past the route end are zero.
+inline constexpr int64_t NUM_ROUTE_WAYPOINTS = 20;
 inline constexpr double ROUTE_WAYPOINT_SPACING_M = 5.0;
 inline constexpr std::array<int64_t, 3> ROUTE_WAYPOINTS_SHAPE = {1, NUM_ROUTE_WAYPOINTS, POSE_DIM};
+inline constexpr int64_t ROUTE_WAYPOINT_IDX_COS = 2;
+inline constexpr int64_t ROUTE_WAYPOINT_IDX_SIN = 3;
+// The lane centre line to drive lies within this distance of the route line [m]; training shifts
+// the route sideways by up to this much.
+inline constexpr double ROUTE_WAYPOINT_TOLERANCE_M = 1.0;
+// The ego's place on the route line is in the earliest stretch within this distance [m] and
+// heading difference [rad] of the ego.
+inline constexpr double ROUTE_PLACE_STRETCH_M = 5.0;
+inline constexpr double ROUTE_PLACE_HEADING_RAD = 60.0 * M_PI / 180.0;
 inline constexpr std::array<int64_t, 4> INTERSECTION_AREA_SHAPE = {
   1, NUM_INTERSECTION_AREAS, POINTS_PER_INTERSECTION_AREA, 2};
 inline constexpr std::array<int64_t, 4> STOP_LINES_SHAPE = {

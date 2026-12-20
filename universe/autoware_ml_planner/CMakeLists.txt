@@ -55,6 +55,7 @@ set(ML_PLANNER_SOURCES
   src/preprocessing/items/ego_shape.cpp
   src/preprocessing/items/goal_pose.cpp
   src/preprocessing/items/map.cpp
+  src/preprocessing/items/route_line.cpp
   src/preprocessing/items/traffic_signals.cpp
   src/preprocessing/items/turn_indicators.cpp
   src/preprocessing/preprocessing_utils.cpp
@@ -135,6 +136,15 @@ autoware_agnocast_wrapper_register_node(autoware_ml_planner_component
   AGNOCAST_EXECUTOR AgnocastOnlyCallbackIsolatedExecutor
 )
 
+# Tool that writes the stored route file from a lanelet map and the routes' lanelets, and compares
+# the route_waypoints input of a stored route with the one of the lanelet route on recorded poses, checks
+# the stored routes against a new map, and makes a stored route from a recorded drive.
+ament_auto_add_executable(autoware_ml_planner_stored_route_tool
+  src/tools/stored_route_tool.cpp
+  src/tools/route_line_tools.cpp
+)
+target_link_libraries(autoware_ml_planner_stored_route_tool autoware_ml_planner_component)
+
 if(BUILD_TESTING)
   set(ML_PLANNER_TEST_SOURCES
     test/lane_segment_split_test.cpp
@@ -150,8 +160,9 @@ if(BUILD_TESTING)
     test/map_level_selection_test.cpp
     test/road_border_avoidance_test.cpp
     test/road_border_split_test.cpp
+    test/route_line_test.cpp
+    test/route_line_tools_test.cpp
     test/route_segment_selection_test.cpp
-    test/route_waypoints_test.cpp
     test/turn_indicator_hold_test.cpp
     test/utils_test.cpp
   )
@@ -163,6 +174,7 @@ if(BUILD_TESTING)
 
   ament_add_ros_isolated_gtest(test_ml_planner
     ${ML_PLANNER_TEST_SOURCES}
+    src/tools/route_line_tools.cpp
   )
   target_link_libraries(test_ml_planner autoware_ml_planner_component)
   ament_target_dependencies(test_ml_planner

@@ -143,15 +143,6 @@ using autoware::ml_planner::LaneSegment;
 using autoware_planning_msgs::msg::LaneletRoute;
 using autoware_planning_msgs::msg::LaneletSegment;
 
-/// Where the route waypoints start.
-enum class RouteType {
-  EgoStart,      ///< Ego projection on the route ("ego_start").
-  SegmentStart,  ///< Start of the ego's route segment ("segment_start").
-};
-
-/// Parse "ego_start" or "segment_start"; std::nullopt otherwise.
-std::optional<RouteType> parse_route_type(const std::string & value);
-
 /**
  * @brief Context class that encapsulates static lane segment processing data and operations.
  *
@@ -211,22 +202,17 @@ public:
     const int64_t max_segments) const;
 
   /**
-   * @brief Create the route waypoint tensor from selected route segment indices.
+   * @brief The line of a whole route in the map frame.
    *
-   * The centerlines of the segments are joined in the given order into one line in the ego
-   * frame, and sample_route_waypoints places the waypoints on it. Segments that
-   * create_tensor_data_from_indices would skip are skipped.
+   * The centerlines of the segments of the route's preferred lanelets are joined in route order,
+   * from the start of the first lanelet to the end of the last one. Lanelets that are not in the
+   * map and segments that create_tensor_data_from_indices would skip are skipped.
    *
-   * @param transform_matrix Transformation matrix to apply to the points.
-   * @param segment_indices Route segment indices, in route order.
-   * @param num_waypoints Number of waypoints.
-   * @param spacing_m Distance between two consecutive waypoints along the route [m].
-   * @param route_type Where the waypoints start.
-   * @return Route waypoints with shape (num_waypoints, 4).
+   * @param route Route message.
+   * @return Line points in the map frame, in meters; consecutive segments repeat their shared
+   * point.
    */
-  xt::xarray<float> create_route_waypoint_tensor(
-    const Eigen::Matrix4d & transform_matrix, const std::vector<int64_t> & segment_indices,
-    const int64_t num_waypoints, const double spacing_m, const RouteType route_type) const;
+  std::vector<LanePoint> create_route_line(const LaneletRoute & route) const;
 
   /**
    * @brief Get (traffic light id, turn_direction) of the given lane segments.
@@ -294,22 +280,6 @@ struct TrafficLightStatus
 TrafficLightStatus identify_current_light_status(
   const int64_t turn_direction,
   const std::vector<autoware_perception_msgs::msg::TrafficLightElement> & traffic_light_elements);
-
-/**
- * @brief Place waypoints at equal spacing along a line.
- *
- * Starts at the ego projection (EgoStart) or at the first point of the line (SegmentStart).
- * Each waypoint holds x, y, cos, sin; waypoints past the line end are zero.
- *
- * @param line Points of the line in the ego frame, in route order.
- * @param num_waypoints Number of waypoints.
- * @param spacing_m Distance between two consecutive waypoints along the line [m].
- * @param route_type Where the waypoints start.
- * @return Route waypoints with shape (num_waypoints, 4).
- */
-xt::xarray<float> sample_route_waypoints(
-  const std::vector<Eigen::Vector2d> & line, const int64_t num_waypoints, const double spacing_m,
-  const RouteType route_type);
 
 }  // namespace autoware::ml_planner::preprocess
 
