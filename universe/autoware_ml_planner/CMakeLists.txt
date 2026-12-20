@@ -144,6 +144,12 @@ ament_auto_add_executable(autoware_ml_planner_stored_route_tool
   src/tools/route_line_tools.cpp
 )
 target_link_libraries(autoware_ml_planner_stored_route_tool autoware_ml_planner_component)
+if(ML_PLANNER_HAS_ACADOS)
+  # libacados.so has no run path, and the env hook that adds its folder is not active while this package
+  # builds: tell the linker where the libraries that libacados.so needs are.
+  target_link_options(autoware_ml_planner_stored_route_tool PRIVATE
+    "LINKER:-rpath-link,${ACADOS_SOURCE_DIR}/lib")
+endif()
 
 if(BUILD_TESTING)
   set(ML_PLANNER_TEST_SOURCES
