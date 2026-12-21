@@ -41,6 +41,7 @@
   <depend>lanelet2_traffic_rules</depend>
   <depend>libexpected-dev</depend>
   <depend>libssl-dev</depend>
+  <depend>ml_planner_adapter</depend>
   <depend>nav_msgs</depend>
   <depend>nlohmann-json-dev</depend>
   <depend>rclcpp</depend>

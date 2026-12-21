@@ -48,6 +48,16 @@ Eigen::Matrix3d quaternion_to_matrix(const geometry_msgs::msg::Quaternion & q_ms
 }
 }  // namespace
 
+std::vector<lanelet::Id> preferred_lane_ids(const autoware_planning_msgs::msg::LaneletRoute & route)
+{
+  std::vector<lanelet::Id> ids;
+  ids.reserve(route.segments.size());
+  for (const auto & segment : route.segments) {
+    ids.push_back(segment.preferred_primitive.id);
+  }
+  return ids;
+}
+
 bool check_input_map(const std::unordered_map<std::string, xt::xarray<float>> & input_map)
 {
   for (const auto & tup : input_map) {

@@ -18,7 +18,10 @@
 #include <Eigen/Dense>
 #include <xtensor/xarray.hpp>
 
+#include <autoware_planning_msgs/msg/lanelet_route.hpp>
 #include <nav_msgs/msg/odometry.hpp>
+
+#include <lanelet2_core/Forward.h>
 
 #include <string>
 #include <unordered_map>
@@ -27,6 +30,10 @@
 
 namespace autoware::ml_planner::utils
 {
+
+/// Return each route segment's preferred lane ID in route order.
+std::vector<lanelet::Id> preferred_lane_ids(
+  const autoware_planning_msgs::msg::LaneletRoute & route);
 
 /**
  * @brief Checks if the input map contains valid data.
