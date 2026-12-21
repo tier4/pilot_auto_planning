@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// cspell:ignore igamma isigma
 #include "velocity_optimizer.hpp"
 
 #include <Eigen/Sparse>
@@ -406,7 +407,15 @@ std::optional<TrajectoryPoints> plan_velocity(
   const double ds = length / static_cast<double>(intervals);
   constexpr double EPS = 1e-6;
   std::vector<double> v_max(intervals + 1);
-  double prev_steer = std::atan(path.curvature(s0) * params.wheel_base_m);
+  // The steer rate is averaged over steer_rate_window_m, around the interval ending at the grid
+  // point: read over one interval, a short wiggle of the curvature of the path, which the steering
+  // does not follow, lowers the speed bound and brakes the plan hard
+  std::vector<double> steers(intervals + 1);
+  for (std::size_t i = 0; i <= intervals; ++i) {
+    steers[i] = std::atan(path.curvature(s0 + static_cast<double>(i) * ds) * params.wheel_base_m);
+  }
+  const auto window = std::max<std::size_t>(
+    1, static_cast<std::size_t>(std::lround(params.steer_rate_window_m / ds)));
   for (std::size_t i = 0; i <= intervals; ++i) {
     const double s = s0 + static_cast<double>(i) * ds;
     const double lo = std::clamp(s - ds + EPS, 0.0, path_length);
@@ -420,9 +429,12 @@ std::optional<TrajectoryPoints> plan_velocity(
     if (std::abs(kappa) > 1e-6) {
       v = std::min(v, std::sqrt(params.lat_accel / std::abs(kappa)));
     }
-    const double steer = std::atan(kappa * params.wheel_base_m);
-    const double steer_grad = std::abs(steer - prev_steer) / ds;  // [rad/m]
-    prev_steer = steer;
+    double steer_grad = 0.0;  // [rad/m]
+    if (i > 0) {
+      const std::size_t last = std::min(intervals, i + window / 2);
+      const std::size_t span = std::min(last, window);
+      steer_grad = std::abs(steers[last] - steers[last - span]) / (static_cast<double>(span) * ds);
+    }
     if (steer_grad > 1e-6) {
       v = std::min(v, params.steer_rate / steer_grad);
     }
