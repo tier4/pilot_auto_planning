@@ -30,7 +30,7 @@ colcon build --base-paths src --packages-up-to autoware_ml_planner --cmake-args 
 source install/setup.bash
 ```
 
-The CUDA manifest pins T4Scene and DiffusionPlanner2. Colcon discovers DiffusionPlanner2’s native adapter as a workspace dependency. Its Python binding is off by default.
+The CUDA manifest pins the released T4Scene v1.0.0 SDK and the upstream DiffusionPlanner2 revision containing the shared adapter. Colcon discovers DiffusionPlanner2’s native adapter as a workspace dependency. Its Python binding is off by default.
 
 Install the major-version-7 model and matching `metadata.json` in the directory
 selected by `model.base_model_directory`. The default ONNX filename is
