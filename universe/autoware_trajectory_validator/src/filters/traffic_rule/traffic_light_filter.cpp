@@ -205,12 +205,21 @@ TrafficLightFilter::result_t TrafficLightFilter::is_feasible(
     return risk_level;
   };
 
+  // value reported when the traj doesn't cross the stop line and risk level is SAFE.
+  constexpr double no_cross_metric_value = 100.0;
+  auto metric_value = [&](const bool is_crossing, const double arc_length_to_stop_line) {
+    if (!is_crossing) return no_cross_metric_value;
+    const auto ego_front_to_stop_line =
+      arc_length_to_stop_line - vehicle_info_ptr_->max_longitudinal_offset_m;
+    return ego_front_to_stop_line - stopping_distance_.minimum.value_or(0.0);
+  };
+
   metrics.push_back(
     autoware_internal_planning_msgs::build<MetricReport>()
       .validator_name(get_name())
       .validator_category(category())
       .metric_name("check_crossing_red_light")
-      .metric_value(0.0)
+      .metric_value(metric_value(is_crossing_red, red_arc_length_to_stop_line))
       .risk(make_risk(is_crossing_red, red_arc_length_to_stop_line)));
 
   metrics.push_back(
@@ -218,7 +227,7 @@ TrafficLightFilter::result_t TrafficLightFilter::is_feasible(
       .validator_name(get_name())
       .validator_category(category())
       .metric_name("check_crossing_amber_light")
-      .metric_value(0.0)
+      .metric_value(metric_value(is_crossing_amber, amber_arc_length_to_stop_line))
       .risk(make_risk(is_crossing_amber, amber_arc_length_to_stop_line)));
 
   auto planning_factors = [&]() {
