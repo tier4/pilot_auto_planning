@@ -67,12 +67,6 @@
           "exclusiveMinimum": 0,
           "description": "Timeout for traffic light group messages (seconds)"
         },
-        "route_type": {
-          "type": "string",
-          "default": "ego_start",
-          "enum": ["ego_start", "segment_start"],
-          "description": "Start of route_waypoints: the ego projection on the route (ego_start) or the start of the ego's route segment (segment_start). Must match the model."
-        },
         "build_only": {
           "type": "boolean",
           "default": false,
@@ -93,6 +87,12 @@
           },
           "default": [1.0],
           "description": "Initial Gaussian noise scale for each batch item. Its length must equal batch_size."
+        },
+        "line_string_max_step_m": {
+          "type": "number",
+          "default": 5.0,
+          "exclusiveMinimum": 0,
+          "description": "Maximum arc-length step per model point when resampling line strings [m]. Smaller values produce more fixed-size sub-segments per line string."
         },
         "trajectory_optimization": {
           "type": "object",
@@ -437,7 +437,6 @@
         "model",
         "planning_frequency_hz",
         "traffic_light_group_msg_timeout_seconds",
-        "route_type",
         "batch_size",
         "noise_scale",
         "planning_factor",

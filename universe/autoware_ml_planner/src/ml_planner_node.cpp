@@ -34,8 +34,6 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
-#include <optional>
-#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -172,17 +170,9 @@ void MLPlanner::set_up_params()
     this->declare_parameter<bool>("remap_unsupported_objects_to_pedestrian", false);
   params_.traffic_light_group_msg_timeout_seconds =
     this->declare_parameter<double>("traffic_light_group_msg_timeout_seconds", 0.2);
-  {
-    const auto route_type_value = this->declare_parameter<std::string>("route_type", "ego_start");
-    const auto route_type = preprocess::parse_route_type(route_type_value);
-    if (!route_type) {
-      throw std::invalid_argument(
-        "route_type must be 'ego_start' or 'segment_start', got '" + route_type_value + "'");
-    }
-    params_.route_type = *route_type;
-  }
   params_.batch_size = this->declare_parameter<int>("batch_size", 1);
   params_.noise_scale_list = this->declare_parameter<std::vector<double>>("noise_scale", {1.0});
+  params_.line_string_max_step_m = this->declare_parameter<double>("line_string_max_step_m", 5.0);
 
   // trajectory optimization params
   auto & opt = params_.trajectory_optimization;
@@ -363,15 +353,9 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   update_param<double>(
     parameters, "traffic_light_group_msg_timeout_seconds",
     new_params.traffic_light_group_msg_timeout_seconds);
-  std::optional<std::string> requested_route_type;
-  {
-    std::string route_type_value;
-    if (update_param<std::string>(parameters, "route_type", route_type_value)) {
-      requested_route_type = route_type_value;
-    }
-  }
   update_param<int>(parameters, "batch_size", new_params.batch_size);
   update_param<std::vector<double>>(parameters, "noise_scale", new_params.noise_scale_list);
+  update_param<double>(parameters, "line_string_max_step_m", new_params.line_string_max_step_m);
 
   auto & opt = new_params.trajectory_optimization;
   update_param<bool>(parameters, "trajectory_optimization.enable", opt.enable);
@@ -530,12 +514,8 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   if (new_params.traffic_light_group_msg_timeout_seconds < 0.0) {
     return failure("traffic_light_group_msg_timeout_seconds must be non-negative");
   }
-  if (requested_route_type) {
-    const auto route_type = preprocess::parse_route_type(*requested_route_type);
-    if (!route_type) {
-      return failure("route_type must be 'ego_start' or 'segment_start'");
-    }
-    new_params.route_type = *route_type;
+  if (new_params.line_string_max_step_m <= 0.0) {
+    return failure("line_string_max_step_m must be greater than zero");
   }
 #ifndef AUTOWARE_ML_PLANNER_USE_ACADOS
   if (opt.enable) {
@@ -617,6 +597,7 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
                             new_params.trt_precision != params_.trt_precision ||
                             new_params.use_cuda_graph != params_.use_cuda_graph;
   const bool recreate_timer = new_params.planning_frequency_hz != params_.planning_frequency_hz;
+  const bool rebuild_map = new_params.line_string_max_step_m != params_.line_string_max_step_m;
   const MLPlannerParams old_params = params_;
   const MLPlannerPlanningFactorParams old_planning_factor_params = planning_factor_params_;
   const MLPlannerDebugParams old_debug_params = debug_params_;
@@ -630,6 +611,9 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
     remap_unsupported_objects_to_pedestrian_ = new_remap_unsupported_objects_to_pedestrian;
     if (reload_model) {
       load_model();
+    }
+    if (rebuild_map && lanelet_map_ptr_) {
+      core_->set_map(lanelet_map_ptr_);
     }
     if (recreate_timer) {
       timer_ = autoware::agnocast_wrapper::create_timer(
@@ -646,6 +630,9 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
       remap_unsupported_objects_to_pedestrian_ = old_remap_unsupported_objects_to_pedestrian;
       if (reload_model) {
         load_model();
+      }
+      if (rebuild_map && lanelet_map_ptr_) {
+        core_->set_map(lanelet_map_ptr_);
       }
     } catch (const std::exception & rollback_error) {
       RCLCPP_ERROR_STREAM(
@@ -673,11 +660,10 @@ void MLPlanner::publish_debug_markers(
 {
   if (debug_params_.publish_debug_route) {
     auto lifetime = rclcpp::Duration::from_seconds(0.2);
-    // All waypoints of one batch entry as one polyline
-    auto route_markers = utils::create_map_polyline_marker(
-      ego_to_map_transform, input_data_map.at("route_waypoints"),
-      {1, 1, NUM_ROUTE_WAYPOINTS, ROUTE_WAYPOINTS_SHAPE[2]}, timestamp, lifetime,
-      {0.8f, 0.8f, 0.8f, 0.8f}, "route_waypoints", "map");
+    auto route_markers = utils::create_lane_marker(
+      ego_to_map_transform, input_data_map.at("route_lanes"),
+      std::vector<int64_t>(ROUTE_LANES_SHAPE.begin(), ROUTE_LANES_SHAPE.end()), timestamp, lifetime,
+      {0.8, 0.8, 0.8, 0.8}, "map");
     pub_route_marker_->publish(route_markers);
   }
 
@@ -812,7 +798,7 @@ void MLPlanner::on_timer()
   diagnostics_inference_->add_key_value(
     "valid_lane_count", core_->count_valid_elements(input_data_map, "lanes"));
   diagnostics_inference_->add_key_value(
-    "valid_route_count", core_->count_valid_elements(input_data_map, "route_waypoints"));
+    "valid_route_count", core_->count_valid_elements(input_data_map, "route_lanes"));
   diagnostics_inference_->add_key_value(
     "valid_intersection_area_count",
     core_->count_valid_elements(input_data_map, "intersection_area"));

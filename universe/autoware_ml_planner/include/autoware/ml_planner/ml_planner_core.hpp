@@ -114,9 +114,9 @@ struct MLPlannerParams
   bool build_only;
   double planning_frequency_hz;
   double traffic_light_group_msg_timeout_seconds;
-  preprocess::RouteType route_type{preprocess::RouteType::EgoStart};
   int batch_size;
   std::vector<double> noise_scale_list;
+  double line_string_max_step_m;
   optimization::TrajectoryOptimizationParams trajectory_optimization;
   postprocess::RoadBorderAvoidanceParams road_border_avoidance;
   postprocess::StopPointFixingParams stop_point_fixing;
@@ -259,7 +259,7 @@ public:
    * @brief Count valid elements in input data for diagnostics.
    *
    * @param input_data_map Input data map
-   * @param data_key Key to count (e.g., "lanes", "route_waypoints", "intersection_area")
+   * @param data_key Key to count (e.g., "lanes", "route_lanes", "intersection_area")
    * @return Count of valid elements
    */
   int64_t count_valid_elements(
