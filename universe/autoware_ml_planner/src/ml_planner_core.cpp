@@ -21,7 +21,7 @@
 #include "autoware/ml_planner/postprocessing/postprocessing_utils.hpp"
 #include "autoware/ml_planner/utils/utils.hpp"
 
-#include <ml_planner_adapter/scene_input_builder.hpp>
+#include <diffusion_planner_adapter/scene_input_builder.hpp>
 
 #ifdef AUTOWARE_ML_PLANNER_USE_ONNXRUNTIME
 #include "autoware/ml_planner/inference/onnxruntime_inference.hpp"
@@ -224,7 +224,7 @@ void MLPlannerCore::update_params(const MLPlannerParams & params)
 void MLPlannerCore::set_map(const std::shared_ptr<const lanelet::LaneletMap> & lanelet_map_ptr)
 {
   lanelet_map_ptr_ = lanelet_map_ptr;
-  lane_segment_context_ = ::ml_planner::adapter::build_map_context(lanelet_map_ptr);
+  lane_segment_context_ = ::diffusion_planner::adapter::build_map_context(lanelet_map_ptr);
   if (road_border_avoidance_ && lanelet_map_ptr) {
     road_border_avoidance_->set_map(*lanelet_map_ptr);
   }
@@ -537,7 +537,7 @@ autoware_perception_msgs::msg::TrafficLightGroup MLPlannerCore::get_first_traffi
   using autoware_perception_msgs::msg::TrafficLightGroup;
   for (const auto & entry : lane_segment_context_->get_traffic_light_ids(segment_indices)) {
     const auto light_id = entry.first;
-    if (light_id == ::ml_planner::adapter::LaneSegment::TRAFFIC_LIGHT_ID_NONE) {
+    if (light_id == ::diffusion_planner::adapter::LaneSegment::TRAFFIC_LIGHT_ID_NONE) {
       continue;
     }
     const auto signal = traffic_light_id_map.find(light_id);

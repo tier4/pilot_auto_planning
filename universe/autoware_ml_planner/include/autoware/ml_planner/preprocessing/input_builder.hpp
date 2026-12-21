@@ -20,7 +20,7 @@
 #include "autoware/ml_planner/preprocessing/preprocessing_utils.hpp"
 
 #include <autoware/vehicle_info_utils/vehicle_info.hpp>
-#include <ml_planner_adapter/map.hpp>
+#include <diffusion_planner_adapter/map.hpp>
 #include <rclcpp/time.hpp>
 #include <tl/expected.hpp>
 
@@ -115,7 +115,8 @@ using InputBuilderResult = tl::expected<InputBuilderOutput, std::string>;
  * All features are expressed in the ego frame at frame_inputs.frame_time.
  */
 InputBuilderResult create_input_data_map(
-  const FrameInputs & frame_inputs, const ::ml_planner::adapter::LaneSegmentContext & map_context,
+  const FrameInputs & frame_inputs,
+  const ::diffusion_planner::adapter::LaneSegmentContext & map_context,
   const VehicleSpec & vehicle_spec, const InputBuilderParams & params);
 
 }  // namespace preprocess

@@ -16,7 +16,7 @@
 
 #include <autoware/lanelet2_utils/conversion.hpp>
 #include <autoware_test_utils/autoware_test_utils.hpp>
-#include <ml_planner_adapter/map.hpp>
+#include <diffusion_planner_adapter/map.hpp>
 #include <rclcpp/rclcpp.hpp>
 
 #include <autoware_map_msgs/msg/lanelet_map_bin.hpp>
@@ -35,7 +35,7 @@
 #include <vector>
 
 using autoware_map_msgs::msg::LaneletMapBin;
-using ::ml_planner::adapter::convert_to_internal_lanelet_map;
+using ::diffusion_planner::adapter::convert_to_internal_lanelet_map;
 
 class LaneletIntegrationTest : public ::testing::Test
 {
@@ -63,7 +63,7 @@ protected:
 
 TEST_F(LaneletIntegrationTest, ConvertToLaneSegmentsBasic)
 {
-  using ::ml_planner::adapter::POINTS_PER_SEGMENT;
+  using ::diffusion_planner::adapter::POINTS_PER_SEGMENT;
   auto lane_segments = convert_to_internal_lanelet_map(lanelet_map_ptr_);
 
   // Basic assertions
@@ -280,15 +280,15 @@ TEST_F(LaneletIntegrationTest, CheckReasonableCoordinateRanges)
 
 TEST_F(LaneletIntegrationTest, LaneTensorHoldsBoundaryPoints)
 {
-  using ::ml_planner::adapter::LB_X;
-  using ::ml_planner::adapter::LB_Y;
-  using ::ml_planner::adapter::NUM_SEGMENTS_IN_LANE;
-  using ::ml_planner::adapter::POINTS_PER_SEGMENT;
-  using ::ml_planner::adapter::RB_X;
-  using ::ml_planner::adapter::RB_Y;
-  using ::ml_planner::adapter::SEGMENT_POINT_DIM;
+  using ::diffusion_planner::adapter::LB_X;
+  using ::diffusion_planner::adapter::LB_Y;
+  using ::diffusion_planner::adapter::NUM_SEGMENTS_IN_LANE;
+  using ::diffusion_planner::adapter::POINTS_PER_SEGMENT;
+  using ::diffusion_planner::adapter::RB_X;
+  using ::diffusion_planner::adapter::RB_Y;
+  using ::diffusion_planner::adapter::SEGMENT_POINT_DIM;
 
-  const ::ml_planner::adapter::LaneSegmentContext context(lanelet_map_ptr_);
+  const ::diffusion_planner::adapter::LaneSegmentContext context(lanelet_map_ptr_);
   const auto lane_segments = convert_to_internal_lanelet_map(lanelet_map_ptr_);
   ASSERT_FALSE(lane_segments.lane_segments.empty());
 

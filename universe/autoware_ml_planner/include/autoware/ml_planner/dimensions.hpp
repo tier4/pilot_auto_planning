@@ -15,31 +15,31 @@
 #ifndef AUTOWARE__ML_PLANNER__DIMENSIONS_HPP_
 #define AUTOWARE__ML_PLANNER__DIMENSIONS_HPP_
 
-#include <ml_planner_adapter/dimensions.hpp>
+#include <diffusion_planner_adapter/dimensions.hpp>
 
 #include <array>
 #include <cstdint>
 
 namespace autoware::ml_planner
 {
-using ::ml_planner::adapter::INTERSECTION_AREA_SHAPE;
-using ::ml_planner::adapter::LANE_TYPES_SHAPE;
-using ::ml_planner::adapter::LANES_SHAPE;
-using ::ml_planner::adapter::LANES_SPEED_LIMIT_SHAPE;
-using ::ml_planner::adapter::LB_X;
-using ::ml_planner::adapter::LB_Y;
-using ::ml_planner::adapter::NUM_INTERSECTION_AREAS;
-using ::ml_planner::adapter::NUM_ROAD_BORDERS;
-using ::ml_planner::adapter::NUM_ROUTE_WAYPOINTS;
-using ::ml_planner::adapter::NUM_SEGMENTS_IN_LANE;
-using ::ml_planner::adapter::NUM_SEGMENTS_IN_ROUTE;
-using ::ml_planner::adapter::NUM_STOP_LINES;
-using ::ml_planner::adapter::RB_X;
-using ::ml_planner::adapter::RB_Y;
-using ::ml_planner::adapter::ROAD_BORDERS_SHAPE;
-using ::ml_planner::adapter::ROUTE_WAYPOINT_SPACING_M;
-using ::ml_planner::adapter::ROUTE_WAYPOINTS_SHAPE;
-using ::ml_planner::adapter::STOP_LINES_SHAPE;
+using ::diffusion_planner::adapter::INTERSECTION_AREA_SHAPE;
+using ::diffusion_planner::adapter::LANE_TYPES_SHAPE;
+using ::diffusion_planner::adapter::LANES_SHAPE;
+using ::diffusion_planner::adapter::LANES_SPEED_LIMIT_SHAPE;
+using ::diffusion_planner::adapter::LB_X;
+using ::diffusion_planner::adapter::LB_Y;
+using ::diffusion_planner::adapter::NUM_INTERSECTION_AREAS;
+using ::diffusion_planner::adapter::NUM_ROAD_BORDERS;
+using ::diffusion_planner::adapter::NUM_ROUTE_WAYPOINTS;
+using ::diffusion_planner::adapter::NUM_SEGMENTS_IN_LANE;
+using ::diffusion_planner::adapter::NUM_SEGMENTS_IN_ROUTE;
+using ::diffusion_planner::adapter::NUM_STOP_LINES;
+using ::diffusion_planner::adapter::RB_X;
+using ::diffusion_planner::adapter::RB_Y;
+using ::diffusion_planner::adapter::ROAD_BORDERS_SHAPE;
+using ::diffusion_planner::adapter::ROUTE_WAYPOINT_SPACING_M;
+using ::diffusion_planner::adapter::ROUTE_WAYPOINTS_SHAPE;
+using ::diffusion_planner::adapter::STOP_LINES_SHAPE;
 
 inline constexpr int64_t MAX_NUM_NEIGHBORS = 320;
 inline constexpr int64_t MAX_NUM_AGENTS = MAX_NUM_NEIGHBORS + 1;  // Including ego

@@ -29,7 +29,7 @@
 
 #include <Eigen/Dense>
 #include <autoware/vehicle_info_utils/vehicle_info.hpp>
-#include <ml_planner_adapter/map.hpp>
+#include <diffusion_planner_adapter/map.hpp>
 #include <rclcpp/time.hpp>
 
 #include <autoware_internal_planning_msgs/msg/candidate_trajectories.hpp>
@@ -314,7 +314,7 @@ private:
   // Lanelet map
   std::shared_ptr<const lanelet::LaneletMap> lanelet_map_ptr_;
   LaneletRoute::ConstSharedPtr route_ptr_;
-  std::unique_ptr<::ml_planner::adapter::LaneSegmentContext> lane_segment_context_;
+  std::unique_ptr<::diffusion_planner::adapter::LaneSegmentContext> lane_segment_context_;
 };
 
 }  // namespace autoware::ml_planner

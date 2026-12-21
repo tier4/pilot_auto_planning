@@ -16,7 +16,7 @@
 
 #include "autoware/ml_planner/dimensions.hpp"
 
-#include <ml_planner_adapter/map.hpp>
+#include <diffusion_planner_adapter/map.hpp>
 #include <xtensor/xbuilder.hpp>
 
 #include <algorithm>
@@ -30,7 +30,7 @@ namespace autoware::ml_planner::preprocess
 namespace
 {
 using autoware_perception_msgs::msg::TrafficLightElement;
-using ::ml_planner::adapter::LaneSegment;
+using ::diffusion_planner::adapter::LaneSegment;
 
 struct TrafficLightStatus
 {

@@ -35,7 +35,8 @@
 namespace autoware::ml_planner::preprocess
 {
 InputBuilderResult create_input_data_map(
-  const FrameInputs & frame_inputs, const ::ml_planner::adapter::LaneSegmentContext & map_context,
+  const FrameInputs & frame_inputs,
+  const ::diffusion_planner::adapter::LaneSegmentContext & map_context,
   const VehicleSpec & vehicle_spec, const InputBuilderParams & params)
 {
   if (frame_inputs.ego_history.empty()) {

@@ -33,7 +33,7 @@ endif()
 list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 find_package(xtensor REQUIRED)
 autoware_package()
-find_package(ml_planner_adapter CONFIG REQUIRED)
+find_package(diffusion_planner_adapter CONFIG REQUIRED)
 
 # Major version of the ONNX weights this node is built against.
 # Checked against "major_version" in metadata.json next to the ONNX model on load.
@@ -93,7 +93,7 @@ target_link_libraries(autoware_ml_planner_component
   MLPlanner::nvinfer
   MLPlanner::nvonnxparser
   OpenSSL::Crypto
-  ml_planner::adapter
+  diffusion_planner::adapter
   xtensor
 )
 
