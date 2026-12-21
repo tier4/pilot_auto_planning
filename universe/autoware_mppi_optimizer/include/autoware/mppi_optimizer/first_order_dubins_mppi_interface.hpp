@@ -19,6 +19,8 @@
 #include "autoware/mppi_optimizer/first_order_dubins_mppi_runtime_options.hpp"
 #include "autoware/mppi_optimizer/first_order_dubins_mppi_vehicle_params.hpp"
 
+#include <builtin_interfaces/msg/time.hpp>
+
 #include <autoware_perception_msgs/msg/predicted_objects.hpp>
 #include <autoware_perception_msgs/msg/tracked_objects.hpp>
 #include <autoware_planning_msgs/msg/trajectory.hpp>
@@ -26,6 +28,7 @@
 #include <geometry_msgs/msg/accel_with_covariance_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -407,6 +410,36 @@ struct FirstOrderDubinsMppiTiming
   double total_ms{0.0};
 };
 
+/** Inclusive host ranges and stream elapsed times; nested phases must not be summed. */
+struct FirstOrderDubinsMppiPerformancePhase
+{
+  std::string name;
+  std::size_t calls{0};
+  std::size_t gpu_calls{0};
+  double host_ms{0.0};
+  double gpu_ms{0.0};
+};
+
+struct FirstOrderDubinsMppiPerformanceReport
+{
+  bool instrumented{false};
+  bool initialized{false};
+  bool projection_pruning_enabled{true};
+  bool projection_pruning_math_supported{false};
+  int projection_group_size{0};
+  int projection_points{0};
+  bool projection_bounds_valid{false};
+  std::size_t scene_runtime_bytes{0};
+  int rollouts{0};
+  int horizon{0};
+  int iterations{0};
+  float dt{0.0F};
+  unsigned int seed{0};
+  std::string kernel{"uninitialized"};
+  std::string dynamics_output_store{"uninitialized"};
+  std::vector<FirstOrderDubinsMppiPerformancePhase> phases;
+};
+
 /** Post-step delay-bicycle state after u₀ (internal MPPI plant; for closed-loop sim feedback). */
 struct FirstOrderDubinsMppiAppliedPlantState
 {
@@ -443,6 +476,75 @@ struct FirstOrderDubinsMppiRolloutDiagnostics
   /** First intersecting obstacle/road-border index in the supplied frame; -1 if unavailable. */
   int first_violation_geometry_index{-1};
   std::string first_violation_object_id;
+};
+
+/**
+ * Distance field layer returned together with the rest of the optimization result: the obstacle
+ * field (one time slice), or the static road-border / drivable-area field.
+ *
+ * This is a copy of the very texture the rollouts sample; no cost is recomputed for it. The grid is
+ * axis-aligned in `frame_id` (it is centered on the reference path, not on base_link), so `ego_*`
+ * is provided to locate base_link inside it. Cell (col, row) has its center at (origin_x + (col +
+ * 0.5) * resolution_m, origin_y + (row + 0.5) * resolution_m); storage is row-major (`row * width +
+ * col`), the nav_msgs/OccupancyGrid layout.
+ *
+ * The rollout obstacle barrier of an ego footprint circle centered on a cell is derived from
+ * the stored clearance with `barrierCost()`.
+ */
+struct FirstOrderDubinsMppiCostmapSnapshot
+{
+  bool valid{false};
+  /** Frame of origin_x/origin_y and ego_x/ego_y/ego_yaw (the odometry frame). */
+  std::string frame_id;
+  builtin_interfaces::msg::Time stamp{};
+  /** base_link pose at planning time in frame_id. */
+  double ego_x{0.0};
+  double ego_y{0.0};
+  double ego_yaw{0.0};
+  int width{0};
+  int height{0};
+  float resolution_m{0.0F};
+  /** Corner of cell (0, 0) in frame_id. */
+  double origin_x{0.0};
+  double origin_y{0.0};
+  int time_step_index{0};
+  float time_offset_s{0.0F};
+  /** True when no obstacle was active; obstacle clearance is then 1 (zero heat) everywhere. */
+  bool empty{true};
+  float footprint_circle_radius_m{0.0F};
+  /**
+   * Soft-barrier length [m] used by barrierCost() for static layers, or 1.0 when clearance_m
+   * stores (1 - anisotropic soft violation) for the obstacle layer.
+   */
+  float safety_margin_m{0.0F};
+  float barrier_weight{0.0F};
+  /**
+   * Barrier intrusion [m] that maps to full heat. 0 means "use safety_margin_m". Static layers set
+   * it to margin + circle radius because their margin can be zero. The obstacle layer uses 1.0
+   * with clearance_m = 1 - soft_violation.
+   */
+  float full_scale_violation_m{0.0F};
+  /**
+   * For the obstacle layer: 1 - anisotropic soft violation (1 outside the soft zone, 0 at/inside
+   * the collision boundary). For static layers: distance [m] to the nearest segment.
+   */
+  std::vector<float> clearance_m;
+
+  /** The rollout obstacle barrier cost for an ego footprint circle centered at `clearance`. */
+  [[nodiscard]] float barrierCost(const float clearance) const
+  {
+    const float violation =
+      std::max(0.0F, safety_margin_m - (clearance - footprint_circle_radius_m));
+    return barrier_weight * violation * violation;
+  }
+
+  /** Barrier cost at exact contact; use it to normalize `barrierCost()`. Zero if disabled. */
+  [[nodiscard]] float referenceCost() const
+  {
+    const float full_scale =
+      full_scale_violation_m > 0.0F ? full_scale_violation_m : safety_margin_m;
+    return barrier_weight * full_scale * full_scale;
+  }
 };
 
 struct FirstOrderDubinsMppiDebug
@@ -511,6 +613,11 @@ struct FirstOrderDubinsMppiDebug
   bool previous_mppi_trajectory_applied{false};
   FirstOrderDubinsMppiMpcNominalSeedStatus mpc_nominal_seed_status{
     FirstOrderDubinsMppiMpcNominalSeedStatus::disabled};
+  /** Obstacle distance slice; only filled when the costmap debug option is enabled. */
+  FirstOrderDubinsMppiCostmapSnapshot obstacle_costmap;
+  /** Static map layers (same grid); only filled when enable_static_costmap_debug is set. */
+  FirstOrderDubinsMppiCostmapSnapshot road_border_costmap;
+  FirstOrderDubinsMppiCostmapSnapshot drivable_area_costmap;
 };
 
 struct FirstOrderDubinsMppiOptimizationResult
@@ -551,6 +658,30 @@ class FirstOrderDubinsMppiInterface
 public:
   FirstOrderDubinsMppiInterface();
   ~FirstOrderDubinsMppiInterface();
+
+  /** Opt-in profiling. Creates reusable CUDA events; call outside measured regions. */
+  void setPerformanceInstrumentationEnabled(bool enabled);
+
+  /** Benchmark baseline switch. Configure before initialize/optimizeTrajectory. */
+  void setProjectionPruningEnabled(bool enabled);
+
+  /** Exact GPU fast paths, all on by default. Tests switch them off to compare against the
+   * reference kernels. Configure before initialize/optimizeTrajectory. */
+  void setSplitObstacleMapEnabled(bool enabled);
+  void setRoadBorderBroadphaseEnabled(bool enabled);
+  void setObstacleMaskEnabled(bool enabled);
+  void setProjectionRangeEnabled(bool enabled);
+
+  /** Benchmark-only selection: force split rollouts; configure before initialize/optimize. */
+  void setCooperativeDynamicsOutputStoresForBenchmark(bool enabled);
+
+  /**
+   * Collect the last optimizeTrajectory call's ranges and effective workload configuration.
+   * The caller must finish GPU work before collection. Does not synchronize; throws on incomplete
+   * events, instrumentation overflow or CUDA errors. Empty phases when instrumentation is off.
+   * Like optimizeTrajectory, these methods require exclusive access to the interface.
+   */
+  FirstOrderDubinsMppiPerformanceReport performanceReport() const;
 
   FirstOrderDubinsMppiInterface(const FirstOrderDubinsMppiInterface &) = delete;
   FirstOrderDubinsMppiInterface & operator=(const FirstOrderDubinsMppiInterface &) = delete;

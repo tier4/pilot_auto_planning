@@ -462,6 +462,26 @@ TEST_F(TrajectoryOptimizerTest, ZeroSolveTimeBudgetDisablesTimeout)
   ASSERT_TRUE(result.optimized) << "acados status: " << result.solver_status;
 }
 
+TEST_F(TrajectoryOptimizerTest, StopsWhenQpIterationLimitPreventsConvergence)
+{
+  // Arrange
+  constexpr int acados_maxiter = 2;  // ACADOS_MAXITER
+  TrajectoryOptimizationParams params;
+  params.enable = true;
+  params.max_solve_time_ms = 0.0;
+  params.max_sqp_iterations = 20;
+  // One QP iteration per SQP iteration: every QP step is inexact, so SQP cannot converge.
+  params.max_qp_iterations = 1;
+  TrajectoryOptimizer optimizer(params, vehicle_info_, 1);
+
+  // Act
+  const auto result = optimizer.optimize(make_noisy_trajectory(8.0, 0.15), odometry_, 0.0, 0.0, 0);
+
+  // Assert
+  EXPECT_FALSE(result.optimized);
+  EXPECT_EQ(result.solver_status, acados_maxiter);
+}
+
 TEST_F(TrajectoryOptimizerTest, FallsBackOnShortTrajectory)
 {
   TrajectoryOptimizationParams params;

@@ -80,16 +80,26 @@ TEST(OptimizeGoalShift, StaysNearThePreviousProfileWithTheEndFree)
   EXPECT_NEAR(with->front(), 0.0, 1.0e-6);  // the start stays pinned
 }
 
+struct CurvatureRateCase
+{
+  const char * name;
+  std::vector<double> max_curvature_rates;
+};
+
+class OptimizeGoalShiftRate : public ::testing::TestWithParam<CurvatureRateCase>
+{
+};
+
 // The ego off the centerline and diverging from it with the wheels turned away: the return starts
 // at the wheel curvature and turns the wheels no faster than the rate allows, instead of taking
 // full opposite lock at the ego
-TEST(OptimizeGoalShift, StartsAtTheEgoCurvatureAndTurnsWithinTheRate)
+TEST_P(OptimizeGoalShiftRate, StartsAtTheEgoCurvatureAndTurnsWithinTheRate)
 {
   constexpr double ds = 1.0;
   constexpr std::size_t n = 120;
   constexpr double max_curvature = 0.15;
   constexpr double ego_curvature = 0.05;
-  constexpr double max_curvature_rate = 0.01;
+  const auto & param = GetParam();
   std::vector<double> nominal(n, 0.0);
   nominal[0] = 3.0;
   nominal[1] = 3.0 + 0.2 * ds;
@@ -99,7 +109,7 @@ TEST(OptimizeGoalShift, StartsAtTheEgoCurvatureAndTurnsWithinTheRate)
 
   const auto optimized = optimize_goal_shift(
     nominal, straight, ds, max_curvature, lo, hi, 1.0e-3, true, {}, 0.0, ego_curvature,
-    max_curvature_rate);
+    param.max_curvature_rates);
   ASSERT_TRUE(optimized.has_value());
   const auto & l = *optimized;
   // On a straight centerline the curvature of the offset path is l'' / (1 + l'^2)^(3/2)
@@ -111,7 +121,9 @@ TEST(OptimizeGoalShift, StartsAtTheEgoCurvatureAndTurnsWithinTheRate)
   // The rate holds in the linearization of the curvature, which at a tight rate from a pinned
   // start is off by up to half of it on the exact curvature; still far from the opposite lock
   for (std::size_t i = 1; i + 2 < n; ++i) {
-    EXPECT_LE(std::abs(curvature_at(i + 1) - curvature_at(i)), 1.6 * max_curvature_rate * ds) << i;
+    EXPECT_LE(
+      std::abs(curvature_at(i + 1) - curvature_at(i)), 1.6 * param.max_curvature_rates[i] * ds)
+      << i;
     EXPECT_LE(std::abs(curvature_at(i)), max_curvature + 1.0e-3) << i;
   }
   EXPECT_NEAR(l.back(), 0.0, 1.0e-6);
@@ -126,6 +138,22 @@ TEST(OptimizeGoalShift, StartsAtTheEgoCurvatureAndTurnsWithinTheRate)
       std::pow(1.0 + dl * dl, 1.5),
     -0.1);
 }
+
+std::vector<double> loose_then_tight(const std::size_t n)
+{
+  std::vector<double> limits(n, 0.005);
+  for (std::size_t i = 0; i < 10; ++i) {
+    limits[i] = 0.03;
+  }
+  return limits;
+}
+
+INSTANTIATE_TEST_SUITE_P(
+  Limit, OptimizeGoalShiftRate,
+  ::testing::Values(
+    CurvatureRateCase{"OneRate", std::vector<double>(120, 0.01)},
+    CurvatureRateCase{"RatePerSample", loose_then_tight(120)}),
+  [](const ::testing::TestParamInfo<CurvatureRateCase> & info) { return info.param.name; });
 
 TEST(ShiftPathPoints, MovesTheSamplesAlongTheNormalAndTurnsTheHeadings)
 {
@@ -142,15 +170,58 @@ TEST(ShiftPathPoints, MovesTheSamplesAlongTheNormalAndTurnsTheHeadings)
   const std::vector<double> ss{10.0, 11.0, 12.0, 13.0};
   const std::vector<double> offsets{0.0, 0.5, 1.0, 1.0};  // positive = left = +y
   const auto shifted = shift_path_points(*path, ss, offsets);
-  ASSERT_EQ(shifted.size(), 10 + ss.size());
-  EXPECT_DOUBLE_EQ(shifted[9].point.pose.position.x, 9.0);  // kept as it was
-  EXPECT_NEAR(shifted[11].point.pose.position.x, 11.0, 1.0e-9);
-  EXPECT_NEAR(shifted[11].point.pose.position.y, 0.5, 1.0e-9);
-  EXPECT_NEAR(shifted[13].point.pose.position.y, 1.0, 1.0e-9);
-  // The heading at a sample is the chord between its neighbors
+  ASSERT_EQ(shifted.size(), ss.size());
+  EXPECT_NEAR(shifted[1].point.pose.position.x, 11.0, 1.0e-9);
+  EXPECT_NEAR(shifted[1].point.pose.position.y, 0.5, 1.0e-9);
+  EXPECT_NEAR(shifted[3].point.pose.position.y, 1.0, 1.0e-9);
+  // The heading at a sample is the chord between its neighbors, the first keeps the centerline's
+  EXPECT_NEAR(autoware_utils_geometry::get_rpy(shifted[0].point.pose).z, 0.0, 1.0e-9);
   EXPECT_NEAR(
-    autoware_utils_geometry::get_rpy(shifted[11].point.pose).z, std::atan2(1.0, 2.0), 1.0e-9);
-  EXPECT_NEAR(autoware_utils_geometry::get_rpy(shifted[13].point.pose).z, 0.0, 1.0e-9);
+    autoware_utils_geometry::get_rpy(shifted[1].point.pose).z, std::atan2(1.0, 2.0), 1.0e-9);
+  EXPECT_NEAR(autoware_utils_geometry::get_rpy(shifted[3].point.pose).z, 0.0, 1.0e-9);
+}
+
+TEST(PointsOnArc, LieOnTheArcInTheOrderOfTravel)
+{
+  constexpr double x = 10.0;
+  constexpr double y = 0.5;
+  constexpr double yaw = 0.2;
+  constexpr std::size_t count = 4;
+  PathPointWithLaneId start;
+  start.point.pose.position.x = x;
+  start.point.pose.position.y = y;
+  start.point.pose.position.z = 3.0;
+  start.point.pose.orientation = autoware_utils_geometry::create_quaternion_from_yaw(yaw);
+  start.lane_ids = {7};
+  for (const double curvature : {0.0, 0.1, -0.1}) {
+    for (const double interval : {1.5, -1.5}) {
+      const auto points = points_on_arc(start, curvature, interval, count);
+      ASSERT_EQ(points.size(), count);
+      for (std::size_t j = 0; j < count; ++j) {
+        const double k = static_cast<double>(interval > 0.0 ? j + 1 : count - j);
+        const double u = k * interval;
+        const auto & p = points[j].point.pose;
+        // On the straight line or circle through (x, y) tangent to yaw, u along it
+        if (curvature == 0.0) {
+          EXPECT_NEAR(p.position.x, x + u * std::cos(yaw), 1.0e-9);
+          EXPECT_NEAR(p.position.y, y + u * std::sin(yaw), 1.0e-9);
+        } else {
+          const double cx = x - std::sin(yaw) / curvature;
+          const double cy = y + std::cos(yaw) / curvature;
+          EXPECT_NEAR(
+            std::hypot(p.position.x - cx, p.position.y - cy), 1.0 / std::abs(curvature), 1.0e-9);
+          EXPECT_NEAR(
+            std::hypot(p.position.x - x, p.position.y - y),
+            2.0 * std::abs(std::sin(0.5 * curvature * u) / curvature), 1.0e-9);
+          EXPECT_GT(
+            u * ((p.position.x - x) * std::cos(yaw) + (p.position.y - y) * std::sin(yaw)), 0.0);
+        }
+        EXPECT_NEAR(autoware_utils_geometry::get_rpy(p).z, yaw + curvature * u, 1.0e-9);
+        EXPECT_DOUBLE_EQ(p.position.z, start.point.pose.position.z);
+        EXPECT_EQ(points[j].lane_ids, start.lane_ids);
+      }
+    }
+  }
 }
 
 }  // namespace autoware::safety_planner

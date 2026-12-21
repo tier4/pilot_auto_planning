@@ -71,6 +71,7 @@ bool optimization_params_changed(
          lhs.max_steering_rate_rps != rhs.max_steering_rate_rps ||
          lhs.max_lateral_acceleration_mps2 != rhs.max_lateral_acceleration_mps2 ||
          lhs.max_sqp_iterations != rhs.max_sqp_iterations ||
+         lhs.max_qp_iterations != rhs.max_qp_iterations ||
          lhs.max_solve_time_ms != rhs.max_solve_time_ms ||
          lhs.temporal_consistency.enable != rhs.temporal_consistency.enable ||
          lhs.temporal_consistency.weight_longitudinal !=
@@ -358,12 +359,15 @@ PlannerOutput MLPlannerCore::create_planner_output(
       "turn_indicator_logits size mismatch: expected " + std::to_string(expected_logits_size) +
       ", got " + std::to_string(turn_indicator_logits.size()));
   }
+  // Only ego (agent 0) and the selected neighbors (agents 1..n) are read below.
+  const int64_t num_used_agents = static_cast<int64_t>(selected_agents_.size()) + 1;
   const std::vector<float> denormalized_predictions =
-    inference_output.is_denormalized ? raw_predictions
-                                     : postprocess::denormalize_prediction(raw_predictions);
+    inference_output.is_denormalized
+      ? raw_predictions
+      : postprocess::denormalize_prediction(raw_predictions, num_used_agents);
 
   const auto agent_poses =
-    postprocess::parse_predictions(denormalized_predictions, ego_to_map_transform);
+    postprocess::parse_predictions(denormalized_predictions, ego_to_map_transform, num_used_agents);
 
   PlannerOutput output;
   // Trajectory and CandidateTrajectories

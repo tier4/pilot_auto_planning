@@ -199,9 +199,23 @@ public:
         out << "lateral_acceleration_coeff," << cost.lateral_acceleration_coeff << "\n";
         out << "lateral_jerk_coeff," << cost.lateral_jerk_coeff << "\n";
         out << "longitudinal_jerk_coeff," << cost.longitudinal_jerk_coeff << "\n";
-        out << "obstacle_collision_margin," << cost.obstacle_collision_margin << "\n";
+        out << "obstacle_collision_margin_lateral_static,"
+            << cost.obstacle_collision_margin_lateral_static << "\n";
+        out << "obstacle_collision_margin_longitudinal_static,"
+            << cost.obstacle_collision_margin_longitudinal_static << "\n";
+        out << "obstacle_collision_margin_lateral_dynamic,"
+            << cost.obstacle_collision_margin_lateral_dynamic << "\n";
+        out << "obstacle_collision_margin_longitudinal_dynamic,"
+            << cost.obstacle_collision_margin_longitudinal_dynamic << "\n";
         out << "road_border_collision_margin," << cost.road_border_collision_margin << "\n";
-        out << "obstacle_safe_margin," << cost.obstacle_safe_margin << "\n";
+        out << "obstacle_safe_margin_lateral_static," << cost.obstacle_safe_margin_lateral_static
+            << "\n";
+        out << "obstacle_safe_margin_longitudinal_static,"
+            << cost.obstacle_safe_margin_longitudinal_static << "\n";
+        out << "obstacle_safe_margin_lateral_dynamic," << cost.obstacle_safe_margin_lateral_dynamic
+            << "\n";
+        out << "obstacle_safe_margin_longitudinal_dynamic,"
+            << cost.obstacle_safe_margin_longitudinal_dynamic << "\n";
         out << "road_border_safe_margin," << cost.road_border_safe_margin << "\n";
         out << "drivable_area_safe_margin," << cost.drivable_area_safe_margin << "\n";
         out << "drivable_area_barrier_weight," << cost.drivable_area_barrier_weight << "\n";
@@ -289,6 +303,8 @@ public:
       out << "prevent_reverse_velocity," << (options.prevent_reverse_velocity ? 1 : 0) << "\n";
       out << "enable_input_delay_compensation," << (options.enable_input_delay_compensation ? 1 : 0)
           << "\n";
+      out << "enable_plant_prediction_accuracy,"
+          << (options.enable_plant_prediction_accuracy ? 1 : 0) << "\n";
       out << "enable_iteration_rollout_debug," << (options.enable_iteration_rollout_debug ? 1 : 0)
           << "\n";
     }

@@ -23,9 +23,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <fstream>
 #include <iomanip>
-#include <limits>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -37,11 +35,34 @@
 namespace autoware::safety_planner
 {
 
+namespace
+{
+
+void add_planning_factors(
+  autoware::planning_factor_interface::PlanningFactorInterfaceT<autoware::agnocast_wrapper::Node> &
+    planning_factor_interface,
+  const PlanningFactorData & data)
+{
+  planning_factor_interface.add(
+    data.distance, data.control_point_pose, PlanningFactor::STOP, data.safety_factors, true, 0.0,
+    0.0, data.detail);
+  for (const auto & slow_down : data.slow_downs) {
+    planning_factor_interface.add(
+      slow_down.start_distance, slow_down.end_distance, slow_down.start_pose, slow_down.end_pose,
+      PlanningFactor::SLOW_DOWN, slow_down.safety_factors, true, slow_down.velocity_mps,
+      slow_down.velocity_mps, 0.0, 0.0, slow_down.detail);
+  }
+}
+
+}  // namespace
+
 SafetyPlannerNode::SafetyPlannerNode(const rclcpp::NodeOptions & options)
-: rclcpp::Node("safety_planner_node", options),
+: autoware::agnocast_wrapper::Node("safety_planner_node", options),
   normal_generator_uuid_(autoware_utils_uuid::generate_uuid()),
   cautious_generator_uuid_(autoware_utils_uuid::generate_uuid()),
-  vehicle_info_(vehicle_info_utils::VehicleInfoUtils(*this).getVehicleInfo())
+  vehicle_info_(vehicle_info_utils::VehicleInfoUtils(*this).getVehicleInfo()),
+  tf_buffer_(get_clock()),
+  tf_listener_(tf_buffer_, *this)
 {
   param_listener_ =
     std::make_shared<::safety_planner::ParamListener>(get_node_parameters_interface());
@@ -59,11 +80,9 @@ SafetyPlannerNode::SafetyPlannerNode(const rclcpp::NodeOptions & options)
     this->create_publisher<MarkerArray>("~/debug/cautious/constraints", 1);
 
   normal_planning_factor_interface_ =
-    std::make_unique<autoware::planning_factor_interface::PlanningFactorInterface>(
-      this, "safety_planner_normal");
+    std::make_unique<PlanningFactorInterface>(this, "safety_planner_normal");
   cautious_planning_factor_interface_ =
-    std::make_unique<autoware::planning_factor_interface::PlanningFactorInterface>(
-      this, "safety_planner_cautious");
+    std::make_unique<PlanningFactorInterface>(this, "safety_planner_cautious");
 
   debug_processing_time_detail_pub_ =
     this->create_publisher<autoware_utils_debug::ProcessingTimeDetail>(
@@ -78,7 +97,7 @@ SafetyPlannerNode::SafetyPlannerNode(const rclcpp::NodeOptions & options)
   }
 
   const auto planning_freq = rclcpp::Rate(10.0);
-  timer_ = rclcpp::create_timer(
+  timer_ = autoware::agnocast_wrapper::create_timer(
     this, get_clock(), planning_freq.period(), std::bind(&SafetyPlannerNode::on_timer, this));
 }
 
@@ -125,7 +144,7 @@ SafetyPlannerNode::InputData SafetyPlannerNode::take_data()
   autoware_utils_debug::ScopedTimeTrack st(__func__, *time_keeper_);
   InputData input_data;
 
-  if (const auto msg = route_subscriber_.take_data()) {
+  if (const auto msg = route_subscriber_->take_data()) {
     if (!msg->segments.empty()) {
       route_ptr_ = msg;
     } else {
@@ -134,37 +153,37 @@ SafetyPlannerNode::InputData SafetyPlannerNode::take_data()
   }
   input_data.route_ptr = route_ptr_;
 
-  if (const auto msg = vector_map_subscriber_.take_data()) {
+  if (const auto msg = vector_map_subscriber_->take_data()) {
     lanelet_map_bin_ptr_ = msg;
   }
   input_data.lanelet_map_bin_ptr = lanelet_map_bin_ptr_;
 
-  if (const auto msg = odometry_subscriber_.take_data()) {
+  if (const auto msg = odometry_subscriber_->take_data()) {
     odometry_ptr_ = msg;
   }
   input_data.odometry_ptr = odometry_ptr_;
 
-  if (const auto msg = acceleration_subscriber_.take_data()) {
+  if (const auto msg = acceleration_subscriber_->take_data()) {
     acceleration_ptr_ = msg;
   }
   input_data.acceleration_ptr = acceleration_ptr_;
 
-  if (const auto msg = objects_subscriber_.take_data()) {
+  if (const auto msg = objects_subscriber_->take_data()) {
     predicted_objects_ptr_ = msg;
   }
   input_data.predicted_objects_ptr = predicted_objects_ptr_;
 
-  if (const auto msg = steering_subscriber_.take_data()) {
+  if (const auto msg = steering_subscriber_->take_data()) {
     steering_ptr_ = msg;
   }
   input_data.steering_ptr = steering_ptr_;
 
-  if (const auto msg = pointcloud_subscriber_.take_data()) {
+  if (const auto msg = pointcloud_subscriber_->take_data()) {
     obstacle_pointcloud_ptr_ = msg;
   }
   input_data.obstacle_pointcloud_ptr = obstacle_pointcloud_ptr_;
 
-  if (const auto msg = external_velocity_limit_subscriber_.take_data()) {
+  if (const auto msg = external_velocity_limit_subscriber_->take_data()) {
     external_velocity_limit_ptr_ = msg;
   }
   input_data.external_velocity_limit_ptr = external_velocity_limit_ptr_;
@@ -216,20 +235,13 @@ void SafetyPlannerNode::on_timer()
     publish_debug_markers(result.debug);
 
     if (result.normal_planning_factor_data) {
-      normal_planning_factor_interface_->add(
-        result.normal_planning_factor_data->distance,
-        result.normal_planning_factor_data->control_point_pose, PlanningFactor::STOP,
-        result.normal_planning_factor_data->safety_factors, true, 0.0, 0.0,
-        result.normal_planning_factor_data->detail);
+      add_planning_factors(*normal_planning_factor_interface_, *result.normal_planning_factor_data);
       normal_planning_factor_interface_->publish();
     }
 
     if (result.cautious_planning_factor_data) {
-      cautious_planning_factor_interface_->add(
-        result.cautious_planning_factor_data->distance,
-        result.cautious_planning_factor_data->control_point_pose, PlanningFactor::STOP,
-        result.cautious_planning_factor_data->safety_factors, true, 0.0, 0.0,
-        result.cautious_planning_factor_data->detail);
+      add_planning_factors(
+        *cautious_planning_factor_interface_, *result.cautious_planning_factor_data);
       cautious_planning_factor_interface_->publish();
     }
   }
@@ -304,6 +316,19 @@ bool SafetyPlannerNode::update_input(const InputData & input_data)
       ? std::make_optional<double>(input_data.external_velocity_limit_ptr->max_velocity)
       : std::nullopt;
 
+  if (params_.surround_obstacle_stop.use_pointcloud && input_data.obstacle_pointcloud_ptr) {
+    try {
+      input_.obstacle_sensor_to_base_link = tf_buffer_.lookupTransform(
+        "base_link", input_data.obstacle_pointcloud_ptr->header.frame_id,
+        input_data.obstacle_pointcloud_ptr->header.stamp, tf2::durationFromSec(0.5));
+      input_.obstacle_pointcloud = input_data.obstacle_pointcloud_ptr;
+    } catch (const tf2::TransformException & ex) {
+      RCLCPP_WARN_THROTTLE(
+        this->get_logger(), *this->get_clock(), 1000, "No transform found for pointcloud: %s",
+        ex.what());
+    }
+  }
+
   return true;
 }
 
@@ -356,6 +381,16 @@ void SafetyPlannerNode::publish_planner_debug_trajectories(
       pub = this->create_publisher<Trajectory>("~/debug/" + side + "/" + name, 1);
     }
     pub->publish(trajectory);
+  }
+  for (const auto & [name, status] : debug.solver_statuses) {
+    auto & pub = planner_debug_status_pubs_[side + "/" + name];
+    if (!pub) {
+      pub = this->create_publisher<Int32MultiArrayStamped>("~/debug/" + side + "/" + name, 1);
+    }
+    Int32MultiArrayStamped msg;
+    msg.stamp = now();
+    msg.data = status;
+    pub->publish(msg);
   }
 }
 

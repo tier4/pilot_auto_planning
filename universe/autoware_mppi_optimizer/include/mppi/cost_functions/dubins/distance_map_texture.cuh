@@ -26,7 +26,6 @@ struct alignas(8) DistanceMapTextureGrid
   int time_steps = 0;
 };
 
-class DistanceMapTextureVisualizer;
 struct DistanceMapTextureTestAccess;
 
 inline constexpr float kDistanceMapEmptyDistance = 1.0E8F;
@@ -34,8 +33,8 @@ inline constexpr int kEgoSpineCircleCount = 4;
 
 /**
  * Trivially-copyable texture state embedded in the hybrid host/device cost object.
- * Device code reads the grids, texture handles, and validity flags. CUDA arrays, surfaces, and
- * the raw visualizer pointer are host-owned but remain POD so copying the cost object is safe.
+ * Device code reads the grids, texture handles, and validity flags. CUDA arrays and surfaces are
+ * host-owned but remain POD so copying the cost object is safe.
  */
 struct alignas(16) DistanceMapTextureState
 {
@@ -57,6 +56,57 @@ struct alignas(16) DistanceMapTextureState
   bool obstacle_texture_valid_ = false;
   bool obstacle_texture_has_obstacles_ = false;
   bool nearest_segment_texture_valid_ = false;
+  bool static_distance_visualization_dirty_ = true;
+  /** Obstacle mask broad phase (setObstacleMaskEnabled): per-cell bit masks of obstacles whose soft
+   * rectangle, inflated by the ego spine reach, can touch the cell (cells = kObstacleMaskDiv^2
+   * obstacle texels). Valid only while the current soft extents and spine reach do not exceed the
+   * stored ones. */
+  unsigned long long * obstacle_mask_ = nullptr;
+  bool obstacle_mask_valid_ = false;
+  float obstacle_mask_soft_lon_ = 0.0F;
+  float obstacle_mask_soft_lat_ = 0.0F;
+  float obstacle_mask_reach_ = 0.0F;
+  /** Same cells for the hard ego/obstacle box overlap test: obstacles whose collision box, grown by
+   * the ego box's half diagonal, can reach the cell. Valid with obstacle_mask_valid_ while the
+   * current ego radius and obstacle collision extras do not exceed the stored ones. */
+  unsigned long long * obstacle_hard_mask_ = nullptr;
+  float obstacle_hard_mask_ego_radius_ = 0.0F;
+  float obstacle_hard_mask_extra_length_ = 0.0F;
+  float obstacle_hard_mask_extra_width_ = 0.0F;
+  /** Scratch of the mask build, per obstacle and step: |cos|, |sin| of the yaw and the cell index
+   * ranges that hold every cell the soft or hard test of the step can hit. The range is empty
+   * (lo_x > hi_x) when the cell test skips the step: inactive or a repeat of the previous active
+   * pose. */
+  struct ObstacleMaskStep
+  {
+    double abs_cos;
+    double abs_sin;
+    int lo_x;
+    int hi_x;
+    int lo_y;
+    int hi_y;
+  };
+  /** Scratch of the mask build, per obstacle: cell index ranges that hold every cell the soft or
+   * hard test can hit (empty when lo > hi), or `always` for a non-finite pose or extent. */
+  struct ObstacleMaskBounds
+  {
+    int lo_x;
+    int hi_x;
+    int lo_y;
+    int hi_y;
+    int always;
+  };
+  ObstacleMaskStep * obstacle_mask_steps_ = nullptr;
+  ObstacleMaskBounds * obstacle_mask_bounds_ = nullptr;
+  static constexpr int kObstacleMaskDiv = 4;
+  /** Projection candidate ranges (setProjectionRangeEnabled): for each nearest-segment texel, the
+   * contiguous index range that holds every segment that can be nearest to a point of the texel,
+   * packed as first | count << 16 (count 0: unknown, search all). Valid with
+   * nearest_segment_texture_valid_ for the polyline of nearest_segment_range_points_ points it was
+   * built from. */
+  unsigned int * nearest_segment_range_ = nullptr;
+  int nearest_segment_range_points_ = 0;
+  static constexpr int kNearestSegmentRangeMax = 32;
   friend struct DistanceMapTextureTestAccess;
 
   static constexpr int kStaticDistanceMapWidth = 1024;
@@ -76,8 +126,6 @@ struct alignas(16) DistanceMapTextureState
   cudaSurfaceObject_t static_distance_surface_ = 0;
   cudaSurfaceObject_t obstacle_distance_surface_ = 0;
   cudaSurfaceObject_t nearest_segment_surface_ = 0;
-  DistanceMapTextureVisualizer * distance_map_visualizer_ = nullptr;
-  bool static_distance_visualization_dirty_ = true;
 };
 
 static_assert(
@@ -88,18 +136,6 @@ static_assert(
   "DistanceMapTextureState must have the same standard layout in host and device code");
 static_assert(
   alignof(DistanceMapTextureState) >= 16, "DistanceMapTextureState must remain 16-byte aligned");
-
-__host__ void configureDistanceMapTextureVisualizer(
-  DistanceMapTextureVisualizer *& visualizer, bool enable, int static_width, int static_height,
-  int obstacle_width, int obstacle_height, int time_steps);
-
-/** Returns true when a visualization frame was attempted. */
-__host__ bool renderDistanceMapTextureVisualizer(
-  DistanceMapTextureVisualizer *& visualizer, cudaTextureObject_t static_texture,
-  cudaTextureObject_t obstacle_texture, bool road_border_valid, bool drivable_area_valid,
-  bool obstacle_valid, bool obstacle_has_obstacles, float road_border_margin,
-  float drivable_area_margin, float obstacle_margin, float static_resolution,
-  float obstacle_resolution, cudaStream_t producer_stream, bool update_static);
 
 __host__ __device__ inline void computeEgoSpineCircles(
   const float center_x, const float center_y, const float cos_yaw, const float sin_yaw,
