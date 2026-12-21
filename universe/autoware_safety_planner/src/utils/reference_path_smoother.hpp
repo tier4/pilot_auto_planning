@@ -22,7 +22,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -54,7 +53,7 @@ enum class LateralOptimizationStatus : std::int32_t {
   NON_FINITE = 3,          //!< OSQP reported solved with a non-finite offset
   TOO_SHORT = 4,           //!< fewer samples than the end conditions take
   DEGENERATE_SAMPLES = 5,  //!< three samples closed up at the linearization point
-  INVALID_INPUT = 6,       //!< reference_poses not one per sample
+  INVALID_INPUT = 6,       //!< reference_poses or max_curvature_rates not one per sample
 };
 
 struct LateralOptimizationDiagnostics
@@ -71,7 +70,7 @@ struct LateralOptimizationDiagnostics
 //! free. previous_weight times the squared offset from previous is added at every finite entry of
 //! previous (empty: none). With start_curvature the curvature of the resulting path at the second
 //! sample is held at it (clamped to max_curvature), and the change of the curvature between
-//! consecutive samples within max_curvature_rate [1/m per m]. Returns nullopt when the QP does not
+//! consecutive samples within max_curvature_rates [1/m per m]. Returns nullopt when the QP does not
 //! solve, which is also how an infeasible problem reports itself.
 //! With reference_poses (the reference_path pose at each sample), the curvature is that of the
 //! circle through three consecutive samples placed at their offsets (offset_polyline_curvature_at)
@@ -85,7 +84,7 @@ std::optional<std::vector<double>> optimize_goal_shift(
   const std::vector<double> & upper_bound, double deviation_weight = 1.0e-6, bool hold_end = true,
   const std::vector<double> & previous = {}, double previous_weight = 0.0,
   std::optional<double> start_curvature = std::nullopt,
-  double max_curvature_rate = std::numeric_limits<double>::infinity(),
+  const std::vector<double> & max_curvature_rates = {},
   LateralOptimizationDiagnostics * diagnostics = nullptr,
   const std::vector<Pose2d> & reference_poses = {});
 
