@@ -114,65 +114,73 @@ inline void buildObstacleTrajectoryBuffersFromPredictedObjects(
   const size_t obstacle_count = static_cast<size_t>(predictedObjectObstacleCount(objects));
   const int nt = num_timesteps;
 
-  x.assign(obstacle_count * static_cast<size_t>(nt), -1.0E4F);
-  y.assign(obstacle_count * static_cast<size_t>(nt), -1.0E4F);
-  yaw.assign(obstacle_count * static_cast<size_t>(nt), 0.0F);
-  half_length.assign(obstacle_count, 0.0F);
-  half_width.assign(obstacle_count, 0.0F);
+  const size_t total_samples = obstacle_count * static_cast<size_t>(nt);
+  x.clear();
+  y.clear();
+  yaw.clear();
+  half_length.clear();
+  half_width.clear();
 
-  size_t obstacle_idx = 0U;
+  x.reserve(total_samples);
+  y.reserve(total_samples);
+  yaw.reserve(total_samples);
+  half_length.reserve(obstacle_count);
+  half_width.reserve(obstacle_count);
+
   for (const auto & object : objects.objects) {
     float length = kDefaultObstacleLength;
     float width = kDefaultObstacleWidth;
     obstacleFootprintFromShape(object.shape, length, width);
-    auto selected = selectPredictedPaths(object);
-    if (selected.empty()) selected.push_back(nullptr);
-    for (const auto * path : selected) {
-      half_length[obstacle_idx] = length * 0.5F;
-      half_width[obstacle_idx] = width * 0.5F;
+    const auto selected = selectPredictedPaths(object);
+
+    if (selected.empty()) {
       const auto & initial = object.kinematics.initial_pose_with_covariance.pose;
       const double speed = object.kinematics.initial_twist_with_covariance.twist.linear.x;
-      double path_dt = 0.0;
-      if (path) {
-        path_dt = durationSeconds(path->time_step);
-        if (
-          path->path.empty() || !std::isfinite(path_dt) || path_dt <= 0.0 ||
-          path->time_step.nanosec >= 1000000000U) {
-          throw std::invalid_argument("MPPI highest-confidence predicted path is empty or invalid");
-        }
-        for (const auto & pose : path->path) validateObstaclePose(pose);
-      } else {
-        validateObstaclePose(initial);
-        if (!std::isfinite(speed)) throw std::invalid_argument("MPPI object velocity is invalid");
-      }
+      validateObstaclePose(initial);
+      if (!std::isfinite(speed)) throw std::invalid_argument("MPPI object velocity is invalid");
+      half_length.push_back(length * 0.5F);
+      half_width.push_back(width * 0.5F);
+      const double angle = tf2::getYaw(initial.orientation);
       for (int timestep = 0; timestep < nt; ++timestep) {
-        const size_t index = obstacle_idx * static_cast<size_t>(nt) + timestep;
         const double time = static_cast<double>(timestep + 1) * dt;
-        if (path) {
-          const double sample =
-            std::min(time / path_dt, static_cast<double>(path->path.size() - 1));
-          const size_t lower = static_cast<size_t>(sample);
-          const size_t upper = std::min(lower + 1U, path->path.size() - 1U);
-          const double ratio = sample - static_cast<double>(lower);
-          const auto & a = path->path[lower];
-          const auto & b = path->path[upper];
-          x[index] =
-            static_cast<float>(a.position.x - origin_x + ratio * (b.position.x - a.position.x));
-          y[index] =
-            static_cast<float>(a.position.y - origin_y + ratio * (b.position.y - a.position.y));
-          const double yaw_a = tf2::getYaw(a.orientation);
-          const double delta = std::remainder(tf2::getYaw(b.orientation) - yaw_a, 2.0 * M_PI);
-          yaw[index] = static_cast<float>(yaw_a + ratio * delta);
-        } else {
-          const double angle = tf2::getYaw(initial.orientation);
-          x[index] =
-            static_cast<float>(initial.position.x - origin_x + speed * std::cos(angle) * time);
-          y[index] =
-            static_cast<float>(initial.position.y - origin_y + speed * std::sin(angle) * time);
-          yaw[index] = static_cast<float>(angle);
-        }
+        x.push_back(
+          static_cast<float>(initial.position.x - origin_x + speed * std::cos(angle) * time));
+        y.push_back(
+          static_cast<float>(initial.position.y - origin_y + speed * std::sin(angle) * time));
+        yaw.push_back(static_cast<float>(angle));
       }
-      ++obstacle_idx;
+      continue;
+    }
+
+    for (const auto * path : selected) {
+      const double path_dt = durationSeconds(path->time_step);
+      if (
+        path->path.empty() || !std::isfinite(path_dt) || path_dt <= 0.0 ||
+        path->time_step.nanosec >= 1000000000U) {
+        throw std::invalid_argument("MPPI highest-confidence predicted path is empty or invalid");
+      }
+      for (const auto & pose : path->path) {
+        validateObstaclePose(pose);
+      }
+
+      half_length.push_back(length * 0.5F);
+      half_width.push_back(width * 0.5F);
+      for (int timestep = 0; timestep < nt; ++timestep) {
+        const double time = static_cast<double>(timestep + 1) * dt;
+        const double sample = std::min(time / path_dt, static_cast<double>(path->path.size() - 1));
+        const size_t lower = static_cast<size_t>(sample);
+        const size_t upper = std::min(lower + 1U, path->path.size() - 1U);
+        const double ratio = sample - static_cast<double>(lower);
+        const auto & a = path->path[lower];
+        const auto & b = path->path[upper];
+        x.push_back(
+          static_cast<float>(a.position.x - origin_x + ratio * (b.position.x - a.position.x)));
+        y.push_back(
+          static_cast<float>(a.position.y - origin_y + ratio * (b.position.y - a.position.y)));
+        const double yaw_a = tf2::getYaw(a.orientation);
+        const double delta = std::remainder(tf2::getYaw(b.orientation) - yaw_a, 2.0 * M_PI);
+        yaw.push_back(static_cast<float>(yaw_a + ratio * delta));
+      }
     }
   }
 }
