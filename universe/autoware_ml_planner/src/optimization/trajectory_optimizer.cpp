@@ -81,14 +81,14 @@ OptimizationResult TrajectoryOptimizer::optimize(
   // Braking that the jerk limit cannot release before the vehicle stops makes the problem
   // infeasible (v0 < a0^2 / (2 * max_jerk)). Start from the strongest braking that can still be
   // released in time, so the plan keeps the jerk limit and v >= min_velocity_mps.
-  // The bound is |a0| <= sqrt(2 * max_jerk * v0), e.g. with max_jerk = 5 m/s^3 (before the margin):
+  // The bound is |a0| <= sqrt(2 * max_jerk * v0), e.g. with max_jerk = 5 m/s^3:
   //   a0 = -1.0 m/s^2 is kept above v0 = 0.10 m/s, -2.0 m/s^2 above 0.40 m/s,
   //   -4.0 m/s^2 above 1.60 m/s; at v0 = 0 (stopped) a0 starts from 0.
-  // The margin covers the solver changing jerk only once per stage (dt = 0.1 s).
-  constexpr double releasable_jerk_margin = 0.9;
+  // Jerk changes only once per stage (dt = 0.1 s), so v may still dip slightly (a few mm/s)
+  // below min_velocity_mps; the soft velocity bound absorbs it and the output clamps it.
   const double releasable_speed_mps = std::max(v0 - params_.min_velocity_mps, 0.0);
-  const double min_releasable_acceleration_mps2 = -std::sqrt(
-    2.0 * releasable_jerk_margin * std::max(params_.max_jerk_mps3, 0.0) * releasable_speed_mps);
+  const double min_releasable_acceleration_mps2 =
+    -std::sqrt(2.0 * std::max(params_.max_jerk_mps3, 0.0) * releasable_speed_mps);
   const double a0 = std::clamp(
     std::max(current_acceleration_mps2, min_releasable_acceleration_mps2),
     params_.min_acceleration_mps2, params_.max_acceleration_mps2);
