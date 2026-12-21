@@ -229,8 +229,7 @@ bool is_following_lane(
   }
 
   const size_t last = std::min(window_end, trajectory.size()) - 1U;
-  // Lanelet2 registers CompoundPolygon2d as a clockwise open ring, so it needs no correct().
-  const auto chain_polygon = chain.shape.polygon2d();
+  const auto chain_polygon = to_polygon2d(chain.shape.polygon2d().basicPolygon());
   for (size_t i = 0; i <= last; ++i) {
     if (!boost::geometry::within(
           trajectory.get_or_compute_convex(IndexRange{i, i}), chain_polygon)) {
