@@ -16,16 +16,20 @@ target_link_libraries(external_velocity_limit_selector_node
   external_velocity_limit_selector_parameters
 )
 
-rclcpp_components_register_node(external_velocity_limit_selector_node
+autoware_agnocast_wrapper_register_node(external_velocity_limit_selector_node
   PLUGIN "autoware::external_velocity_limit_selector::ExternalVelocityLimitSelectorNode"
   EXECUTABLE external_velocity_limit_selector
+  ROS2_EXECUTOR SingleThreadedExecutor
+  AGNOCAST_EXECUTOR AgnocastOnlyCallbackIsolatedExecutor
 )
 
 if(BUILD_TESTING)
-  add_launch_test(
-    test/test_external_velocity_limit_selector_node_launch.py
-    TIMEOUT "30"
-  )
+  if(NOT (DEFINED ENV{ENABLE_AGNOCAST} AND "$ENV{ENABLE_AGNOCAST}" STREQUAL "1"))
+    add_launch_test(
+      test/test_external_velocity_limit_selector_node_launch.py
+      TIMEOUT "30"
+    )
+  endif()
 endif()
 
 ament_auto_package(INSTALL_TO_SHARE

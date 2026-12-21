@@ -70,11 +70,13 @@ std::vector<MetricReport> CollisionCheckFilter::generate_metric_reports(
 {
   std::vector<MetricReport> reports;
 
+  // The cap applies only to the reported metric level, which decides feasibility, ranking and
+  // diagnostics. Debug markers and planning factors are built from the uncapped artifacts.
   const auto add_report = [&](
                             const std::string_view metric_name, double metric_value,
                             RiskLevel::_level_type risk_level) {
     RiskLevel risk;
-    risk.level = risk_level;
+    risk.level = std::min(risk_level, global_params_.max_risk_level);
     reports.push_back(
       autoware_internal_planning_msgs::build<MetricReport>()
         .validator_name(get_name())
@@ -150,7 +152,7 @@ bool CollisionCheckFilter::is_road_following(
   return road_following_checker_.is_road_following(
     road_following::build_road_following_trajectory_data(
       candidate_trajectory, *vehicle_info_ptr_, road_following_params_.ego_footprint_margin),
-    road_following_params_);
+    *vehicle_info_ptr_, road_following_params_);
 }
 
 CollisionCheckFilter::result_t CollisionCheckFilter::is_feasible(

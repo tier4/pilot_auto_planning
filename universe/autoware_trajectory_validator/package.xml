@@ -6,11 +6,10 @@
   <description>The autoware_trajectory_validator package</description>
 
   <maintainer email="mohammad.alqudah.dev@gmail.com">Alqudah Mohammad</maintainer>
-  <maintainer email="daniel.sanchez@tier4.jp">Daniel Sanchez</maintainer>
-  <maintainer email="go.sakayori@tier4.jp">Go Sakayori</maintainer>
   <maintainer email="maxime.clement@tier4.jp">Maxime Clement</maintainer>
+  <maintainer email="taiki.yamada@tier4.jp">Taiki Yamada</maintainer>
   <maintainer email="takumi.odashima@tier4.jp">Takumi Odashima</maintainer>
-  <maintainer email="yukihiro.saito@tier4.jp">Yukihiro Saito</maintainer>
+  <maintainer email="yuki.takagi@tier4.jp">Yuki Takagi</maintainer>
   <maintainer email="zulfaqar.azmi@tier4.jp">Zulfaqar Azmi</maintainer>
 
   <license>Apache License 2.0</license>

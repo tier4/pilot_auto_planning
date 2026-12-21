@@ -255,6 +255,12 @@
                   "description": "Sampling interval used when generating collision-check trajectories [s].",
                   "default": 0.1,
                   "minimum": 0.0
+                },
+                "max_risk_level": {
+                  "type": "string",
+                  "enum": ["safe", "low_caution", "high_caution", "danger", "fatal"],
+                  "description": "Upper bound on the risk level this filter reports. high_caution makes the filter rank-only (never rejects a candidate, no MRM diagnostic). fatal applies no cap.",
+                  "default": "fatal"
                 }
               },
               "required": [],
@@ -435,16 +441,10 @@
                   "required": [],
                   "additionalProperties": false
                 },
-                "max_lateral_deviation": {
+                "max_front_lateral_deviation": {
                   "type": "number",
-                  "description": "Maximum distance from the base link to the lane centerline [m].",
-                  "default": 0.5,
-                  "minimum": 0.0
-                },
-                "max_heading_deviation": {
-                  "type": "number",
-                  "description": "Maximum angle between the ego heading and the lane centerline tangent [rad].",
-                  "default": 0.1,
+                  "description": "Maximum of |lateral deviation + heading deviation * base link to vehicle front| from the lane centerline [m].",
+                  "default": 0.8,
                   "minimum": 0.0
                 },
                 "window_distance": {

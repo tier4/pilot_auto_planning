@@ -92,6 +92,17 @@ validator:
         default_value: .NAN
         description: sampling interval used in collision check trajectory generation
         read_only: false
+      max_risk_level:
+        type: string
+        default_value: fatal
+        description: >-
+          Upper bound on the risk level this filter reports (safe, low_caution, high_caution,
+          danger or fatal). high_caution makes the filter rank-only: the ranker sees the
+          penalty, but no candidate is rejected and no MRM diagnostic fires. Debug markers
+          and planning factors keep the uncapped level. fatal applies no cap.
+        validation:
+          one_of<>: [[safe, low_caution, high_caution, danger, fatal]]
+        read_only: false
     drac:
       stop_tracking:
         ego:
@@ -525,15 +536,10 @@ validator:
           default_value: .NAN
           description: rear margin added to the ego footprint for the road following test [m]
           read_only: false
-      max_lateral_deviation:
+      max_front_lateral_deviation:
         type: double
         default_value: .NAN
-        description: maximum distance from the base link to the lane centerline for road following [m]
-        read_only: false
-      max_heading_deviation:
-        type: double
-        default_value: .NAN
-        description: maximum angle between the ego heading and the lane centerline tangent for road following [rad]
+        description: maximum of |lateral deviation + heading deviation * base link to vehicle front| from the lane centerline for road following [m]
         read_only: false
       window_distance:
         type: double

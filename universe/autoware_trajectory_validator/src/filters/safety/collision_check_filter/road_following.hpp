@@ -81,12 +81,12 @@ struct LaneChain
 
 /**
  * @brief Test if the window samples follow one chain.
- * @return True when every window sample passes the containment, lateral, and heading tests. An
- * empty window gives true.
+ * @return True when every window sample passes the containment test and the front lateral
+ * deviation test. An empty window gives true.
  */
 [[nodiscard]] bool is_following_lane(
   const LaneChain & chain, const TrajectoryData & trajectory, size_t window_end,
-  const RoadFollowingParams & params);
+  const VehicleInfo & vehicle_info, const RoadFollowingParams & params);
 
 inline constexpr char k_chain_polygon_marker_ns[] = "road_following/chain_polygon";
 inline constexpr char k_chain_centerline_marker_ns[] = "road_following/chain_centerline";
@@ -119,7 +119,8 @@ public:
    * @return True when one chain passes is_following_lane.
    */
   [[nodiscard]] bool is_road_following(
-    const TrajectoryData & trajectory, const RoadFollowingParams & params) const;
+    const TrajectoryData & trajectory, const VehicleInfo & vehicle_info,
+    const RoadFollowingParams & params) const;
 
   [[nodiscard]] const std::vector<LaneChain> & chains() const;  // for tests and debug markers
 

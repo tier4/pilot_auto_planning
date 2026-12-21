@@ -23,9 +23,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <fstream>
 #include <iomanip>
-#include <limits>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -37,11 +35,34 @@
 namespace autoware::safety_planner
 {
 
+namespace
+{
+
+void add_planning_factors(
+  autoware::planning_factor_interface::PlanningFactorInterfaceT<autoware::agnocast_wrapper::Node> &
+    planning_factor_interface,
+  const PlanningFactorData & data)
+{
+  planning_factor_interface.add(
+    data.distance, data.control_point_pose, PlanningFactor::STOP, data.safety_factors, true, 0.0,
+    0.0, data.detail);
+  for (const auto & slow_down : data.slow_downs) {
+    planning_factor_interface.add(
+      slow_down.start_distance, slow_down.end_distance, slow_down.start_pose, slow_down.end_pose,
+      PlanningFactor::SLOW_DOWN, slow_down.safety_factors, true, slow_down.velocity_mps,
+      slow_down.velocity_mps, 0.0, 0.0, slow_down.detail);
+  }
+}
+
+}  // namespace
+
 SafetyPlannerNode::SafetyPlannerNode(const rclcpp::NodeOptions & options)
 : autoware::agnocast_wrapper::Node("safety_planner_node", options),
   normal_generator_uuid_(autoware_utils_uuid::generate_uuid()),
   cautious_generator_uuid_(autoware_utils_uuid::generate_uuid()),
-  vehicle_info_(vehicle_info_utils::VehicleInfoUtils(*this).getVehicleInfo())
+  vehicle_info_(vehicle_info_utils::VehicleInfoUtils(*this).getVehicleInfo()),
+  tf_buffer_(get_clock()),
+  tf_listener_(tf_buffer_, *this)
 {
   param_listener_ =
     std::make_shared<::safety_planner::ParamListener>(get_node_parameters_interface());
@@ -214,20 +235,13 @@ void SafetyPlannerNode::on_timer()
     publish_debug_markers(result.debug);
 
     if (result.normal_planning_factor_data) {
-      normal_planning_factor_interface_->add(
-        result.normal_planning_factor_data->distance,
-        result.normal_planning_factor_data->control_point_pose, PlanningFactor::STOP,
-        result.normal_planning_factor_data->safety_factors, true, 0.0, 0.0,
-        result.normal_planning_factor_data->detail);
+      add_planning_factors(*normal_planning_factor_interface_, *result.normal_planning_factor_data);
       normal_planning_factor_interface_->publish();
     }
 
     if (result.cautious_planning_factor_data) {
-      cautious_planning_factor_interface_->add(
-        result.cautious_planning_factor_data->distance,
-        result.cautious_planning_factor_data->control_point_pose, PlanningFactor::STOP,
-        result.cautious_planning_factor_data->safety_factors, true, 0.0, 0.0,
-        result.cautious_planning_factor_data->detail);
+      add_planning_factors(
+        *cautious_planning_factor_interface_, *result.cautious_planning_factor_data);
       cautious_planning_factor_interface_->publish();
     }
   }
@@ -301,6 +315,19 @@ bool SafetyPlannerNode::update_input(const InputData & input_data)
     input_data.external_velocity_limit_ptr
       ? std::make_optional<double>(input_data.external_velocity_limit_ptr->max_velocity)
       : std::nullopt;
+
+  if (params_.surround_obstacle_stop.use_pointcloud && input_data.obstacle_pointcloud_ptr) {
+    try {
+      input_.obstacle_sensor_to_base_link = tf_buffer_.lookupTransform(
+        "base_link", input_data.obstacle_pointcloud_ptr->header.frame_id,
+        input_data.obstacle_pointcloud_ptr->header.stamp, tf2::durationFromSec(0.5));
+      input_.obstacle_pointcloud = input_data.obstacle_pointcloud_ptr;
+    } catch (const tf2::TransformException & ex) {
+      RCLCPP_WARN_THROTTLE(
+        this->get_logger(), *this->get_clock(), 1000, "No transform found for pointcloud: %s",
+        ex.what());
+    }
+  }
 
   return true;
 }

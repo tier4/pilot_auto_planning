@@ -22,6 +22,7 @@
 
 #include <autoware/agnocast_wrapper/node.hpp>
 #include <autoware/agnocast_wrapper/polling_subscriber.hpp>
+#include <autoware/agnocast_wrapper/tf2.hpp>
 #include <autoware/planning_factor_interface/planning_factor_interface.hpp>
 #include <autoware_safety_planner/safety_planner_parameters.hpp>
 #include <autoware_utils/ros/polling_subscriber.hpp>
@@ -142,6 +143,9 @@ private:
       autoware::agnocast_wrapper::polling::create_polling_subscriber<VelocityLimit>(
         this, "~/input/external_velocity_limit_mps", rclcpp::QoS{1}.transient_local());
   VelocityLimit::ConstSharedPtr external_velocity_limit_ptr_;
+
+  autoware::agnocast_wrapper::Buffer tf_buffer_;
+  autoware::agnocast_wrapper::TransformListener tf_listener_;
 
   AUTOWARE_PUBLISHER_PTR(autoware_utils_debug::ProcessingTimeDetail)
   debug_processing_time_detail_pub_;
