@@ -35,13 +35,13 @@
   <depend>autoware_vehicle_info_utils</depend>
   <depend>autoware_vehicle_msgs</depend>
   <depend>boost</depend>
+  <depend>diffusion_planner_adapter</depend>
   <depend>geometry_msgs</depend>
   <depend>lanelet2_core</depend>
   <depend>lanelet2_routing</depend>
   <depend>lanelet2_traffic_rules</depend>
   <depend>libexpected-dev</depend>
   <depend>libssl-dev</depend>
-  <depend>diffusion_planner_adapter</depend>
   <depend>nav_msgs</depend>
   <depend>nlohmann-json-dev</depend>
   <depend>rclcpp</depend>
