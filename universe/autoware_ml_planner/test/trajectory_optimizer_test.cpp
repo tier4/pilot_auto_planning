@@ -20,6 +20,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <random>
@@ -79,6 +80,23 @@ protected:
     return trajectory;
   }
 
+  // Straight trajectory with constant acceleration from v0, holding the position once stopped
+  // (mimicking the raw model output: poses only).
+  static Trajectory make_accelerating_trajectory(const double v0, const double acceleration)
+  {
+    Trajectory trajectory;
+    trajectory.header.frame_id = "map";
+    const double stop_time_s = acceleration < 0.0 ? -v0 / acceleration : 1e9;
+    for (size_t i = 1; i <= opt_horizon; ++i) {
+      const double t = std::min(opt_dt_s * static_cast<double>(i), stop_time_s);
+      TrajectoryPoint point;
+      point.pose.position.x = v0 * t + 0.5 * acceleration * t * t;
+      point.pose.orientation = autoware_utils::create_quaternion_from_yaw(0.0);
+      trajectory.points.push_back(point);
+    }
+    return trajectory;
+  }
+
   static geometry_msgs::msg::Pose make_pose(const double x, const double y, const double yaw = 0.0)
   {
     geometry_msgs::msg::Pose pose;
@@ -127,8 +145,8 @@ TEST_F(TrajectoryOptimizerTest, OptimizesNoisyTrajectory)
 }
 
 // The braking tests below start close to standstill. With a hard v >= 0 bound these states
-// are infeasible (v0 < a0^2 / (2 * max_jerk)) and acados returned ACADOS_QP_FAILURE; the soft
-// velocity bound must keep them solvable, and the output must never move backward.
+// are infeasible (v0 < a0^2 / (2 * max_jerk)) and acados returned ACADOS_QP_FAILURE. They must
+// stay solvable, the output must never move backward, and it must keep the jerk limit.
 
 TEST_F(TrajectoryOptimizerTest, SolvesBrakingToStandstillWhileRollingWithFirmBraking)
 {
@@ -145,14 +163,19 @@ TEST_F(TrajectoryOptimizerTest, SolvesBrakingToStandstillWhileRollingWithFirmBra
   // Act
   const auto result = optimizer.optimize(raw, odometry_, 0.0, a0, 0);
 
-  // Assert: solved, never backward in velocity or position.
+  // Assert: solved, never backward in velocity or position, jerk within its limits.
   ASSERT_TRUE(result.optimized) << "acados status: " << result.solver_status;
   ASSERT_EQ(result.trajectory.points.size(), opt_horizon);
   double previous_x = 0.0;
+  double previous_acceleration = result.trajectory.points.front().acceleration_mps2;
   for (const auto & point : result.trajectory.points) {
     EXPECT_GE(point.longitudinal_velocity_mps, params.min_velocity_mps);
     EXPECT_GE(point.pose.position.x, previous_x - 1e-6);
+    const double jerk = (point.acceleration_mps2 - previous_acceleration) / opt_dt_s;
+    EXPECT_LE(jerk, params.max_jerk_mps3 + 1e-3);
+    EXPECT_GE(jerk, params.min_jerk_mps3 - 1e-3);
     previous_x = point.pose.position.x;
+    previous_acceleration = point.acceleration_mps2;
   }
 }
 
@@ -171,14 +194,19 @@ TEST_F(TrajectoryOptimizerTest, SolvesBrakingToStandstillWhileRollingSlowly)
   // Act
   const auto result = optimizer.optimize(raw, odometry_, 0.0, a0, 0);
 
-  // Assert: solved, never backward in velocity or position.
+  // Assert: solved, never backward in velocity or position, jerk within its limits.
   ASSERT_TRUE(result.optimized) << "acados status: " << result.solver_status;
   ASSERT_EQ(result.trajectory.points.size(), opt_horizon);
   double previous_x = 0.0;
+  double previous_acceleration = result.trajectory.points.front().acceleration_mps2;
   for (const auto & point : result.trajectory.points) {
     EXPECT_GE(point.longitudinal_velocity_mps, params.min_velocity_mps);
     EXPECT_GE(point.pose.position.x, previous_x - 1e-6);
+    const double jerk = (point.acceleration_mps2 - previous_acceleration) / opt_dt_s;
+    EXPECT_LE(jerk, params.max_jerk_mps3 + 1e-3);
+    EXPECT_GE(jerk, params.min_jerk_mps3 - 1e-3);
     previous_x = point.pose.position.x;
+    previous_acceleration = point.acceleration_mps2;
   }
 }
 
@@ -197,14 +225,19 @@ TEST_F(TrajectoryOptimizerTest, SolvesBrakingToStandstillWhenStoppedWithNegative
   // Act
   const auto result = optimizer.optimize(raw, odometry_, 0.0, a0, 0);
 
-  // Assert: solved, never backward in velocity or position.
+  // Assert: solved, never backward in velocity or position, jerk within its limits.
   ASSERT_TRUE(result.optimized) << "acados status: " << result.solver_status;
   ASSERT_EQ(result.trajectory.points.size(), opt_horizon);
   double previous_x = 0.0;
+  double previous_acceleration = result.trajectory.points.front().acceleration_mps2;
   for (const auto & point : result.trajectory.points) {
     EXPECT_GE(point.longitudinal_velocity_mps, params.min_velocity_mps);
     EXPECT_GE(point.pose.position.x, previous_x - 1e-6);
+    const double jerk = (point.acceleration_mps2 - previous_acceleration) / opt_dt_s;
+    EXPECT_LE(jerk, params.max_jerk_mps3 + 1e-3);
+    EXPECT_GE(jerk, params.min_jerk_mps3 - 1e-3);
     previous_x = point.pose.position.x;
+    previous_acceleration = point.acceleration_mps2;
   }
 }
 
@@ -223,14 +256,19 @@ TEST_F(TrajectoryOptimizerTest, SolvesBrakingToStandstillWhenStoppedWithSmallNeg
   // Act
   const auto result = optimizer.optimize(raw, odometry_, 0.0, a0, 0);
 
-  // Assert: solved, never backward in velocity or position.
+  // Assert: solved, never backward in velocity or position, jerk within its limits.
   ASSERT_TRUE(result.optimized) << "acados status: " << result.solver_status;
   ASSERT_EQ(result.trajectory.points.size(), opt_horizon);
   double previous_x = 0.0;
+  double previous_acceleration = result.trajectory.points.front().acceleration_mps2;
   for (const auto & point : result.trajectory.points) {
     EXPECT_GE(point.longitudinal_velocity_mps, params.min_velocity_mps);
     EXPECT_GE(point.pose.position.x, previous_x - 1e-6);
+    const double jerk = (point.acceleration_mps2 - previous_acceleration) / opt_dt_s;
+    EXPECT_LE(jerk, params.max_jerk_mps3 + 1e-3);
+    EXPECT_GE(jerk, params.min_jerk_mps3 - 1e-3);
     previous_x = point.pose.position.x;
+    previous_acceleration = point.acceleration_mps2;
   }
 }
 
@@ -249,14 +287,145 @@ TEST_F(TrajectoryOptimizerTest, SolvesBrakingToStandstillAtAccelerationLimit)
   // Act
   const auto result = optimizer.optimize(raw, odometry_, 0.0, a0, 0);
 
-  // Assert: solved, never backward in velocity or position.
+  // Assert: solved, never backward in velocity or position, jerk within its limits.
   ASSERT_TRUE(result.optimized) << "acados status: " << result.solver_status;
   ASSERT_EQ(result.trajectory.points.size(), opt_horizon);
   double previous_x = 0.0;
+  double previous_acceleration = result.trajectory.points.front().acceleration_mps2;
   for (const auto & point : result.trajectory.points) {
     EXPECT_GE(point.longitudinal_velocity_mps, params.min_velocity_mps);
     EXPECT_GE(point.pose.position.x, previous_x - 1e-6);
+    const double jerk = (point.acceleration_mps2 - previous_acceleration) / opt_dt_s;
+    EXPECT_LE(jerk, params.max_jerk_mps3 + 1e-3);
+    EXPECT_GE(jerk, params.min_jerk_mps3 - 1e-3);
     previous_x = point.pose.position.x;
+    previous_acceleration = point.acceleration_mps2;
+  }
+}
+
+TEST_F(TrajectoryOptimizerTest, StartsFromStandstill)
+{
+  // Stopped and starting off: the model plans to accelerate at 1 m/s^2.
+  // Arrange
+  constexpr double v0 = 0.0;
+  constexpr double a0 = 0.0;
+  TrajectoryOptimizationParams params;
+  params.enable = true;
+  TrajectoryOptimizer optimizer(params, vehicle_info_, 1);
+  odometry_.twist.twist.linear.x = v0;
+  const auto raw = make_accelerating_trajectory(v0, 1.0);
+
+  // Act
+  const auto result = optimizer.optimize(raw, odometry_, 0.0, a0, 0);
+
+  // Assert: solved, moves forward, jerk within its limits.
+  ASSERT_TRUE(result.optimized) << "acados status: " << result.solver_status;
+  ASSERT_EQ(result.trajectory.points.size(), opt_horizon);
+  double previous_x = 0.0;
+  double previous_acceleration = result.trajectory.points.front().acceleration_mps2;
+  for (const auto & point : result.trajectory.points) {
+    EXPECT_GE(point.longitudinal_velocity_mps, params.min_velocity_mps);
+    EXPECT_GE(point.pose.position.x, previous_x - 1e-6);
+    const double jerk = (point.acceleration_mps2 - previous_acceleration) / opt_dt_s;
+    EXPECT_LE(jerk, params.max_jerk_mps3 + 1e-3);
+    EXPECT_GE(jerk, params.min_jerk_mps3 - 1e-3);
+    previous_x = point.pose.position.x;
+    previous_acceleration = point.acceleration_mps2;
+  }
+  EXPECT_GT(result.trajectory.points.back().pose.position.x, 10.0);
+}
+
+TEST_F(TrajectoryOptimizerTest, StartsFromStandstillWithNegativeAccelerationLeft)
+{
+  // Just stopped (negative acceleration estimate left), and the model plans to start off.
+  // Arrange
+  constexpr double v0 = 0.0;
+  constexpr double a0 = -0.5;
+  TrajectoryOptimizationParams params;
+  params.enable = true;
+  TrajectoryOptimizer optimizer(params, vehicle_info_, 1);
+  odometry_.twist.twist.linear.x = v0;
+  const auto raw = make_accelerating_trajectory(v0, 1.0);
+
+  // Act
+  const auto result = optimizer.optimize(raw, odometry_, 0.0, a0, 0);
+
+  // Assert: solved, moves forward, jerk within its limits.
+  ASSERT_TRUE(result.optimized) << "acados status: " << result.solver_status;
+  ASSERT_EQ(result.trajectory.points.size(), opt_horizon);
+  double previous_x = 0.0;
+  double previous_acceleration = result.trajectory.points.front().acceleration_mps2;
+  for (const auto & point : result.trajectory.points) {
+    EXPECT_GE(point.longitudinal_velocity_mps, params.min_velocity_mps);
+    EXPECT_GE(point.pose.position.x, previous_x - 1e-6);
+    const double jerk = (point.acceleration_mps2 - previous_acceleration) / opt_dt_s;
+    EXPECT_LE(jerk, params.max_jerk_mps3 + 1e-3);
+    EXPECT_GE(jerk, params.min_jerk_mps3 - 1e-3);
+    previous_x = point.pose.position.x;
+    previous_acceleration = point.acceleration_mps2;
+  }
+  EXPECT_GT(result.trajectory.points.back().pose.position.x, 10.0);
+}
+
+TEST_F(TrajectoryOptimizerTest, SlowsDownToStopFromSpeed)
+{
+  // Driving at 8 m/s and braking, e.g. for a red light: the model stops 20 m ahead.
+  // Arrange
+  constexpr double v0 = 8.0;
+  constexpr double a0 = -1.6;
+  constexpr double stop_x = 20.0;  // v0^2 / (2 * 1.6)
+  TrajectoryOptimizationParams params;
+  params.enable = true;
+  TrajectoryOptimizer optimizer(params, vehicle_info_, 1);
+  odometry_.twist.twist.linear.x = v0;
+  const auto raw = make_accelerating_trajectory(v0, a0);
+
+  // Act
+  const auto result = optimizer.optimize(raw, odometry_, 0.0, a0, 0);
+
+  // Assert: solved, never backward, jerk within its limits, stops close to the model's stop.
+  ASSERT_TRUE(result.optimized) << "acados status: " << result.solver_status;
+  ASSERT_EQ(result.trajectory.points.size(), opt_horizon);
+  double previous_x = 0.0;
+  double previous_acceleration = result.trajectory.points.front().acceleration_mps2;
+  for (const auto & point : result.trajectory.points) {
+    EXPECT_GE(point.longitudinal_velocity_mps, params.min_velocity_mps);
+    EXPECT_GE(point.pose.position.x, previous_x - 1e-6);
+    const double jerk = (point.acceleration_mps2 - previous_acceleration) / opt_dt_s;
+    EXPECT_LE(jerk, params.max_jerk_mps3 + 1e-3);
+    EXPECT_GE(jerk, params.min_jerk_mps3 - 1e-3);
+    previous_x = point.pose.position.x;
+    previous_acceleration = point.acceleration_mps2;
+  }
+  EXPECT_NEAR(result.trajectory.points.back().longitudinal_velocity_mps, 0.0, 0.05);
+  EXPECT_NEAR(result.trajectory.points.back().pose.position.x, stop_x, 0.3);
+}
+
+TEST_F(TrajectoryOptimizerTest, SameInputGivesSameResult)
+{
+  // The solver is deterministic: two fresh optimizers given the same input agree exactly.
+  // Arrange
+  TrajectoryOptimizationParams params;
+  params.enable = true;
+  TrajectoryOptimizer first_optimizer(params, vehicle_info_, 1);
+  TrajectoryOptimizer second_optimizer(params, vehicle_info_, 1);
+  const auto raw = make_noisy_trajectory(8.0, 0.15);
+
+  // Act
+  const auto first = first_optimizer.optimize(raw, odometry_, 0.0, 0.0, 0);
+  const auto second = second_optimizer.optimize(raw, odometry_, 0.0, 0.0, 0);
+
+  // Assert
+  ASSERT_TRUE(first.optimized) << "acados status: " << first.solver_status;
+  ASSERT_TRUE(second.optimized) << "acados status: " << second.solver_status;
+  ASSERT_EQ(first.trajectory.points.size(), second.trajectory.points.size());
+  for (size_t i = 0; i < first.trajectory.points.size(); ++i) {
+    const auto & a = first.trajectory.points[i];
+    const auto & b = second.trajectory.points[i];
+    EXPECT_EQ(a.pose.position.x, b.pose.position.x);
+    EXPECT_EQ(a.pose.position.y, b.pose.position.y);
+    EXPECT_EQ(a.longitudinal_velocity_mps, b.longitudinal_velocity_mps);
+    EXPECT_EQ(a.acceleration_mps2, b.acceleration_mps2);
   }
 }
 

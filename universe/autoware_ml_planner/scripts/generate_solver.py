@@ -53,7 +53,9 @@ DEFAULT_WHEELBASE_M = 2.75
 # Slack penalties (L1 / L2) for the soft constraints.
 # "L" refers to the norm: L1 is the linear weight on |s| (zl/zu),
 # L2 is the quadratic weight on s^2 (Zl/Zu, applied as 0.5 * Z * s^2).
-SLACK_VELOCITY_L1 = 1.0e2
+# The velocity L1 weight is high enough that the slack stays zero whenever v >= 0 is feasible
+# (the optimizer releases the braking within the jerk limit instead of dipping below zero).
+SLACK_VELOCITY_L1 = 1.0e3
 SLACK_VELOCITY_L2 = 1.0e3
 SLACK_LAT_ACC_L1 = 1.0e2
 SLACK_LAT_ACC_L2 = 1.0e3
@@ -136,8 +138,9 @@ def build_ocp(N=HORIZON_N, Tf=HORIZON_TF_S):
 
     # Soft velocity bound (entry 0 of idxbx). With acceleration as a state and bounded jerk,
     # a braking initial state close to standstill (v0 < a0^2 / (2 * jerk_max)) cannot keep
-    # v >= 0, so a hard bound makes the QP infeasible (ACADOS_QP_FAILURE). The slack keeps
-    # every QP feasible; the C++ side clamps the small undershoot before publishing.
+    # v >= 0, so a hard bound makes the QP infeasible (ACADOS_QP_FAILURE). The C++ side limits
+    # such initial braking; the slack remains as a safety net that keeps every QP feasible, and
+    # the C++ side clamps any small undershoot before publishing.
     ocp.constraints.idxsbx = np.array([0])
     ocp.constraints.idxsbx_e = np.array([0])
 
