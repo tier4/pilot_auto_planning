@@ -18,6 +18,10 @@
 #include "autoware/trajectory_modifier/trajectory_modifier_plugin_base.hpp"
 #include "autoware/trajectory_modifier/trajectory_modifier_utils/planning_factor_utils.hpp"
 
+#include <geometry_msgs/msg/pose.hpp>
+
+#include <string>
+
 namespace autoware::trajectory_modifier::plugin
 {
 
@@ -54,7 +58,10 @@ protected:
 
 private:
   void apply_params(const TrajectoryModifierParams & params);
-  void add_detected_factors(const TrajectoryPoints & traj_points);
+  void add_detected_factors(
+    const TrajectoryPoints & traj_points, const TrajectoryModifierData & input);
+  [[nodiscard]] std::string infer_stop_reason(
+    const geometry_msgs::msg::Pose & stop_pose, const TrajectoryModifierData & input) const;
 
   TrajectoryModifierParams::ModelPlanningFactorId params_{};
   utils::PlanningFactorDetectionConfig detection_config_{};
