@@ -204,7 +204,7 @@
             },
             "stop_line_search_distance": {
               "type": "number",
-              "description": "A stop is labeled stop_line when a map stop line lies within this distance ahead of or behind the vehicle front at the stop position [m]",
+              "description": "Distance ahead of and behind the vehicle front at the stop to search for a map stop line [m]",
               "default": 5.0,
               "minimum": 0.0,
               "maximum": 50.0

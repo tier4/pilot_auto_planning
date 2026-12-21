@@ -14,10 +14,13 @@
 
 #include "autoware/trajectory_modifier/trajectory_modifier_utils/planning_factor_utils.hpp"
 
+#include <autoware_utils_geometry/geometry.hpp>
+
 #include <gtest/gtest.h>
 #include <lanelet2_core/LaneletMap.h>
 
 #include <cmath>
+#include <string>
 #include <vector>
 
 namespace autoware::trajectory_modifier::utils::test
@@ -189,7 +192,7 @@ protected:
   }
 
   static lanelet::LineString3d make_line(
-    const double x0, const double y0, const double x1, const double y1, const char * type)
+    const double x0, const double y0, const double x1, const double y1, const std::string & type)
   {
     lanelet::LineString3d line(
       lanelet::utils::getId(), {lanelet::Point3d(lanelet::utils::getId(), x0, y0, 0.0),
@@ -203,8 +206,7 @@ protected:
     geometry_msgs::msg::Pose pose;
     pose.position.x = x;
     pose.position.y = y;
-    pose.orientation.z = std::sin(yaw / 2.0);
-    pose.orientation.w = std::cos(yaw / 2.0);
+    pose.orientation = autoware_utils_geometry::create_quaternion_from_yaw(yaw);
     return pose;
   }
 
@@ -239,7 +241,7 @@ TEST_F(StopLineNearbyTest, StopLineOfAnotherLane)
 TEST_F(StopLineNearbyTest, SearchFollowsHeading)
 {
   const double x = stop_line_x - 4.0;
-  EXPECT_TRUE(is_stop_line_nearby(map_, make_pose(x, -4.0, M_PI / 4.0), 6.0));
+  EXPECT_TRUE(is_stop_line_nearby(map_, make_pose(x, -4.0, M_PI_4), 6.0));
   EXPECT_FALSE(is_stop_line_nearby(map_, make_pose(x, -4.0, 0.0), 6.0));
 }
 

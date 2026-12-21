@@ -679,7 +679,7 @@ trajectory_modifier_params:
     stop_line_search_distance:
       type: double
       default_value: 5.0
-      description: A stop is labeled stop_line when a map stop line lies within this distance ahead of or behind the vehicle front at the stop position [m]
+      description: Distance ahead of and behind the vehicle front at the stop to search for a map stop line [m]
       read_only: false
       validation:
         bounds<>: [0.0, 50.0]

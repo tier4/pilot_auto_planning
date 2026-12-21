@@ -23,8 +23,7 @@
 #include <lanelet2_core/Attribute.h>
 #include <lanelet2_core/LaneletMap.h>
 
-#include <algorithm>
-#include <cmath>
+#include <string>
 #include <vector>
 
 namespace autoware::trajectory_modifier::utils
@@ -112,28 +111,19 @@ bool is_stop_line_nearby(
   const lanelet::LaneletMap & lanelet_map, const geometry_msgs::msg::Pose & front_pose,
   const double search_distance)
 {
-  if (search_distance < 0.0) {
-    return false;
-  }
+  const auto behind =
+    autoware_utils_geometry::calc_offset_pose(front_pose, -search_distance, 0.0, 0.0).position;
+  const auto ahead =
+    autoware_utils_geometry::calc_offset_pose(front_pose, search_distance, 0.0, 0.0).position;
+  const autoware_utils_geometry::LineString2d search_segment{
+    {behind.x, behind.y}, {ahead.x, ahead.y}};
 
-  const double yaw = autoware_utils_geometry::get_rpy(front_pose).z;
-  const double dx = search_distance * std::cos(yaw);
-  const double dy = search_distance * std::sin(yaw);
-  const autoware_utils_geometry::Point2d behind{
-    front_pose.position.x - dx, front_pose.position.y - dy};
-  const autoware_utils_geometry::Point2d ahead{
-    front_pose.position.x + dx, front_pose.position.y + dy};
-  const autoware_utils_geometry::LineString2d search_segment{behind, ahead};
-
-  const lanelet::BoundingBox2d search_area{
-    lanelet::BasicPoint2d{std::min(behind.x(), ahead.x()), std::min(behind.y(), ahead.y())},
-    lanelet::BasicPoint2d{std::max(behind.x(), ahead.x()), std::max(behind.y(), ahead.y())}};
+  lanelet::BoundingBox2d search_area(lanelet::BasicPoint2d(behind.x, behind.y));
+  search_area.extend(lanelet::BasicPoint2d(ahead.x, ahead.y));
 
   for (const auto & line : lanelet_map.lineStringLayer.search(search_area)) {
-    if (
-      !line.hasAttribute(lanelet::AttributeName::Type) ||
-      line.attribute(lanelet::AttributeName::Type).value() !=
-        lanelet::AttributeValueString::StopLine) {
+    const std::string line_type = line.attributeOr(lanelet::AttributeName::Type, "");
+    if (line_type != lanelet::AttributeValueString::StopLine) {
       continue;
     }
     autoware_utils_geometry::LineString2d stop_line;
