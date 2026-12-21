@@ -771,6 +771,11 @@ std::pair<double, bool> is_switch_acceleration_ok(
     return {0.0, true};
   }
 
+  // Both accelerating: allow a larger acceleration or easing off acceleration.
+  if (ego_acceleration > 0.0 && trajectory_acceleration > 0.0) {
+    return {0.0, true};
+  }
+
   const double delta_accel = trajectory_acceleration - ego_acceleration;
   const bool is_ok =
     delta_accel <= max_switch_accel_delta && delta_accel >= -max_switch_decel_delta;

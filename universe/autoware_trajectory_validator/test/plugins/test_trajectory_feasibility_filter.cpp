@@ -1509,6 +1509,43 @@ TEST(IsSwitchAccelerationOkTest, FalseWhenCrossSourceAccelerationExceedsDelta)
   EXPECT_DOUBLE_EQ(delta_accel, 2.0);
 }
 
+TEST(IsSwitchAccelerationOkTest, TrueWhenBothAccelerationsArePositive)
+{
+  // Larger acceleration than ego is allowed when both values are positive.
+  const auto traj_points = create_constant_acceleration_trajectory(3.0);
+  const auto context = create_switch_context(1.0, "SafetyPlanner_Normal");
+
+  const auto [delta_accel, is_ok] =
+    is_switch_acceleration_ok(traj_points, "MLPlanner_0", context, true, 0.5, 0.5);
+
+  EXPECT_TRUE(is_ok);
+  EXPECT_DOUBLE_EQ(delta_accel, 0.0);
+}
+
+TEST(IsSwitchAccelerationOkTest, TrueWhenEasingOffPositiveAcceleration)
+{
+  const auto traj_points = create_constant_acceleration_trajectory(0.2);
+  const auto context = create_switch_context(2.0, "SafetyPlanner_Normal");
+
+  const auto [delta_accel, is_ok] =
+    is_switch_acceleration_ok(traj_points, "MLPlanner_0", context, true, 0.5, 0.5);
+
+  EXPECT_TRUE(is_ok);
+  EXPECT_DOUBLE_EQ(delta_accel, 0.0);
+}
+
+TEST(IsSwitchAccelerationOkTest, FalseWhenSwitchingFromAccelerationToDeceleration)
+{
+  const auto traj_points = create_constant_acceleration_trajectory(-2.0);
+  const auto context = create_switch_context(1.0, "SafetyPlanner_Normal");
+
+  const auto [delta_accel, is_ok] =
+    is_switch_acceleration_ok(traj_points, "MLPlanner_0", context, true, 0.5, 0.5);
+
+  EXPECT_FALSE(is_ok);
+  EXPECT_DOUBLE_EQ(delta_accel, -3.0);
+}
+
 TEST(IsSwitchAccelerationOkTest, TrueWhenCrossSourceDeltaIsWithinLimits)
 {
   const auto traj_points = create_constant_acceleration_trajectory(-0.2);

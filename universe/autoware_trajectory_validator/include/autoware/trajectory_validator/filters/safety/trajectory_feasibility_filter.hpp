@@ -256,9 +256,11 @@ std::pair<double, bool> is_steering_rate_ok(
  *
  * Candidates with the same source prefix, a missing previous selection, and missing ego state are
  * skipped. The source is the generator name up to the first '_', so SafetyPlanner_Normal and
- * SafetyPlanner_Cautious are the same source. The check fails when the interpolated trajectory
- * acceleration at the ego pose is more than `max_switch_accel_delta` above, or more than
- * `max_switch_decel_delta` below, ego acceleration.
+ * SafetyPlanner_Cautious are the same source. The check is also skipped when both ego acceleration
+ * and the interpolated trajectory acceleration are positive, so a larger acceleration or easing off
+ * acceleration is allowed. The check fails when the interpolated trajectory acceleration at the ego
+ * pose is more than `max_switch_accel_delta` above, or more than `max_switch_decel_delta` below,
+ * ego acceleration.
  *
  * @param generator_name Name of the candidate's generator. An empty name skips the check.
  * @return Signed acceleration difference (candidate minus ego, m/s^2) and whether the check passed.
