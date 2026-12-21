@@ -10,8 +10,8 @@ repositories:
   vendor/T4Scene:
     type: git
     url: https://github.com/tier4/T4Scene.git
-    version: d40b93573a2ee40898838683be67493f9bce137d
+    version: e6a066dbe3e0d4b0212a69570000eedcf66f61e4
   vendor/DiffusionPlanner2:
     type: git
     url: https://github.com/xtk8532704/DiffusionPlanner2.git
-    version: 4b9f26bff1cd0ed7693e8b12309d801298c15c50
+    version: 29201fd618ff8c015acffc638190fa1bef201ce7

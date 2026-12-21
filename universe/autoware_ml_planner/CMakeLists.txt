@@ -90,10 +90,10 @@ target_include_directories(autoware_ml_planner_component PUBLIC
 target_link_libraries(autoware_ml_planner_component
   ${CUDA_LIBRARIES}
   ${ML_PLANNER_CUBLAS_LIBRARIES}
+  diffusion_planner::adapter
   MLPlanner::nvinfer
   MLPlanner::nvonnxparser
   OpenSSL::Crypto
-  diffusion_planner::adapter
   xtensor
 )
 
