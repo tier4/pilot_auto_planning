@@ -27,6 +27,7 @@
 #include <mppi/cost_functions/moving_car_obstacles.hpp>
 #include <mppi/cost_functions/obstacle_margin_profile.cuh>
 #include <mppi/dynamics/dubins/first_order_dubins_bicycle.cuh>
+#include <mppi/dynamics/dubins/first_order_dubins_bicycle_register_rollout.cuh>
 #include <mppi/feedback_controllers/zero_feedback.cuh>
 #include <mppi/sampling_distributions/colored_noise/colored_noise.cuh>
 #include <mppi/sampling_distributions/gaussian/gaussian.cuh>
@@ -65,6 +66,7 @@ constexpr int kMppiHorizon = detail::kMppiHorizon;
 constexpr int kRefHorizon = kMppiHorizon;
 constexpr float kDt = detail::kMppiDt;
 constexpr int kNumRollouts = 16 * 1024;
+constexpr unsigned int kRandomSeed = 1U;
 constexpr int kSampledDebugRollouts = 128;
 constexpr int kMaxVizRollouts = 256;
 constexpr int kMaxWorstVizRollouts = 128;
@@ -896,6 +898,8 @@ struct FirstOrderDubinsMppiInterface::Impl
   std::vector<Segment> drivable_area;
   std::vector<mppi::cost::MovingCarObstacle> obstacles;
 
+  // Declared before the controller and cost so CUDA events outlive their resources.
+  std::unique_ptr<mppi::instrumentation::PerformanceRecorder> performance_recorder;
   DYN model;
   FirstOrderDubinsBicycleParams dyn;
   FirstOrderDubinsMppiVehicleParams vehicle_params{};
@@ -918,7 +922,7 @@ struct FirstOrderDubinsMppiInterface::Impl
     bool valid{false};
     Mppi::control_trajectory controls = Mppi::control_trajectory::Zero();
     builtin_interfaces::msg::Time stamp{};
-    Trajectory reference;
+    Trajectory reference{};
     FirstOrderDubinsMppiKinematicLimits kinematic_limits;
   };
   AcceptedWarmStart accepted_warm_start;
@@ -947,6 +951,7 @@ struct FirstOrderDubinsMppiInterface::Impl
   std::vector<float> drivable_area_y1;
 
   bool initialized{false};
+  std::optional<bool> benchmark_cooperative_output_stores;
   bool road_border_capacity_warning_emitted{false};
   bool drivable_area_capacity_warning_emitted{false};
   int step_count{0};
@@ -1220,12 +1225,19 @@ struct FirstOrderDubinsMppiInterface::Impl
     cp.num_timesteps_ = kMppiHorizon;
     cp.init_control_traj_ = u_nom;
     cp.dynamics_rollout_dim_ = dim3(32, 2, 1);
-    cp.cost_rollout_dim_ = dim3(80, 1, 1);
-    cp.seed_ = 1U;
+    // One cost thread per timestep: kFlatCost needs x == num_timesteps_ and is skipped otherwise.
+    cp.cost_rollout_dim_ = dim3(kMppiHorizon, 1, 1);
+    cp.seed_ = kRandomSeed;
     // Pass the finalized launch configuration into the constructor because it benchmarks the
     // rollout kernels before returning. Setting these dimensions afterward would benchmark the
     // default dim3(1, 1, 1) configuration during initialization.
     controller = std::make_unique<MppiWithHistoryAccess>(&model, &cost, &feedback, &sampler, cp);
+    if (benchmark_cooperative_output_stores.has_value()) {
+      // Startup selection trials are unchanged and excluded from steady-state measurements.
+      // Both benchmark variants explicitly use the same split pipeline after construction.
+      controller->setCooperativeDynamicsOutputStores(*benchmark_cooperative_output_stores);
+      controller->setKernelChoice(kernelType::USE_SPLIT_KERNELS);
+    }
     controller->configureEssLambdaAdaptation(
       user_cost_params_.target_ess_ratio, user_cost_params_.lambda_adaptation_gain,
       user_cost_params_.lambda_min, user_cost_params_.lambda_max,
@@ -2563,6 +2575,105 @@ FirstOrderDubinsMppiInterface::FirstOrderDubinsMppiInterface() : impl_(std::make
 
 FirstOrderDubinsMppiInterface::~FirstOrderDubinsMppiInterface() = default;
 
+void FirstOrderDubinsMppiInterface::setPerformanceInstrumentationEnabled(const bool enabled)
+{
+  if (!impl_) throw std::logic_error("MPPI interface has been moved from");
+  if (enabled && !impl_->performance_recorder) {
+    // Six device ranges per split iteration: sampling, inclusive rollout, dynamics, cost,
+    // weighting and reduction. Reserve extra slots for uploads, maps and nested host ranges.
+    // Allocation and event creation never happen in a timed cycle.
+    impl_->performance_recorder = std::make_unique<mppi::instrumentation::PerformanceRecorder>(
+      10U * kMaxMppiIterations + 128U, 6U * kMaxMppiIterations + 64U);
+  } else if (!enabled) {
+    impl_->performance_recorder.reset();
+  }
+}
+
+void FirstOrderDubinsMppiInterface::setProjectionPruningEnabled(const bool enabled)
+{
+  if (!impl_) throw std::logic_error("MPPI interface has been moved from");
+  if (impl_->initialized) throw std::logic_error("Configure projection pruning before initialize");
+  impl_->cost.setProjectionPruningEnabled(enabled);
+}
+
+void FirstOrderDubinsMppiInterface::setSplitObstacleMapEnabled(const bool enabled)
+{
+  if (!impl_) throw std::logic_error("MPPI interface has been moved from");
+  if (impl_->initialized)
+    throw std::logic_error("Configure the split obstacle map before initialize");
+  impl_->cost.setSplitObstacleMapEnabled(enabled);
+}
+
+void FirstOrderDubinsMppiInterface::setRoadBorderBroadphaseEnabled(const bool enabled)
+{
+  if (!impl_) throw std::logic_error("MPPI interface has been moved from");
+  if (impl_->initialized)
+    throw std::logic_error("Configure the road-border broad phase before initialize");
+  impl_->cost.setRoadBorderBroadphaseEnabled(enabled);
+}
+
+void FirstOrderDubinsMppiInterface::setObstacleMaskEnabled(const bool enabled)
+{
+  if (!impl_) throw std::logic_error("MPPI interface has been moved from");
+  if (impl_->initialized) throw std::logic_error("Configure the obstacle masks before initialize");
+  impl_->cost.setObstacleMaskEnabled(enabled);
+}
+
+void FirstOrderDubinsMppiInterface::setProjectionRangeEnabled(const bool enabled)
+{
+  if (!impl_) throw std::logic_error("MPPI interface has been moved from");
+  if (impl_->initialized)
+    throw std::logic_error("Configure the projection ranges before initialize");
+  impl_->cost.setProjectionRangeEnabled(enabled);
+}
+
+void FirstOrderDubinsMppiInterface::setCooperativeDynamicsOutputStoresForBenchmark(
+  const bool enabled)
+{
+  if (!impl_) throw std::logic_error("MPPI interface has been moved from");
+  if (impl_->initialized)
+    throw std::logic_error("Configure dynamics output stores before initialize");
+  impl_->benchmark_cooperative_output_stores = enabled;
+}
+
+FirstOrderDubinsMppiPerformanceReport FirstOrderDubinsMppiInterface::performanceReport() const
+{
+  if (!impl_) throw std::logic_error("MPPI interface has been moved from");
+  FirstOrderDubinsMppiPerformanceReport report;
+  report.instrumented = static_cast<bool>(impl_->performance_recorder);
+  report.initialized = impl_->initialized;
+  report.projection_pruning_enabled = impl_->cost.runtimeData().projection_pruning_enabled_;
+  report.projection_pruning_math_supported = mppi::cost::detail::polylinePruningMathSupported();
+  report.projection_group_size = mppi::cost::detail::kPolylineGroupSize;
+  const auto & data = impl_->cost.runtimeData();
+  const bool corridor = data.num_lateral_corridor_points_ >= 2;
+  report.projection_points = corridor ? data.num_lateral_corridor_points_ : kRefHorizon;
+  report.projection_bounds_valid =
+    corridor ? data.lateral_corridor_group_bounds_valid_ : data.ref_group_bounds_valid_;
+  report.scene_runtime_bytes = sizeof(COST::RuntimeData);
+  report.rollouts = kNumRollouts;
+  report.horizon = kMppiHorizon;
+  report.iterations = impl_->user_cost_params_.max_iter;
+  report.dt = kDt;
+  report.seed = kRandomSeed;
+  if (impl_->controller) {
+    report.kernel = impl_->controller->getKernelChoiceAsEnum() == kernelType::USE_SPLIT_KERNELS
+                      ? "split"
+                      : "combined";
+    report.dynamics_output_store =
+      report.kernel == "split"
+        ? (impl_->controller->getCooperativeDynamicsOutputStores() ? "cooperative" : "legacy")
+        : "not_applicable";
+  }
+  if (impl_->performance_recorder) {
+    for (const auto & phase : impl_->performance_recorder->collect()) {
+      report.phases.push_back(
+        {phase.name, phase.calls, phase.gpu_calls, phase.host_ms, phase.gpu_ms});
+    }
+  }
+  return report;
+}
+
 FirstOrderDubinsMppiInterface::FirstOrderDubinsMppiInterface(
   FirstOrderDubinsMppiInterface && other) noexcept = default;
 
@@ -3138,6 +3249,7 @@ try {
   if (!impl_) {
     throw std::runtime_error("FirstOrderDubinsMppiInterface implementation is missing");
   }
+  mppi::instrumentation::ScopedPerformanceRecording recording(impl_->performance_recorder.get());
   impl_->pending_trajectory_.reset();
   FirstOrderDubinsMppiOptimizationResult result;
   const auto not_enough_input_points = input.points.size() < 2U;
@@ -3184,10 +3296,14 @@ try {
 
   const auto start_time = std::chrono::steady_clock::now();
 
-  impl_->updateDiffusionReference(
-    input, odometry, acceleration, steering_status, tracked_objects, road_borders, drivable_area,
-    vegetation_points, kinematic_limits, mpc_predicted_trajectory, preferred_lane_centerline,
-    predicted_objects);
+  {
+    mppi::instrumentation::ScopedNvtxRange range(
+      "MPPI/prepare_reference", mppi::instrumentation::NvtxColor::DATA_TRANSFER);
+    impl_->updateDiffusionReference(
+      input, odometry, acceleration, steering_status, tracked_objects, road_borders, drivable_area,
+      vegetation_points, kinematic_limits, mpc_predicted_trajectory, preferred_lane_centerline,
+      predicted_objects);
+  }
   Impl::TrackingTransaction transaction(*impl_);
   result.debug.preferred_lane_center_status = impl_->preferred_lane_centerline.status;
   result.debug.preferred_lane_center_segment_count =
@@ -3345,9 +3461,14 @@ try {
 
   // Validate every published optimized state, including reconstructed x[H]. Obstacle slot i
   // represents the same post-step time (i + 1) * dt as optimized_states[i].
-  auto validation = detail::validateOptimizedTrajectory(
-    impl_->cost, optimized_states, impl_->min_trajectory_progress_m,
-    impl_->validation_interpolation_substeps);
+  FirstOrderDubinsMppiValidationResult validation;
+  {
+    mppi::instrumentation::ScopedNvtxRange range(
+      "MPPI/validate_output", mppi::instrumentation::NvtxColor::ROLLOUT);
+    validation = detail::validateOptimizedTrajectory(
+      impl_->cost, optimized_states, impl_->min_trajectory_progress_m,
+      impl_->validation_interpolation_substeps);
+  }
   if (no_eligible_rollouts) {
     validation.reasons =
       validation.reasons | FirstOrderDubinsMppiInvalidityReason::no_eligible_rollouts;

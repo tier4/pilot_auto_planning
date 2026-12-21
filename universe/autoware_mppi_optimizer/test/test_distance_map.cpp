@@ -22,11 +22,15 @@
 
 #include <algorithm>
 #include <array>
+#include <cinttypes>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <memory>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -212,6 +216,24 @@ __global__ void sampleVegetationRolloutSafetyKernel(
   output[0] = unsafe;
 }
 
+struct GradualSafetySample
+{
+  float drivable, obstacle, road;
+  bool unsafe;
+  int status;
+};
+
+__global__ void sampleGradualSafetyKernel(
+  const TestCost * cost, float x, float y, int mode, GradualSafetySample * result)
+{
+  if (threadIdx.x != 0) return;
+  result->unsafe = false;
+  result->status = mppi::safety::event(1, 2);
+  cost->computeGradualCrashCosts(
+    x, y, 0.0F, 7, result->drivable, result->obstacle, result->road,
+    mode == 1 ? nullptr : &result->unsafe, mode == 0 ? nullptr : &result->status);
+}
+
 __global__ void sampleObstacleTextureKernel(
   const cudaTextureObject_t texture, const DistanceMapTextureGrid grid, const float world_x,
   const float world_y, const int timestep, float * output)
@@ -258,6 +280,332 @@ struct ProjectionSample
   TestCost::LateralPathMetrics metrics;
   float initial_hint;
 };
+
+struct DeviceProjectionSample
+{
+  mppi::cost::detail::PolylineProjection projection;
+  int projection_status;
+  int state_status;
+  mppi::cost::detail::PolylineSearchStats stats;
+};
+
+// Separate kernel instantiations keep the original device arithmetic independent of the
+// prepared and pruned projectors. All read identical uploaded vertices.
+template <int Mode>  // 0: original, 1: prepared exhaustive, 2: grouped pruning.
+__global__ void compareProjectionKernel(
+  const TestCost * cost, const float2 * queries, const int query_count, const int hint_count,
+  const bool use_shared, const float boundary_threshold, DeviceProjectionSample * output)
+{
+  extern __shared__ float theta[];
+  cost->initializeCosts(nullptr, nullptr, theta, 0.0F, 0.1F);
+  const int index = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+  if (index >= query_count * hint_count) {
+    return;
+  }
+  const auto & data = cost->runtimeData();
+  const bool corridor = data.num_lateral_corridor_points_ >= 2;
+  const int count = corridor ? data.num_lateral_corridor_points_ : kTestHorizon;
+  const float * x = corridor ? data.lateral_corridor_x_ : data.ref_x_;
+  const float * y = corridor ? data.lateral_corridor_y_ : data.ref_y_;
+  if (use_shared) {
+    x = theta + (corridor ? TestCost::kSharedCorridorXOffset : TestCost::kSharedRefXOffset);
+    y = theta + (corridor ? TestCost::kSharedCorridorYOffset : TestCost::kSharedRefYOffset);
+  }
+  const auto query = queries[index / hint_count];
+  const int hint = index % hint_count - 2;
+  auto & sample = output[index];
+  sample.stats = {};
+  if constexpr (Mode == 2) {
+    sample.projection = mppi::cost::detail::projectPointToPrunedPolyline<true>(
+      query.x, query.y, x, y,
+      corridor ? data.lateral_corridor_segment_delta_ : data.ref_segment_delta_,
+      corridor ? data.lateral_corridor_group_bounds_ : data.ref_group_bounds_,
+      corridor ? data.lateral_corridor_group_bounds_valid_ : data.ref_group_bounds_valid_, count,
+      hint, &sample.stats);
+  } else if constexpr (Mode == 1) {
+    const auto * deltas = corridor ? data.lateral_corridor_segment_delta_ : data.ref_segment_delta_;
+    sample.projection = mppi::cost::detail::projectPointToPreparedPolyline(
+      query.x, query.y, x, y, deltas, count, hint);
+  } else {
+    sample.projection =
+      mppi::cost::detail::projectPointToPolyline(query.x, query.y, x, y, count, hint);
+  }
+  constexpr int timestep = 7;
+  sample.projection_status = fabsf(sample.projection.lateral_distance) >= boundary_threshold
+                               ? mppi::safety::event(1, timestep)
+                               : 0;
+  sample.state_status = 0;
+  if constexpr (Mode != 0) {
+    // Check the real state-cost safety path against the original device projection too.
+    // The fixture has no obstacles/borders, so only lateral safety can contribute a flag.
+    using Output = FirstOrderDubinsBicycleParams::OutputIndex;
+    float state[TestCost::OUTPUT_DIM] = {};
+    state[static_cast<int>(Output::BASELINK_POS_I_X)] = query.x;
+    state[static_cast<int>(Output::BASELINK_POS_I_Y)] = query.y;
+    *cost->projectionHintSlot(theta) = static_cast<float>(hint);
+    cost->computeStateCost(state, timestep, use_shared ? theta : nullptr, &sample.state_status);
+  }
+}
+
+struct ProjectionBoundSample
+{
+  float lower_bound;
+  float minimum_distance;
+};
+
+__global__ void projectionGroupBoundsKernel(
+  const TestCost * cost, const float2 * queries, const int query_count,
+  ProjectionBoundSample * output)
+{
+  const int index = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+  const auto & data = cost->runtimeData();
+  const bool corridor = data.num_lateral_corridor_points_ >= 2;
+  const int count = corridor ? data.num_lateral_corridor_points_ : kTestHorizon;
+  constexpr int group_size = mppi::cost::detail::kPolylineGroupSize;
+  const int groups = (count - 2) / group_size + 1;
+  if (index >= query_count * groups) return;
+  const auto query = queries[index / groups];
+  const int group = index % groups;
+  const auto * bounds = corridor ? data.lateral_corridor_group_bounds_ : data.ref_group_bounds_;
+  const auto * x = corridor ? data.lateral_corridor_x_ : data.ref_x_;
+  const auto * y = corridor ? data.lateral_corridor_y_ : data.ref_y_;
+  auto & sample = output[index];
+  sample.lower_bound =
+    mppi::cost::detail::distanceToPolylineGroupLowerBound(query.x, query.y, bounds[group]);
+  sample.minimum_distance = FLT_MAX;
+  for (int i = group * group_size; i < min(count - 1, (group + 1) * group_size); ++i) {
+    float distance = 0.0F;
+    float t_raw = 0.0F;
+    // Independent original arithmetic, including endpoint subtraction on device.
+    mppi::cost::detail::distanceToPolylineSegment(query.x, query.y, x, y, i, distance, t_raw);
+    sample.minimum_distance = fminf(sample.minimum_distance, distance);
+  }
+}
+
+void expectDeviceProjectionParity(
+  TestCost & cost, const std::vector<float2> & queries, const cudaStream_t stream)
+{
+  ASSERT_FALSE(queries.empty());
+  const auto & data = cost.runtimeData();
+  const int count =
+    data.num_lateral_corridor_points_ >= 2 ? data.num_lateral_corridor_points_ : kTestHorizon;
+  const int hint_count = count + 4;  // Every valid segment, plus hints -2, -1, n-1, n, n+1.
+  const int query_count = static_cast<int>(queries.size());
+  const int sample_count = query_count * hint_count;
+  const dim3 block(80, 1, 1);
+  const dim3 grid((sample_count + block.x - 1) / block.x, 1, 1);
+  const auto shared_bytes = mppi::kernels::calcClassSharedMemSize(&cost, block);
+  DeviceBuffer<float2> device_queries(queries.size());
+  device_queries.copyFromHost(queries.data(), stream);
+  const bool valid_bounds = data.num_lateral_corridor_points_ >= 2
+                              ? data.lateral_corridor_group_bounds_valid_
+                              : data.ref_group_bounds_valid_;
+  if (valid_bounds && mppi::cost::detail::polylinePruningMathSupported()) {
+    const int groups = mppi::cost::detail::polylineGroupCount(count);
+    DeviceBuffer<ProjectionBoundSample> device_bounds(query_count * groups);
+    std::vector<ProjectionBoundSample> bounds(query_count * groups);
+    projectionGroupBoundsKernel<<<(bounds.size() + 127) / 128, 128, 0, stream>>>(
+      cost.cost_d_, device_queries.get(), query_count, device_bounds.get());
+    CUDA_CHECK(cudaGetLastError());
+    device_bounds.copyToHost(bounds.data(), stream);
+    CUDA_CHECK(cudaStreamSynchronize(stream));
+    for (std::size_t i = 0; i < bounds.size(); ++i) {
+      SCOPED_TRACE("query=" + std::to_string(i / groups) + " group=" + std::to_string(i % groups));
+      ASSERT_TRUE(std::isfinite(bounds[i].lower_bound));
+      EXPECT_LE(bounds[i].lower_bound, bounds[i].minimum_distance);
+    }
+  }
+  DeviceBuffer<DeviceProjectionSample> original(sample_count), prepared(sample_count),
+    pruned(sample_count);
+  std::vector<DeviceProjectionSample> expected(sample_count), actual(sample_count);
+  std::vector<DeviceProjectionSample> grouped(sample_count);
+  for (bool texture : {true, false}) {
+    SCOPED_TRACE(texture ? "texture seed" : "no texture");
+    setProjectionTextureEnabled<<<1, 1, 0, stream>>>(cost.cost_d_, texture);
+    CUDA_CHECK(cudaGetLastError());
+    for (bool shared : {false, true}) {
+      SCOPED_TRACE(shared ? "shared vertices" : "global vertices");
+      compareProjectionKernel<0><<<grid, block, shared_bytes, stream>>>(
+        cost.cost_d_, device_queries.get(), query_count, hint_count, shared,
+        cost.getParams().boundary_threshold, original.get());
+      CUDA_CHECK(cudaGetLastError());
+      compareProjectionKernel<1><<<grid, block, shared_bytes, stream>>>(
+        cost.cost_d_, device_queries.get(), query_count, hint_count, shared,
+        cost.getParams().boundary_threshold, prepared.get());
+      CUDA_CHECK(cudaGetLastError());
+      compareProjectionKernel<2><<<grid, block, shared_bytes, stream>>>(
+        cost.cost_d_, device_queries.get(), query_count, hint_count, shared,
+        cost.getParams().boundary_threshold, pruned.get());
+      CUDA_CHECK(cudaGetLastError());
+      original.copyToHost(expected.data(), stream);
+      prepared.copyToHost(actual.data(), stream);
+      pruned.copyToHost(grouped.data(), stream);
+      CUDA_CHECK(cudaStreamSynchronize(stream));
+      for (int i = 0; i < sample_count; ++i) {
+        SCOPED_TRACE(i / hint_count);
+        SCOPED_TRACE(i % hint_count - 2);
+        const auto & a = expected[i];
+        ASSERT_TRUE(std::isfinite(a.projection.best_t_raw));
+        ASSERT_TRUE(std::isfinite(a.projection.lateral_distance));
+        for (const auto * candidate : {&actual[i], &grouped[i]}) {
+          const auto & b = *candidate;
+          EXPECT_EQ(b.projection.best_i, a.projection.best_i);
+          // EXPECT_EQ deliberately allows no float/ULP tolerance for device-to-device parity.
+          EXPECT_EQ(b.projection.best_t_raw, a.projection.best_t_raw);
+          EXPECT_EQ(b.projection.lateral_distance, a.projection.lateral_distance);
+          EXPECT_EQ(b.projection_status, a.projection_status);
+          EXPECT_EQ(b.state_status, a.projection_status);
+        }
+        EXPECT_LE(grouped[i].stats.segments_evaluated, static_cast<unsigned int>(count - 1));
+      }
+    }
+  }
+  setProjectionTextureEnabled<<<1, 1, 0, stream>>>(cost.cost_d_, true);
+  CUDA_CHECK(cudaGetLastError());
+  CUDA_CHECK(cudaStreamSynchronize(stream));
+}
+
+struct RawProjectionSample
+{
+  mppi::cost::detail::PolylineProjection original;
+  mppi::cost::detail::PolylineProjection pruned;
+  mppi::cost::detail::PolylineSearchStats stats;
+  unsigned int bound_violations;
+};
+
+template <int GroupSize>
+__global__ void rawPrunedProjectionKernel(
+  const float * x, const float * y, const mppi::cost::detail::PolylineSegmentDelta * deltas,
+  const mppi::cost::detail::PolylineGroupBounds * bounds, const bool valid, const int count,
+  const float2 * queries, const int query_count, const int hint_count, RawProjectionSample * output)
+{
+  using mppi::cost::detail::distanceToPolylineGroupLowerBound;
+  using mppi::cost::detail::distanceToPolylineSegment;
+  using mppi::cost::detail::kPolylinePruningCoordinateLimit;
+  using mppi::cost::detail::polylinePruningMathSupported;
+  using mppi::cost::detail::projectPointToPolyline;
+  using mppi::cost::detail::projectPointToPrunedPolyline;
+  const int index = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+  if (index >= query_count * hint_count) return;
+  const auto query = queries[index / hint_count];
+  const int hint = index % hint_count - 2;
+  auto & result = output[index];
+  result.original = projectPointToPolyline(query.x, query.y, x, y, count, hint);
+  result.pruned = projectPointToPrunedPolyline<true, GroupSize>(
+    query.x, query.y, x, y, deltas, bounds, valid, count, hint, &result.stats);
+  result.bound_violations = 0;
+  if (
+    !valid || !polylinePruningMathSupported() ||
+    !(fabsf(query.x) <= kPolylinePruningCoordinateLimit) ||
+    !(fabsf(query.y) <= kPolylinePruningCoordinateLimit))
+    return;
+  for (int group = 0; group * GroupSize < count - 1; ++group) {
+    const float lower = distanceToPolylineGroupLowerBound(query.x, query.y, bounds[group]);
+    for (int i = group * GroupSize; i < min(count - 1, (group + 1) * GroupSize); ++i) {
+      float distance = 0.0F;
+      float t_raw = 0.0F;
+      distanceToPolylineSegment(query.x, query.y, x, y, i, distance, t_raw);
+      if (!(lower <= distance)) ++result.bound_violations;
+    }
+  }
+}
+
+template <int GroupSize = mppi::cost::detail::kPolylineGroupSize>
+void expectRawPruningParity(
+  std::vector<float> x, std::vector<float> y, const std::vector<float2> & queries,
+  const cudaStream_t stream, const bool force_invalid = false, const bool report_work = false,
+  const bool require_pruning = false)
+{
+  using mppi::cost::detail::buildPolylineGroupBounds;
+  using mppi::cost::detail::kPolylinePruningCoordinateLimit;
+  using mppi::cost::detail::makePolylineSegmentDelta;
+  using mppi::cost::detail::PolylineGroupBounds;
+  using mppi::cost::detail::polylineGroupCount;
+  using mppi::cost::detail::polylinePruningMathSupported;
+  using mppi::cost::detail::PolylineSegmentDelta;
+  ASSERT_EQ(x.size(), y.size());
+  ASSERT_FALSE(queries.empty());
+  const int count = static_cast<int>(x.size());
+  std::vector<PolylineSegmentDelta> deltas(std::max(1, count - 1));
+  std::vector<PolylineGroupBounds> bounds(std::max(1, polylineGroupCount(count, GroupSize)));
+  for (int i = 0; i < count - 1; ++i) {
+    deltas[i] = makePolylineSegmentDelta(x[i], y[i], x[i + 1], y[i + 1]);
+  }
+  const bool built =
+    buildPolylineGroupBounds<GroupSize>(x.data(), y.data(), deltas.data(), count, bounds.data());
+  bool expected_valid = count >= 2;
+  for (int i = 0; i < count; ++i) {
+    expected_valid &= std::fabs(x[i]) <= kPolylinePruningCoordinateLimit &&
+                      std::fabs(y[i]) <= kPolylinePruningCoordinateLimit;
+  }
+  ASSERT_EQ(built, expected_valid);
+  const bool valid = built && !force_invalid;
+  // Nonempty allocations allow the empty-polyline device case without dereferencing nullptr.
+  if (x.empty()) {
+    x.push_back(0.0F);
+    y.push_back(0.0F);
+  }
+  DeviceBuffer<float> device_x(x.size()), device_y(y.size());
+  DeviceBuffer<PolylineSegmentDelta> device_deltas(deltas.size());
+  DeviceBuffer<PolylineGroupBounds> device_bounds(bounds.size());
+  DeviceBuffer<float2> device_queries(queries.size());
+  const int hints = count + 4;
+  const int samples = static_cast<int>(queries.size()) * hints;
+  DeviceBuffer<RawProjectionSample> device_results(samples);
+  std::vector<RawProjectionSample> results(samples);
+  device_x.copyFromHost(x.data(), stream);
+  device_y.copyFromHost(y.data(), stream);
+  device_deltas.copyFromHost(deltas.data(), stream);
+  device_bounds.copyFromHost(bounds.data(), stream);
+  device_queries.copyFromHost(queries.data(), stream);
+  rawPrunedProjectionKernel<GroupSize><<<(samples + 127) / 128, 128, 0, stream>>>(
+    device_x.get(), device_y.get(), device_deltas.get(), device_bounds.get(), valid, count,
+    device_queries.get(), static_cast<int>(queries.size()), hints, device_results.get());
+  CUDA_CHECK(cudaGetLastError());
+  device_results.copyToHost(results.data(), stream);
+  CUDA_CHECK(cudaStreamSynchronize(stream));
+  std::uint64_t examined = 0, pruned = 0, evaluated = 0, fallbacks = 0;
+  for (int i = 0; i < samples; ++i) {
+    SCOPED_TRACE("query=" + std::to_string(i / hints) + " hint=" + std::to_string(i % hints - 2));
+    const auto & result = results[i];
+    EXPECT_EQ(result.pruned.best_i, result.original.best_i);
+    if (std::isnan(result.original.best_t_raw)) {
+      EXPECT_TRUE(std::isnan(result.pruned.best_t_raw));
+    } else {
+      EXPECT_EQ(result.pruned.best_t_raw, result.original.best_t_raw);
+    }
+    if (std::isnan(result.original.lateral_distance)) {
+      EXPECT_TRUE(std::isnan(result.pruned.lateral_distance));
+    } else {
+      EXPECT_EQ(result.pruned.lateral_distance, result.original.lateral_distance);
+    }
+    EXPECT_EQ(result.bound_violations, 0U);
+    const auto query = queries[i / hints];
+    const bool fallback = !valid || !polylinePruningMathSupported() || count <= GroupSize + 1 ||
+                          !(std::fabs(query.x) <= kPolylinePruningCoordinateLimit) ||
+                          !(std::fabs(query.y) <= kPolylinePruningCoordinateLimit);
+    EXPECT_EQ(result.stats.exhaustive_fallbacks, fallback ? 1U : 0U);
+    EXPECT_LE(result.stats.segments_evaluated, static_cast<unsigned int>(std::max(0, count - 1)));
+    examined += result.stats.groups_examined;
+    pruned += result.stats.groups_pruned;
+    evaluated += result.stats.segments_evaluated;
+    fallbacks += result.stats.exhaustive_fallbacks;
+  }
+  if (require_pruning && polylinePruningMathSupported()) {
+    EXPECT_GT(pruned, 0U);
+    EXPECT_LT(evaluated, static_cast<std::uint64_t>(samples) * (count - 1));
+    EXPECT_EQ(fallbacks, 0U);
+  }
+  if (report_work) {
+    std::printf(
+      "[projection work] group_size=%d points=%d queries_with_hints=%d groups_examined=%" PRIu64
+      " "
+      "groups_pruned=%" PRIu64 " segments_evaluated=%" PRIu64 " exhaustive_segments=%" PRIu64
+      " fallbacks=%" PRIu64 "\n",
+      GroupSize, count, samples, examined, pruned, evaluated,
+      static_cast<std::uint64_t>(samples) * std::max(0, count - 1), fallbacks);
+  }
+}
 
 __global__ void sampleProjectionSequenceKernel(
   TestCost * cost, const float2 * queries, const int count, const bool use_shared,
@@ -312,6 +660,37 @@ void expectProjectionSequence(
           const auto & sample = actual[lane * queries.size() + i];
           EXPECT_FLOAT_EQ(sample.initial_hint, -1.0F);
           const auto & value = sample.metrics;
+          const auto & data = cost.runtimeData();
+          const bool corridor = data.num_lateral_corridor_points_ >= 2;
+          const float * oracle_x = corridor ? data.lateral_corridor_x_ : data.ref_x_;
+          const float * oracle_y = corridor ? data.lateral_corridor_y_ : data.ref_y_;
+          const int oracle_count = corridor ? data.num_lateral_corridor_points_ : kTestHorizon;
+          // This is the unchanged exhaustive search, independent of the prepared deltas.
+          const auto oracle = mppi::cost::detail::projectPointToPolyline(
+            queries[i].x, queries[i].y, oracle_x, oracle_y, oracle_count,
+            static_cast<int>(sample.initial_hint));
+          const float * oracle_s = corridor ? data.lateral_corridor_s_ : data.ref_s_;
+          const float total_s =
+            corridor ? data.lateral_corridor_total_length_s_ : data.ref_s_[kTestHorizon - 1];
+          float oracle_progress = 0.0F;
+          float oracle_remaining = 0.0F;
+          float oracle_overshoot = 0.0F;
+          mppi::cost::detail::pathLengthAtProjection(
+            oracle, oracle_x, oracle_y, oracle_s, oracle_count, total_s, oracle_progress,
+            oracle_remaining, oracle_overshoot);
+          const float * oracle_v = corridor ? data.lateral_corridor_ref_velocity_ : data.ref_v_;
+          const float segment_t = std::clamp(oracle.best_t_raw, 0.0F, 1.0F);
+          const float oracle_velocity =
+            oracle_v[oracle.best_i] +
+            segment_t * (oracle_v[oracle.best_i + 1] - oracle_v[oracle.best_i]);
+          EXPECT_EQ(expected.best_segment_i, oracle.best_i);
+          EXPECT_NEAR(expected.lateral_distance, oracle.lateral_distance, 1.0E-4F);
+          EXPECT_EQ(value.best_segment_i, oracle.best_i);
+          EXPECT_NEAR(value.lateral_distance, oracle.lateral_distance, 1.0E-4F);
+          EXPECT_NEAR(value.path_length_s, oracle_progress, 1.0E-4F);
+          EXPECT_NEAR(value.remaining_distance_s, oracle_remaining, 1.0E-4F);
+          EXPECT_NEAR(value.overshoot_distance_s, oracle_overshoot, 1.0E-4F);
+          EXPECT_NEAR(value.spatial_ref_velocity, oracle_velocity, 1.0E-4F);
           EXPECT_EQ(value.best_segment_i, expected.best_segment_i);
           // Analytical projection has no texture-resolution error allowance.
           EXPECT_NEAR(value.lateral_distance, expected.lateral_distance, 1.0E-4F);
@@ -738,6 +1117,65 @@ TEST_F(DistanceMapGpuTest, VegetationRolloutSafetyMatchesExactFootprintNearClear
   EXPECT_TRUE(sampleVegetationRolloutSafety(*cost_, 8.0F, 0.0F, stream()));
 }
 
+TEST_F(DistanceMapGpuTest, ZeroSoftWeightsPreserveEnvironmentalSafety)
+{
+  auto params = distanceOnlyParams();
+  params.ego_length = params.ego_width = 1.0F;
+  params.ego_axle_to_box_center = 0.0F;
+  params.obstacle_collision_margin_lateral_static = 0.25F;
+  params.obstacle_collision_margin_lateral_dynamic = 0.25F;
+  params.obstacle_collision_margin_longitudinal_static = 0.25F;
+  params.obstacle_collision_margin_longitudinal_dynamic = 0.25F;
+  params.refreshObstacleMarginProfiles();
+  params.road_border_collision_margin = params.vegetation_collision_margin = 0.25F;
+  params.obstacle_barrier_weight = params.road_border_barrier_weight = 0.0F;
+  params.vegetation_barrier_weight = 0.0F;
+  cost_->setParams(params);
+  constexpr float x = 5.0F, y = 0.0F, yaw = 0.0F, extent = 0.5F;
+  DeviceBuffer<GradualSafetySample> device_result(1);
+  for (int geometry = 0; geometry < 3; ++geometry) {
+    SCOPED_TRACE(geometry);
+    if (geometry == 0) cost_->setOrientedBoxObstacles(&x, &y, &yaw, &extent, &extent, 1);
+    if (geometry == 1) cost_->setRoadBorderSegments({{0.0F, 0.0F, 10.0F, 0.0F}});
+    if (geometry == 2) cost_->setVegetationPoints({{5.0, 0.0}});
+    const float boundary = geometry == 0 ? 1.25F : 0.75F;
+    for (bool cleared : {false, true}) {
+      if (cleared) {
+        cost_->setOrientedBoxObstacles(nullptr, nullptr, nullptr, nullptr, nullptr, 0);
+        cost_->clearRoadBorders();
+        cost_->setVegetationPoints({});
+      }
+      for (float offset : {boundary - 0.01F, boundary, boundary + 0.01F}) {
+        SCOPED_TRACE(offset);
+        const bool collision = !cleared && offset <= boundary;
+        const int event =
+          collision ? mppi::safety::event(geometry == 1 ? 3 : 2, 7, geometry == 2 ? -1 : 0) : 0;
+        const int prior = mppi::safety::event(1, 2);
+        for (int mode = 0; mode < 3; ++mode) {
+          GradualSafetySample cpu{};
+          cpu.status = prior;
+          cost_->computeGradualCrashCosts(
+            x, offset, yaw, 7, cpu.drivable, cpu.obstacle, cpu.road,
+            mode == 1 ? nullptr : &cpu.unsafe, mode == 0 ? nullptr : &cpu.status);
+          sampleGradualSafetyKernel<<<1, 32, 0, stream()>>>(
+            cost_->cost_d_, x, offset, mode, device_result.get());
+          CUDA_CHECK(cudaGetLastError());
+          GradualSafetySample gpu{};
+          device_result.copyToHost(&gpu, stream());
+          CUDA_CHECK(cudaStreamSynchronize(stream()));
+          for (const auto & sample : {cpu, gpu}) {
+            EXPECT_EQ(sample.drivable, 0.0F);
+            EXPECT_EQ(sample.obstacle, 0.0F);
+            EXPECT_EQ(sample.road, 0.0F);
+            EXPECT_EQ(sample.unsafe, mode == 1 ? false : collision);
+            EXPECT_EQ(sample.status, mode == 0 ? prior : mppi::safety::merge(prior, event));
+          }
+        }
+      }
+    }
+  }
+}
+
 TEST_F(DistanceMapGpuTest, SingleSegmentProducesExpectedDistances)
 {
   cost_->setRoadBorderSegments({Segment{0.0F, 0.0F, 0.0F, 10.0F}});
@@ -928,6 +1366,285 @@ TEST_F(DistanceMapGpuTest, ReferenceOnlyProjectionUsesTheSameGlobalSearch)
     *cost_, {make_float2(1, 0), make_float2(1, 9), make_float2(-1000, 9)}, stream());
 }
 
+TEST_F(DistanceMapGpuTest, ZeroSoftWeightsPreserveHostLateralSafety)
+{
+  auto params = distanceOnlyParams();
+  params.boundary_threshold = 0.5F;
+  cost_->setParams(params);
+  const float x[] = {0.0F, 10.0F};
+  const float y[] = {0.0F, 0.0F};
+  cost_->setLateralCorridor(x, y, 2);
+  using Output = FirstOrderDubinsBicycleParams::OutputIndex;
+  const TestCost::control_array control = TestCost::control_array::Zero();
+  constexpr int timestep = 7;
+  for (float sign : {-1.0F, 1.0F}) {
+    for (float offset : {std::nextafter(0.5F, 0.0F), 0.5F, std::nextafter(0.5F, 1.0F)}) {
+      SCOPED_TRACE(sign * offset);
+      TestCost::output_array state = TestCost::output_array::Zero();
+      state[static_cast<int>(Output::BASELINK_POS_I_X)] = 5.0F;
+      state[static_cast<int>(Output::BASELINK_POS_I_Y)] = sign * offset;
+      const int expected = offset >= 0.5F ? mppi::safety::event(1, timestep) : 0;
+      int state_status = 0;
+      EXPECT_EQ(cost_->computeStateCost(state, timestep, &state_status), 0.0F);
+      EXPECT_EQ(state_status, expected);
+      int breakdown_status = 0;
+      const auto breakdown =
+        cost_->computeRunningCostBreakdown(state, control, timestep, &breakdown_status);
+      EXPECT_EQ(breakdown.lateral_boundary, 0.0F);
+      EXPECT_EQ(breakdown_status, expected);
+      const int prior = mppi::safety::event(2, timestep - 1, 3);
+      state_status = prior;
+      cost_->computeStateCost(state, timestep, &state_status);
+      EXPECT_EQ(state_status, mppi::safety::merge(prior, expected));
+    }
+  }
+}
+
+TEST_F(DistanceMapGpuTest, PreparedProjectionMatchesOriginalDeviceArithmeticAndSafety)
+{
+  auto params = distanceOnlyParams();
+  params.boundary_threshold = 0.5F;
+  cost_->setParams(params);
+  for (const auto & c : autoware::mppi_optimizer::projection_test::cases()) {
+    SCOPED_TRACE(c.name);
+    cost_->setLateralCorridor(c.x.data(), c.y.data(), static_cast<int>(c.x.size()));
+    expectDeviceProjectionParity(
+      *cost_,
+      {make_float2(c.query_x, c.query_y),
+       make_float2(c.query_x, std::nextafter(c.query_y, c.query_y - 1.0F)),
+       make_float2(c.query_x, std::nextafter(c.query_y, c.query_y + 1.0F))},
+      stream());
+  }
+
+  // Exercise both signs immediately inside, on, and outside the hard lateral boundary.
+  std::array<float, 33> line_x{}, line_y{};
+  for (std::size_t i = 0; i < line_x.size(); ++i) line_x[i] = static_cast<float>(i);
+  cost_->setLateralCorridor(line_x.data(), line_y.data(), static_cast<int>(line_x.size()));
+  std::vector<float2> queries;
+  for (float sign : {-1.0F, 1.0F}) {
+    for (float offset : {std::nextafter(0.5F, 0.0F), 0.5F, std::nextafter(0.5F, 1.0F)}) {
+      queries.push_back(make_float2(5.0F, sign * offset));
+    }
+  }
+  expectDeviceProjectionParity(*cost_, queries, stream());
+
+  // Fractional oblique vertices exercise rounded endpoint differences in reference fallback.
+  const float ref_x[] = {-0.17F, 3.14159F, 3.7F, 0.13F};
+  const float ref_y[] = {0.23F, 2.71828F, -0.41F, -0.19F};
+  const float velocity[] = {2, 2, 2, 2};
+  cost_->beginDataUpdate();
+  cost_->setReferenceTrajectory(ref_x, ref_y, velocity, 4);
+  cost_->clearLateralCorridor();
+  cost_->commitDataUpdate();
+  expectDeviceProjectionParity(
+    *cost_, {make_float2(1.1F, 1.3F), make_float2(2.7F, -0.2F), make_float2(-1000, 9)}, stream());
+}
+
+TEST_F(DistanceMapGpuTest, PrunedProjectionPreservesDeviceResultsAcrossNumericRanges)
+{
+  using mppi::cost::detail::kPolylinePruningCoordinateLimit;
+  const float tiny = std::numeric_limits<float>::denorm_min();
+  const float limit = kPolylinePruningCoordinateLimit;
+  const std::vector<float2> queries{
+    make_float2(0, 0),
+    make_float2(tiny, -tiny),
+    make_float2(8, 0.5F),
+    make_float2(std::nextafter(8.0F, 0.0F), std::nextafter(0.5F, 0.0F)),
+    make_float2(std::nextafter(8.0F, 9.0F), std::nextafter(0.5F, 1.0F)),
+    make_float2(-1000, 9),
+    make_float2(limit, -limit),
+    make_float2(std::nextafter(limit, FLT_MAX), 0),
+    make_float2(std::numeric_limits<float>::infinity(), 0),
+    make_float2(std::numeric_limits<float>::quiet_NaN(), 0)};
+  expectRawPruningParity({}, {}, queries, stream());
+  expectRawPruningParity({1}, {2}, queries, stream());
+  std::mt19937 random(0x6d707069U);
+  std::uniform_int_distribution<int> coordinate(-10000, 10000);
+  for (int count : {2, 9, 10, 17, 80, 255, 256}) {
+    SCOPED_TRACE(count);
+    std::vector<float> x(count), y(count);
+    for (float scale : {0x1p-100F, 0x1p-20F, 1.0F, 0x1p16F}) {
+      SCOPED_TRACE(scale);
+      for (int i = 0; i < count; ++i) {
+        // Reproducible fractional, nonuniform, crossing and duplicate vertices.
+        x[i] = static_cast<float>(coordinate(random)) * 0.001F * scale;
+        y[i] = static_cast<float>(coordinate(random)) * 0.001F * scale;
+        if (i > 0 && i % 7 == 0) {
+          x[i] = x[i - 1];
+          y[i] = y[i - 1];
+        }
+      }
+      auto random_queries = queries;
+      for (int i = 0; i < 16; ++i) {
+        random_queries.push_back(make_float2(
+          static_cast<float>(coordinate(random)) * 0.001F * scale,
+          static_cast<float>(coordinate(random)) * 0.001F * scale));
+      }
+      expectRawPruningParity(x, y, random_queries, stream());
+    }
+  }
+  std::vector<float> x(34, 1), y(34, -1);
+  x.front() = 100000000.0F;
+  y.front() = -100000000.0F;
+  expectRawPruningParity(x, y, queries, stream());        // Rounded endpoint leaves the ideal AABB.
+  expectRawPruningParity(x, y, queries, stream(), true);  // Explicit invalid-bounds fallback.
+  x.front() = std::nextafter(limit, FLT_MAX);
+  expectRawPruningParity(x, y, queries, stream());  // Unsupported geometry, still finite.
+  x.assign(34, 0.0F);
+  y.assign(34, 0.0F);
+  expectRawPruningParity(x, y, queries, stream());  // Entirely degenerate groups.
+  x.resize(256);
+  y.assign(256, 0.0F);
+  for (int i = 0; i < 256; ++i) x[i] = static_cast<float>(i);
+  expectRawPruningParity(x, y, {make_float2(80.5F, 0.5F)}, stream(), false, false, true);
+}
+
+// Deliberately disabled: work counts are diagnostic, never part of a default test/benchmark run.
+// These synthetic queries/all hints are not a trace of the adaptive optimizer workload.
+TEST_F(DistanceMapGpuTest, DISABLED_ProjectionPruningWorkCounts)
+{
+  using mppi::cost::detail::polylinePruningMathSupported;
+  ASSERT_TRUE(polylinePruningMathSupported()) << "Rebuild with standard IEEE CUDA math flags";
+  std::vector<float> x(256), y(256);
+  std::vector<float2> queries;
+  for (int i = 0; i < 256; ++i) {
+    x[i] = static_cast<float>(i);
+    y[i] = 0.0F;
+    if (i % 16 == 0) queries.push_back(make_float2(x[i] + 0.25F, 0.5F));
+  }
+  std::puts("[projection work] scene=separated_straight_groups");
+  expectRawPruningParity<4>(x, y, queries, stream(), false, true);
+  expectRawPruningParity<8>(x, y, queries, stream(), false, true);
+  expectRawPruningParity<16>(x, y, queries, stream(), false, true);
+  for (int i = 0; i < 256; ++i) x[i] = i % 2 == 0 ? -10.0F : 10.0F;
+  std::puts("[projection work] scene=overlapping_groups");
+  expectRawPruningParity<4>(x, y, {make_float2(0, 0)}, stream(), false, true);
+  expectRawPruningParity<8>(x, y, {make_float2(0, 0)}, stream(), false, true);
+  expectRawPruningParity<16>(x, y, {make_float2(0, 0)}, stream(), false, true);
+}
+
+TEST_F(DistanceMapGpuTest, PreparedProjectionTracksReferenceCorridorAndTranslatedVertices)
+{
+  std::array<float, kTestHorizon> x{}, y{}, velocity{};
+  velocity.fill(2.0F);
+  x[1] = x[2] = 10.0F;
+  for (int i = 2; i < kTestHorizon; ++i) y[i] = 10.0F;
+  cost_->beginDataUpdate();
+  cost_->clearLateralCorridor();
+  cost_->setReferenceTrajectory(x.data(), y.data(), velocity.data(), kTestHorizon);
+  cost_->commitDataUpdate();
+  EXPECT_FLOAT_EQ(cost_->runtimeData().ref_segment_delta_[0].dx, 10.0F);
+  expectProjectionSequence(*cost_, {make_float2(1, 9), make_float2(-1000, 9)}, stream());
+
+  const float corridor_x[] = {0, 10, 10, 0};
+  const float corridor_y[] = {0, 0, 2, 2};
+  cost_->setLateralCorridor(corridor_x, corridor_y, 4);
+  EXPECT_FLOAT_EQ(cost_->runtimeData().lateral_corridor_segment_delta_[2].dx, -10.0F);
+  expectProjectionSequence(*cost_, {make_float2(1, 1), make_float2(1, 1.000001F)}, stream());
+
+  // Reference changes while the corridor is active must be ready when it is removed.
+  x[1] = x[2] = 20.0F;
+  cost_->beginDataUpdate();
+  cost_->setReferenceTrajectory(x.data(), y.data(), velocity.data(), kTestHorizon);
+  cost_->clearLateralCorridor();
+  cost_->commitDataUpdate();
+  EXPECT_FLOAT_EQ(cost_->runtimeData().ref_segment_delta_[0].dx, 20.0F);
+  expectProjectionSequence(*cost_, {make_float2(18, 1), make_float2(1, 9)}, stream());
+
+  // Simulate replacement by translated local vertices at the cost-setter boundary.
+  // The interface's PublishesPreciseMapPositionsAcrossOriginChange test triggers recentering.
+  const float replacement_x[] = {100, 120, 120, 100};
+  const float replacement_y[] = {50, 50, 52, 52};
+  for (int i = 0; i < kTestHorizon; ++i) {
+    x[i] += 100.0F;
+    y[i] += 50.0F;
+  }
+  cost_->beginDataUpdate();
+  cost_->setReferenceTrajectory(x.data(), y.data(), velocity.data(), kTestHorizon);
+  cost_->setLateralCorridor(replacement_x, replacement_y, 4);
+  cost_->commitDataUpdate();
+  EXPECT_FLOAT_EQ(cost_->runtimeData().lateral_corridor_segment_delta_[0].dx, 20.0F);
+  const float below_tie = std::nextafter(51.0F, 50.0F);
+  const float above_tie = std::nextafter(51.0F, 52.0F);
+  ASSERT_LT(below_tie, 51.0F);
+  ASSERT_GT(above_tie, 51.0F);
+  const std::array<float, 3> query_y{below_tie, 51.0F, above_tie};
+  const std::array<int, 3> expected_segments{0, 0, 2};
+  for (std::size_t i = 0; i < query_y.size(); ++i) {
+    SCOPED_TRACE(i);
+    EXPECT_EQ(
+      cost_->computeLateralPathMetrics(101, query_y[i], 0.0F).best_segment_i, expected_segments[i]);
+    EXPECT_EQ(sampleProjectionSegment(*cost_, 101, query_y[i], stream()), expected_segments[i]);
+  }
+  const std::vector<float2> translated_queries{
+    make_float2(101, below_tie), make_float2(101, 51), make_float2(101, above_tie)};
+  expectProjectionSequence(*cost_, translated_queries, stream());
+  expectDeviceProjectionParity(*cost_, translated_queries, stream());
+  cost_->clearLateralCorridor();
+  expectProjectionSequence(*cost_, {make_float2(118, 51), make_float2(101, 59)}, stream());
+}
+
+TEST_F(DistanceMapGpuTest, PrunedProjectionBoundsFollowGeometryLifecycle)
+{
+  using mppi::cost::detail::PolylineGroupBounds;
+  std::array<float, 256> x{}, y{}, velocity{};
+  velocity.fill(2.0F);
+  for (int i = 0; i < 256; ++i) x[i] = static_cast<float>(i);
+  cost_->beginDataUpdate();
+  cost_->setReferenceTrajectory(x.data(), y.data(), velocity.data(), kTestHorizon);
+  cost_->setLateralCorridor(x.data(), y.data(), 256, nullptr, velocity.data());
+  cost_->commitDataUpdate();
+  ASSERT_TRUE(cost_->runtimeData().ref_group_bounds_valid_);
+  ASSERT_TRUE(cost_->runtimeData().lateral_corridor_group_bounds_valid_);
+  const auto & data = cost_->runtimeData();
+  const std::vector<PolylineGroupBounds> reference_bounds(
+    std::begin(data.ref_group_bounds_), std::end(data.ref_group_bounds_));
+  const std::vector<PolylineGroupBounds> corridor_bounds(
+    std::begin(data.lateral_corridor_group_bounds_), std::end(data.lateral_corridor_group_bounds_));
+  velocity.fill(3.0F);
+  cost_->beginDataUpdate();
+  cost_->setReferenceTrajectory(x.data(), y.data(), velocity.data(), kTestHorizon);
+  cost_->setLateralCorridor(x.data(), y.data(), 256, nullptr, velocity.data());
+  cost_->commitDataUpdate();
+  const auto equal_bounds = [](const auto & before, const auto & after) {
+    for (std::size_t i = 0; i < before.size(); ++i) {
+      EXPECT_EQ(before[i].min_x, after[i].min_x);
+      EXPECT_EQ(before[i].min_y, after[i].min_y);
+      EXPECT_EQ(before[i].max_x, after[i].max_x);
+      EXPECT_EQ(before[i].max_y, after[i].max_y);
+    }
+  };
+  equal_bounds(reference_bounds, data.ref_group_bounds_);
+  equal_bounds(corridor_bounds, data.lateral_corridor_group_bounds_);
+  expectProjectionSequence(*cost_, {make_float2(8, 0.5F), make_float2(200, 0)}, stream());
+  // Shrink, grow, replace vertices, remove, and recreate after a local-frame translation.
+  for (int count : {10, 17, 256}) {
+    SCOPED_TRACE(count);
+    for (int i = 0; i < 256; ++i) {
+      x[i] = 100.0F + 0.25F * i;
+      y[i] = 50.0F + (i % 9 == 0 ? 0.125F : 0.0F);
+    }
+    cost_->beginDataUpdate();
+    cost_->setReferenceTrajectory(x.data(), y.data(), velocity.data(), kTestHorizon);
+    cost_->setLateralCorridor(x.data(), y.data(), count, nullptr, velocity.data());
+    cost_->commitDataUpdate();
+    const std::vector<float2> queries{make_float2(101, 50.5F), make_float2(150, 50.25F)};
+    expectDeviceProjectionParity(*cost_, queries, stream());
+    expectProjectionSequence(*cost_, queries, stream());
+    cost_->clearLateralCorridor();
+    EXPECT_FALSE(data.lateral_corridor_group_bounds_valid_);
+    // The reference was changed while a corridor was active, and is now the projection path.
+    expectDeviceProjectionParity(*cost_, queries, stream());
+    expectProjectionSequence(*cost_, queries, stream());
+  }
+  cost_->setLateralCorridor(x.data(), y.data(), 1);
+  EXPECT_FALSE(data.lateral_corridor_group_bounds_valid_);
+  cost_->setLateralCorridor(x.data(), y.data(), 256);
+  cost_->freeCudaMem();
+  cost_->GPUSetup();
+  expectDeviceProjectionParity(*cost_, {make_float2(101, 50.5F)}, stream());
+}
+
 TEST_F(DistanceMapGpuTest, EgoSpineSubtractsTheConservativeSliceRadius)
 {
   TestParams params = distanceOnlyParams();
@@ -1038,16 +1755,20 @@ std::pair<std::size_t, std::pair<float, float>> cellAt(
 }
 }  // namespace costmap_test
 
-TEST_F(DistanceMapGpuTest, ObstacleCostmapIsTheTextureSliceTheRolloutsSample)
+TEST_F(DistanceMapGpuTest, ObstacleCostmapShowsNormalizedAnisotropicViolation)
 {
   using costmap_test::cellAt;
   TestParams params = distanceOnlyParams();
   params.ego_length = 4.0F;
   params.ego_width = 2.0F;
   params.obstacle_collision_margin_lateral_static = 0.2F;
+  params.obstacle_collision_margin_longitudinal_static = 0.2F;
   params.obstacle_collision_margin_lateral_dynamic = 0.2F;
+  params.obstacle_collision_margin_longitudinal_dynamic = 0.2F;
   params.obstacle_safe_margin_lateral_static = 1.0F;
+  params.obstacle_safe_margin_longitudinal_static = 1.0F;
   params.obstacle_safe_margin_lateral_dynamic = 1.0F;
+  params.obstacle_safe_margin_longitudinal_dynamic = 1.0F;
   params.obstacle_barrier_weight = 3.0F;
   params.refreshObstacleMarginProfiles();
   cost_->setParams(params);
@@ -1071,41 +1792,70 @@ TEST_F(DistanceMapGpuTest, ObstacleCostmapIsTheTextureSliceTheRolloutsSample)
   ASSERT_GT(costmap.width, 0);
   ASSERT_GT(costmap.height, 0);
   ASSERT_EQ(costmap.clearance_m.size(), static_cast<std::size_t>(costmap.width * costmap.height));
-  // Obstacle costmap stores 1 - anisotropic soft violation with unit safety margin / weight so
-  // OccupancyGrid heat maps linearly from the collision boundary to the soft outer box.
-  EXPECT_NEAR(costmap.safety_margin_m, 1.0F, 1.0E-6F);
-  EXPECT_NEAR(costmap.barrier_weight, 1.0F, 1.0E-6F);
-  EXPECT_NEAR(costmap.full_scale_violation_m, 1.0F, 1.0E-6F);
-  EXPECT_NEAR(costmap.referenceCost(), 1.0F, 1.0E-4F);
-  EXPECT_NEAR(costmap.footprint_circle_radius_m, 0.0F, 1.0E-6F);
+  EXPECT_EQ(costmap.safety_margin_m, 1.0F);
+  EXPECT_EQ(costmap.barrier_weight, 1.0F);
+  EXPECT_EQ(costmap.full_scale_violation_m, 1.0F);
+  EXPECT_EQ(costmap.referenceCost(), 1.0F);
+  EXPECT_EQ(costmap.footprint_circle_radius_m, 0.0F);
 
-  float circle_x[kEgoSpineCircleCount];
-  float circle_y[kEgoSpineCircleCount];
-  float circle_radius = 0.0F;
-  computeEgoSpineCircles(0.0F, 0.0F, 1.0F, 0.0F, 2.0F, 1.0F, circle_x, circle_y, circle_radius);
-  const auto margins = params.obstacleMarginProfile(true);
-  const auto expected_clearance = [&](const std::pair<float, float> & center) {
-    return 1.0F - mppi::cost::detail::anisotropicSoftViolation(
-                    center.first, center.second, obstacle_x, obstacle_y, 1.0F, 0.0F, half_length,
-                    half_width, margins.collision_lon + circle_radius,
-                    margins.collision_lat + circle_radius, margins.safe_lon, margins.safe_lat);
-  };
-  // Points beside the box in +x and in +y differ so a transposed grid fails.
+  // Independent axis-aligned shell oracle at cell centers. The circle radius is folded
+  // into the collision box, while clearance stores normalized soft-zone progress.
+  const float radius =
+    std::hypot(params.ego_length / (2.0F * kEgoSpineCircleCount), params.ego_width * 0.5F);
+  const float collision_extent =
+    half_length + params.obstacle_collision_margin_lateral_static + radius;
   for (const auto & [x, y] :
        {std::pair{12.0F, 5.0F}, std::pair{10.0F, 8.0F}, std::pair{4.0F, 1.0F}}) {
     const auto [index, center] = cellAt(costmap, x, y);
-    EXPECT_NEAR(costmap.clearance_m[index], expected_clearance(center), 0.05F) << x << ", " << y;
+    const float outside =
+      std::max(std::abs(center.first - obstacle_x), std::abs(center.second - obstacle_y)) -
+      collision_extent;
+    const float expected =
+      std::clamp(outside / params.obstacle_safe_margin_lateral_static, 0.0F, 1.0F);
+    EXPECT_NEAR(costmap.clearance_m[index], expected, 1.0E-6F) << x << ", " << y;
+    EXPECT_NEAR(
+      costmap.barrierCost(costmap.clearance_m[index]), (1.0F - expected) * (1.0F - expected),
+      1.0E-6F);
   }
-  // On the obstacle: soft violation saturates at 1, so stored clearance is 0 and barrier is full.
   const std::size_t on_obstacle = cellAt(costmap, obstacle_x, obstacle_y).first;
-  EXPECT_NEAR(costmap.clearance_m[on_obstacle], 0.0F, 1.0E-5F);
-  EXPECT_NEAR(
-    costmap.barrierCost(costmap.clearance_m[on_obstacle]), costmap.referenceCost(), 1.0E-4F);
+  EXPECT_EQ(costmap.clearance_m[on_obstacle], 0.0F);
+  EXPECT_EQ(costmap.barrierCost(costmap.clearance_m[on_obstacle]), costmap.referenceCost());
+}
 
-  const std::size_t beside = cellAt(costmap, 10.0F, 7.0F).first;
-  EXPECT_NEAR(
-    costmap.barrierCost(costmap.clearance_m[beside]),
-    costmap.barrierCost(expected_clearance(cellAt(costmap, 10.0F, 7.0F).second)), 1.0E-3F);
+TEST_F(DistanceMapGpuTest, ObstacleHeatmapPreservesRotatedDirectionalMargins)
+{
+  auto params = distanceOnlyParams();
+  params.ego_length = 4.0F;
+  params.ego_width = 2.0F;
+  params.obstacle_collision_margin_longitudinal_static = 0.4F;
+  params.obstacle_collision_margin_longitudinal_dynamic = 0.4F;
+  params.obstacle_collision_margin_lateral_static = 0.2F;
+  params.obstacle_collision_margin_lateral_dynamic = 0.2F;
+  params.obstacle_safe_margin_longitudinal_static = 2.0F;
+  params.obstacle_safe_margin_longitudinal_dynamic = 2.0F;
+  params.obstacle_safe_margin_lateral_static = 0.75F;
+  params.obstacle_safe_margin_lateral_dynamic = 0.75F;
+  params.refreshObstacleMarginProfiles();
+  cost_->setParams(params);
+  const float radius = std::hypot(0.5F, 1.0F);
+  const float x = 10.0F, y = 5.0F, half_length = 1.0F, half_width = 0.5F;
+  for (float yaw : {0.0F, kPi * 0.5F}) {
+    cost_->setOrientedBoxObstacles(&x, &y, &yaw, &half_length, &half_width, 1);
+    autoware::mppi_optimizer::FirstOrderDubinsMppiCostmapSnapshot map;
+    ASSERT_TRUE(cost_->enqueueObstacleCostmap(0));
+    ASSERT_TRUE(cost_->collectObstacleCostmap(map));
+    for (float dx : {0.0F, 2.0F, 3.0F, 5.0F}) {
+      for (float dy : {0.0F, 2.0F, 3.0F, 5.0F}) {
+        const auto [index, center] = costmap_test::cellAt(map, x + dx, y + dy);
+        // A quarter turn swaps world axes. This oracle does not call the production helper.
+        const float local_x = std::abs((yaw == 0.0F ? center.first - x : center.second - y));
+        const float local_y = std::abs((yaw == 0.0F ? center.second - y : center.first - x));
+        const float lon = (local_x - half_length - radius - 0.4F) / 2.0F;
+        const float lat = (local_y - half_width - radius - 0.2F) / 0.75F;
+        EXPECT_NEAR(map.clearance_m[index], std::clamp(std::max(lon, lat), 0.0F, 1.0F), 1.0E-6F);
+      }
+    }
+  }
 }
 
 TEST_F(DistanceMapGpuTest, ObstacleCostmapReturnsTheRequestedTimeSlice)
@@ -1127,14 +1877,12 @@ TEST_F(DistanceMapGpuTest, ObstacleCostmapReturnsTheRequestedTimeSlice)
   ASSERT_TRUE(cost_->collectObstacleCostmap(costmap));
   EXPECT_EQ(costmap.time_step_index, 10);
   const std::size_t at_ten = cellAt(costmap, 10.0F, 0.0F).first;
-  // Soft violation is saturated on the obstacle body at the requested time slice.
-  EXPECT_NEAR(costmap.clearance_m[at_ten], 0.0F, 1.0E-5F);
+  EXPECT_EQ(costmap.clearance_m[at_ten], 0.0F);
 
   ASSERT_TRUE(cost_->enqueueObstacleCostmap(0));
   ASSERT_TRUE(cost_->collectObstacleCostmap(costmap));
   EXPECT_EQ(costmap.time_step_index, 0);
-  // At t=0 the obstacle is near x=0, so the cell at x=10 is outside the soft shell (clearance 1).
-  EXPECT_NEAR(costmap.clearance_m[at_ten], 1.0F, 0.05F);
+  EXPECT_EQ(costmap.clearance_m[at_ten], 1.0F);
 
   // Out-of-range requests are clamped to the last slice.
   ASSERT_TRUE(cost_->enqueueObstacleCostmap(10 * kTestHorizon));
@@ -1195,8 +1943,6 @@ TEST_F(DistanceMapGpuTest, ObstacleCostmapIsEmptyWithoutObstaclesAndNeverReadsSt
   autoware::mppi_optimizer::FirstOrderDubinsMppiCostmapSnapshot costmap;
   ASSERT_TRUE(cost_->collectObstacleCostmap(costmap));
   EXPECT_TRUE(costmap.empty);
-  // Soft-violation costmap uses clearance 1 (no violation) when empty; it must not leak the
-  // previous obstacle texture.
   EXPECT_TRUE(std::all_of(costmap.clearance_m.begin(), costmap.clearance_m.end(), [](float v) {
     return v == 1.0F;
   }));
