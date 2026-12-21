@@ -988,6 +988,8 @@ struct FirstOrderDubinsMppiInterface::Impl
   bool prevent_reverse_velocity{true};
   /** When false, force N_acc = N_steer = 0 (vehicle delay params ignored). */
   bool enable_input_delay_compensation{true};
+  /** When false, skip open-loop plant prediction accuracy (warm-start gate + debug). */
+  bool enable_plant_prediction_accuracy{true};
   /** Fill debug.rollouts with top-K weighted samples (CPU replay). Offline retune only by default.
    */
   bool enable_rollout_visualization{false};
@@ -1835,17 +1837,19 @@ struct FirstOrderDubinsMppiInterface::Impl
       invalidateNominalWarmStart(FirstOrderDubinsMppiNominalResetReason::expired);
       return std::nullopt;
     }
-    if (
-      !prediction_accuracy.valid ||
-      (last_control_warm_start_max_position_error_m > 0.0F &&
-       prediction_accuracy.pos_error_m > last_control_warm_start_max_position_error_m) ||
-      (last_control_warm_start_max_yaw_error_rad > 0.0F &&
-       std::abs(prediction_accuracy.yaw_error_rad) > last_control_warm_start_max_yaw_error_rad) ||
-      (last_control_warm_start_max_velocity_error_mps > 0.0F &&
-       std::abs(prediction_accuracy.vel_error_mps) >
-         last_control_warm_start_max_velocity_error_mps)) {
-      invalidateNominalWarmStart(FirstOrderDubinsMppiNominalResetReason::prediction_error);
-      return std::nullopt;
+    if (enable_plant_prediction_accuracy) {
+      if (
+        !prediction_accuracy.valid ||
+        (last_control_warm_start_max_position_error_m > 0.0F &&
+         prediction_accuracy.pos_error_m > last_control_warm_start_max_position_error_m) ||
+        (last_control_warm_start_max_yaw_error_rad > 0.0F &&
+         std::abs(prediction_accuracy.yaw_error_rad) > last_control_warm_start_max_yaw_error_rad) ||
+        (last_control_warm_start_max_velocity_error_mps > 0.0F &&
+         std::abs(prediction_accuracy.vel_error_mps) >
+           last_control_warm_start_max_velocity_error_mps)) {
+        invalidateNominalWarmStart(FirstOrderDubinsMppiNominalResetReason::prediction_error);
+        return std::nullopt;
+      }
     }
 
     const int shift_count = static_cast<int>(std::llround(elapsed / static_cast<double>(kDt)));
@@ -2170,7 +2174,11 @@ struct FirstOrderDubinsMppiInterface::Impl
 
     const auto initial_state =
       detail::makeInitialState(odometry, acceleration, steering_status, vehicle_params);
-    prediction_accuracy = evaluatePredictionAccuracy(odometry);
+    if (enable_plant_prediction_accuracy) {
+      prediction_accuracy = evaluatePredictionAccuracy(odometry);
+    } else {
+      prediction_accuracy = {};
+    }
     cost.setInitialSteeringAngle(initial_state.steering);
     const std::vector<FirstOrderDubinsMppiControl> profile_seed(
       std::max(static_cast<std::size_t>(kMppiHorizon), diffusion_reference.points.size()));
@@ -2954,6 +2962,7 @@ void FirstOrderDubinsMppiInterface::setRuntimeOptions(
       FirstOrderDubinsMppiNominalResetReason::configuration_changed);
     impl_->prevent_reverse_velocity = options.prevent_reverse_velocity;
     impl_->enable_input_delay_compensation = options.enable_input_delay_compensation;
+    impl_->enable_plant_prediction_accuracy = options.enable_plant_prediction_accuracy;
     impl_->min_optimization_length = options.min_optimization_length;
     impl_->steering_hold_reference_length_threshold_m =
       options.steering_hold_reference_length_threshold_m;
@@ -3014,8 +3023,10 @@ void FirstOrderDubinsMppiInterface::setRuntimeOptions(
     RCLCPP_INFO(
       mppiLogger(),
       "MPPI nominal seed: enable_input_delay_compensation=%s "
-      "prevent_reverse_velocity=%s nominal_initial_steering_max_deviation_rad=%.3f",
+      "enable_plant_prediction_accuracy=%s prevent_reverse_velocity=%s "
+      "nominal_initial_steering_max_deviation_rad=%.3f",
       options.enable_input_delay_compensation ? "true" : "false",
+      options.enable_plant_prediction_accuracy ? "true" : "false",
       options.prevent_reverse_velocity ? "true" : "false",
       options.nominal_initial_steering_max_deviation_rad);
   } catch (const GpuError & error) {
@@ -3092,6 +3103,7 @@ void FirstOrderDubinsMppiInterface::setAblationOptions(
     impl_->last_control_warm_start_stop_exit_velocity_mps;
   runtime.prevent_reverse_velocity = impl_->prevent_reverse_velocity;
   runtime.enable_input_delay_compensation = impl_->enable_input_delay_compensation;
+  runtime.enable_plant_prediction_accuracy = impl_->enable_plant_prediction_accuracy;
   runtime.enable_iteration_rollout_debug = impl_->enable_iteration_rollout_debug;
   impl_->debug_trajectory_logger.writeRuntimeOptionsOnce(runtime);
 }
@@ -3638,6 +3650,7 @@ try {
         impl_->last_control_warm_start_stop_exit_velocity_mps;
       runtime.prevent_reverse_velocity = impl_->prevent_reverse_velocity;
       runtime.enable_input_delay_compensation = impl_->enable_input_delay_compensation;
+      runtime.enable_plant_prediction_accuracy = impl_->enable_plant_prediction_accuracy;
       runtime.enable_iteration_rollout_debug = impl_->enable_iteration_rollout_debug;
       impl_->debug_trajectory_logger.writeRuntimeOptionsOnce(runtime);
     }

@@ -112,6 +112,7 @@
       # node. For DELAY_STEER_ACC_GEARED_FOR_DIFFUSION_PLANNER, nested v{version}.* fields
       # (vehicle-identified model); otherwise flat top-level fields.
       enable_input_delay_compensation: true
+      enable_plant_prediction_accuracy: false
       prevent_reverse_velocity: true
 
       ignore_obstacles: false
