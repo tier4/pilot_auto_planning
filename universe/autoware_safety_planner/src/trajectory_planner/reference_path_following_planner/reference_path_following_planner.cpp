@@ -348,11 +348,20 @@ TrajectoryPlannerResult ReferencePathFollowingPlanner::plan_trajectories(
 {
   autoware_utils_debug::ScopedTimeTrack st(__func__, *time_keeper_);
 
+  // context.reference_path is the path the velocity is planned on, so the arc length of every
+  // projected view refers to it
+  auto compile_st = std::make_unique<autoware_utils_debug::ScopedTimeTrack>(
+    "compile_constraint_list", *time_keeper_);
+  const auto cautious_constraints =
+    compile_constraint_list(input.context, input.cautious_constraints);
+  const auto normal_constraints = select_definite(cautious_constraints);
+  compile_st.reset();
+
   TrajectoryPlannerResult result;
   {
     autoware_utils_debug::ScopedTimeTrack side_st("plan_normal", *time_keeper_);
     std::tie(result.normal_trajectory, result.normal_planning_factor_data) = plan_one_side(
-      normal_turn_indicator_decider_, input.context, input.normal_constraints,
+      normal_turn_indicator_decider_, input.context, normal_constraints,
       input.path_optimization_failure, normal_previous_trajectory_, result.normal_debug);
   }
   const bool cautious_differs = std::any_of(
@@ -361,7 +370,7 @@ TrajectoryPlannerResult ReferencePathFollowingPlanner::plan_trajectories(
   if (cautious_differs) {
     autoware_utils_debug::ScopedTimeTrack side_st("plan_cautious", *time_keeper_);
     std::tie(result.cautious_trajectory, result.cautious_planning_factor_data) = plan_one_side(
-      cautious_turn_indicator_decider_, input.context, input.cautious_constraints,
+      cautious_turn_indicator_decider_, input.context, cautious_constraints,
       input.path_optimization_failure, cautious_previous_trajectory_, result.cautious_debug);
   } else {
     // Not left empty, since the node publishes the cautious candidate every cycle
@@ -375,24 +384,18 @@ TrajectoryPlannerResult ReferencePathFollowingPlanner::plan_trajectories(
 
 std::pair<PlannedTrajectory, PlanningFactorData> ReferencePathFollowingPlanner::plan_one_side(
   TurnIndicatorDecider & turn_indicator_decider, const PlannerContext & context,
-  const std::vector<Constraint> & constraints,
+  const CompiledConstraints & compiled_constraints,
   const std::optional<std::string> & path_optimization_failure,
   std::optional<Trajectory> & previous_trajectory, TrajectoryPlannerDebug & debug) const
 {
   const auto & p = params_.reference_path_following_planner;
   const auto & vo = p.velocity_optimizer;
 
-  // context.reference_path is the path the velocity is planned on, so the arc length of every
-  // projected view refers to it
-  auto phase = std::make_unique<autoware_utils_debug::ScopedTimeTrack>(
-    "compile_constraint_list", *time_keeper_);
-  const auto compiled_constraints = compile_constraint_list(context, constraints);
-  phase.reset();
-
   const auto planning_factor_data =
     create_planning_factor_data(context, compiled_constraints, params_.trajectory_horizon_s);
 
-  phase = std::make_unique<autoware_utils_debug::ScopedTimeTrack>("plan_velocity", *time_keeper_);
+  auto phase =
+    std::make_unique<autoware_utils_debug::ScopedTimeTrack>("plan_velocity", *time_keeper_);
   const auto limits = collect_kinematic_limits(compiled_constraints);
   const double nominal_jerk =
     std::min(limits.j_nom, global_hard_bound_max(compiled_constraints, BoundedQuantity::LON_JERK));

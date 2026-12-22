@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -591,6 +592,37 @@ CompiledConstraints compile_constraint_list(
   }
 
   return compiled;
+}
+
+CompiledConstraints select_definite(const CompiledConstraints & compiled)
+{
+  CompiledConstraints definite;
+  std::vector<std::optional<std::size_t>> definite_indices(compiled.raw_constraints.size());
+  for (std::size_t i = 0; i < compiled.raw_constraints.size(); ++i) {
+    if (compiled.raw_constraints[i].certainty == Certainty::DEFINITE) {
+      definite_indices[i] = definite.raw_constraints.size();
+      definite.raw_constraints.push_back(compiled.raw_constraints[i]);
+    }
+  }
+
+  const auto select = [&definite_indices](const auto & entries, auto & out) {
+    for (const auto & entry : entries) {
+      if (const auto index = definite_indices[entry.raw_index]) {
+        out.push_back(entry);
+        out.back().raw_index = *index;
+      }
+    }
+  };
+  select(compiled.scalar_bounds, definite.scalar_bounds);
+  select(compiled.lateral_bounds, definite.lateral_bounds);
+  select(compiled.stop_bars, definite.stop_bars);
+  select(compiled.occupancies, definite.occupancies);
+  for (const std::size_t raw_index : compiled.unprojected) {
+    if (const auto index = definite_indices[raw_index]) {
+      definite.unprojected.push_back(*index);
+    }
+  }
+  return definite;
 }
 
 }  // namespace autoware::safety_planner

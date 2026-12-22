@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "trajectory_planner/frenet_sampling_based_planner/constraints_compiler.hpp"
+#include "utils/frenet_utils.hpp"
 
 #include <Eigen/Core>
 #include <autoware_utils_geometry/geometry.hpp>
@@ -22,8 +23,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <ios>
 #include <optional>
+#include <sstream>
 #include <string>
+#include <type_traits>
 #include <variant>
 #include <vector>
 
@@ -196,6 +200,71 @@ void expect_nearest_feet(const ProjectionCase & c)
   }
 }
 
+//! One constraint of every kind around a path of 40 m along arcs, and a gate that misses the path
+std::vector<Constraint> make_every_kind(
+  const std::vector<Arc> & arcs, const PathPointTrajectory & path)
+{
+  const SpeedLimitZone zone{
+    make_band_polygon({pose_at(arcs, 10.0), pose_at(arcs, 15.0)}, 1.0), 5.0};
+  const KeepOut keep_out{
+    make_band_polygon({{{-2.0, 0.0}, 0.0}, {{2.0, 0.0}, 0.0}}, 1.0),
+    {{0.0, to_world_pose(path, 20.0, 3.0)}, {1.0, to_world_pose(path, 25.0, 3.0)}}};
+  const auto make_gate = [&path](const double l0, const double l1) {
+    return Gate{
+      Segment2d{to_world_pose(path, 30.0, l0).position, to_world_pose(path, 30.0, l1).position}};
+  };
+
+  std::vector<Constraint> constraints{make_boundary(arcs, 2.0)};
+  for (const ConstraintPayload & payload : std::vector<ConstraintPayload>{
+         ScalarBound{BoundedQuantity::LON_ACCEL, -1.0, 1.0}, zone, keep_out, make_gate(1.0, -1.0),
+         make_gate(9.0, 8.0)}) {
+    constraints.emplace_back().payload = payload;
+  }
+  return constraints;
+}
+
+//! Every value of compiled as text, the raw constraints by their target_id
+std::string to_text(const CompiledConstraints & compiled)
+{
+  std::ostringstream text;
+  text << std::hexfloat << "raw";
+  for (const auto & constraint : compiled.raw_constraints) {
+    text << " " << constraint.source.target_id;
+  }
+  for (const auto & e : compiled.scalar_bounds) {
+    text << "\nscalar " << e.raw_index << " "
+         << +static_cast<std::underlying_type_t<BoundedQuantity>>(e.quantity) << " " << e.s0 << " "
+         << e.s1 << " " << e.min << " " << e.max;
+  }
+  for (const auto & e : compiled.lateral_bounds) {
+    text << "\nlateral " << e.raw_index << " "
+         << +static_cast<std::underlying_type_t<Side>>(e.forbidden_side);
+    for (const auto & p : e.polyline) {
+      text << " " << p.s << " " << p.l;
+    }
+    for (const auto & piece : e.pieces) {
+      text << "\n  piece";
+      for (const auto & v : piece) {
+        text << " " << v.position.x() << " " << v.position.y() << " " << v.sl.s << " " << v.sl.l;
+      }
+    }
+  }
+  for (const auto & e : compiled.stop_bars) {
+    text << "\nstop " << e.raw_index << " " << e.s_stop << " " << e.time.t0 << " " << e.time.t1;
+  }
+  for (const auto & e : compiled.occupancies) {
+    text << "\noccupancy " << e.raw_index;
+    for (const auto & b : e.slabs) {
+      text << " " << b.t0 << " " << b.t1 << " " << b.s0 << " " << b.s1 << " " << b.l0 << " "
+           << b.l1;
+    }
+  }
+  for (const auto raw_index : compiled.unprojected) {
+    text << "\nunprojected " << raw_index;
+  }
+  return text.str();
+}
+
 }  // namespace
 
 TEST(CompileConstraintList, ProjectsBoundaryVerticesOntoTheNearestFootOfAllSegments)
@@ -221,6 +290,31 @@ TEST(CompileConstraintList, ProjectsBoundaryVerticesOntoTheNearestFootOfAllSegme
   }
   for (const auto & c : cases) {
     expect_nearest_feet(c);
+  }
+}
+
+TEST(SelectDefinite, KeepsWhatCompilingTheDefiniteConstraintsGives)
+{
+  const std::vector<Arc> arcs{{20.0, 0.0}, {20.0, 0.02}};
+  SafetyPlannerInput input;
+  const PlannerContext context(input, make_path(arcs));
+
+  // Certainties repeated over the list: each kind is DEFINITE in one alternating case and POSSIBLE
+  // in the other
+  constexpr auto D = Certainty::DEFINITE;
+  constexpr auto P = Certainty::POSSIBLE;
+  for (const auto & certainties : std::vector<std::vector<Certainty>>{{D, P}, {P, D}, {D}, {P}}) {
+    auto constraints = make_every_kind(arcs, context.reference_path);
+    std::vector<Constraint> definite;
+    for (std::size_t i = 0; i < constraints.size(); ++i) {
+      constraints[i].source.target_id = std::to_string(i);
+      constraints[i].certainty = certainties[i % certainties.size()];
+      if (constraints[i].certainty == D) {
+        definite.push_back(constraints[i]);
+      }
+    }
+    const auto selected = select_definite(compile_constraint_list(context, constraints));
+    EXPECT_EQ(to_text(selected), to_text(compile_constraint_list(context, definite)));
   }
 }
 

@@ -148,6 +148,10 @@ struct CompiledConstraints
 CompiledConstraints compile_constraint_list(
   const PlannerContext & context, const std::vector<Constraint> & constraints);
 
+//! The part of compiled that belongs to the DEFINITE constraints, equal to compiling them alone:
+//! each constraint is projected independently of the others
+CompiledConstraints select_definite(const CompiledConstraints & compiled);
+
 }  // namespace autoware::safety_planner
 
 #endif  // TRAJECTORY_PLANNER__FRENET_SAMPLING_BASED_PLANNER__CONSTRAINTS_COMPILER_HPP_

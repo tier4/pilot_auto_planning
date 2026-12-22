@@ -83,7 +83,7 @@ public:
 private:
   std::pair<PlannedTrajectory, PlanningFactorData> plan_one_side(
     TurnIndicatorDecider & turn_indicator_decider, const PlannerContext & context,
-    const std::vector<Constraint> & constraints,
+    const CompiledConstraints & compiled_constraints,
     const std::optional<std::string> & path_optimization_failure,
     std::optional<Trajectory> & previous_trajectory, TrajectoryPlannerDebug & debug) const;
 
