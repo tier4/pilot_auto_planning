@@ -117,6 +117,29 @@ namespace
   return autoware::experimental::lanelet2_utils::following_lanelets(
     *graph_lanelet_it, routing_graph);
 }
+
+[[nodiscard]] bool is_sub_chain(
+  const lanelet::ConstLanelets & chain, const lanelet::ConstLanelets & longer_chain)
+{
+  const auto has_same_id = [](const auto & lhs, const auto & rhs) { return lhs.id() == rhs.id(); };
+  return chain.size() < longer_chain.size() &&
+         std::search(
+           longer_chain.begin(), longer_chain.end(), chain.begin(), chain.end(), has_same_id) !=
+           longer_chain.end();
+}
+
+[[nodiscard]] std::vector<lanelet::ConstLanelets> remove_sub_chains(
+  const std::vector<lanelet::ConstLanelets> & chains)
+{
+  std::vector<lanelet::ConstLanelets> kept_chains;
+  std::copy_if(
+    chains.begin(), chains.end(), std::back_inserter(kept_chains), [&chains](const auto & chain) {
+      return std::none_of(chains.begin(), chains.end(), [&chain](const auto & longer_chain) {
+        return is_sub_chain(chain, longer_chain);
+      });
+    });
+  return kept_chains;
+}
 }  // namespace
 
 tl::expected<std::vector<lanelet::ConstLanelets>, std::string> build_lanelet_chains(
@@ -166,7 +189,7 @@ tl::expected<std::vector<lanelet::ConstLanelets>, std::string> build_lanelet_cha
       }
     }
   }
-  return chains;
+  return remove_sub_chains(chains);
 }
 
 tl::expected<LaneChain, std::string> build_lane_chain(const lanelet::ConstLanelets & lanelets)
