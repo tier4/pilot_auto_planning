@@ -17,10 +17,13 @@
 
 #include "compiled_constraints_utils.hpp"
 
+#include <Eigen/Geometry>
+
 #include <boost/geometry/algorithms/covered_by.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -42,6 +45,13 @@ constexpr double PROJECTION_PAD_M = 0.5 * CENTERLINE_SAMPLE_INTERVAL_M;
 
 //! [m] arc lengths within this are the same
 constexpr double S_EPS = 1e-6;
+
+//! Centerline segments per bounding box in the projection
+constexpr std::size_t SEGMENTS_PER_BLOCK = 16;
+
+//! Margin, relative to 1 m^2 plus the squared distance, by which a block of the centerline must lie
+//! farther than a known centerline sample before the projection skips it
+constexpr double PRUNE_MARGIN = 1e-6;
 
 double cross2d(const double ax, const double ay, const double bx, const double by)
 {
@@ -73,6 +83,9 @@ public:
     }
     length_ = path_length;
     curvature_ = path.curvature(s_);
+    if (valid()) {
+      build_blocks();
+    }
   }
 
   bool valid() const { return points_.size() >= 2; }
@@ -89,63 +102,131 @@ public:
       return std::nullopt;
     }
 
+    // The nearest centerline sample of the block nearest to q bounds the search: a block whose
+    // bounding box lies farther does not hold the nearest foot (the margin covers its rounding)
+    const SegmentBlock * nearest_block = &blocks_.front();
+    double nearest_box_dist2 = INF;
+    for (const auto & block : blocks_) {
+      const double box_dist2 = block.box.squaredExteriorDistance(q);
+      if (box_dist2 < nearest_box_dist2) {
+        nearest_box_dist2 = box_dist2;
+        nearest_block = &block;
+      }
+    }
+    double max_dist2 = INF;
+    for (std::size_t i = nearest_block->first; i <= nearest_block->end; ++i) {
+      max_dist2 = std::min(max_dist2, (q - points_[i]).squaredNorm());
+    }
+    max_dist2 += PRUNE_MARGIN * (1.0 + max_dist2);
+
+    std::optional<std::size_t> best_index;
+    double best_t = 0.0;
     double best_dist2 = INF;
-    std::optional<SlPoint> best;
-    for (std::size_t i = 0; i + 1 < points_.size(); ++i) {
-      const double dx = points_[i + 1].x() - points_[i].x();
-      const double dy = points_[i + 1].y() - points_[i].y();
-      const double seg_len2 = dx * dx + dy * dy;
-      if (seg_len2 < S_EPS * S_EPS) {
+    for (const auto & block : blocks_) {
+      if (!block.extrapolates && block.box.squaredExteriorDistance(q) > max_dist2) {
         continue;
       }
-      const double qx = q.x() - points_[i].x();
-      const double qy = q.y() - points_[i].y();
-      double t = (qx * dx + qy * dy) / seg_len2;
-      // Only the first and the last segment may extrapolate, so that a point just beyond an end
-      // of the centerline is not lost. Inside, the parameter is clamped to [0, 1] rather than
-      // rejected: at a kink the perpendicular bands of the neighboring segments do not meet and
-      // leave a wedge of width |l*dtheta| on the outside of the turn. Treating a point in that
-      // wedge as belonging to no segment would, for a generator whose boundary vertices sit at the
-      // centerline samples, drop the outer vertices entirely and remove the lateral constraint
-      // over that s range, i.e. fail open
-      const bool first = (i == 0);
-      const bool last = (i + 2 == points_.size());
-      if (!first) {
-        t = std::max(t, 0.0);
+      for (std::size_t i = block.first; i < block.end; ++i) {
+        const auto foot = foot_on_segment(i, q);
+        if (!foot || foot->dist2 >= best_dist2) {
+          continue;
+        }
+        best_index = i;
+        best_t = foot->t;
+        best_dist2 = foot->dist2;
       }
-      if (!last) {
-        t = std::min(t, 1.0);
-      }
-      const double foot_x = points_[i].x() + t * dx;
-      const double foot_y = points_[i].y() + t * dy;
-      const double dist2 =
-        (q.x() - foot_x) * (q.x() - foot_x) + (q.y() - foot_y) * (q.y() - foot_y);
-      if (dist2 >= best_dist2) {
-        continue;
-      }
-      const double seg_len = std::sqrt(seg_len2);
-      SlPoint sl;
-      sl.s = s_[i] + t * (s_[i + 1] - s_[i]);
-      sl.l = cross2d(dx / seg_len, dy / seg_len, qx, qy);
-      best_dist2 = dist2;
-      best = sl;
     }
 
-    if (!best) {
+    if (!best_index) {
       return std::nullopt;
     }
+    const std::size_t i = *best_index;
+    const double dx = points_[i + 1].x() - points_[i].x();
+    const double dy = points_[i + 1].y() - points_[i].y();
+    const double seg_len = std::sqrt(dx * dx + dy * dy);
+    SlPoint best;
+    best.s = s_[i] + best_t * (s_[i + 1] - s_[i]);
+    best.l = cross2d(dx / seg_len, dy / seg_len, q.x() - points_[i].x(), q.y() - points_[i].y());
     // Beyond the ends there is no meaningful s
-    if (best->s < -S_EPS || best->s > length_ + S_EPS) {
+    if (best.s < -S_EPS || best.s > length_ + S_EPS) {
       return std::nullopt;
     }
-    best->s = std::clamp(best->s, 0.0, length_);
-    if (std::abs(best->l) * std::abs(curvature_at(best->s)) >= 1.0) {
+    best.s = std::clamp(best.s, 0.0, length_);
+    if (std::abs(best.l) * std::abs(curvature_at(best.s)) >= 1.0) {
       return std::nullopt;  // beyond the center of curvature the projection is ambiguous
     }
     return best;
   }
 
 private:
+  struct SegmentFoot
+  {
+    double t{0.0};      //!< position of the foot on the segment, 0 at its first point
+    double dist2{0.0};  //!< [m^2]
+  };
+
+  //! Segments [first, end) and the bounding box of their points
+  struct SegmentBlock
+  {
+    std::size_t first{0};
+    std::size_t end{0};
+    //! the first or the last segment of the centerline, whose foot may leave the box
+    bool extrapolates{false};
+    Eigen::AlignedBox2d box;
+  };
+
+  void build_blocks()
+  {
+    const std::size_t segment_count = points_.size() - 1;
+    add_block(0, 1, true);
+    for (std::size_t first = 1; first + 1 < segment_count; first += SEGMENTS_PER_BLOCK) {
+      add_block(first, std::min(first + SEGMENTS_PER_BLOCK, segment_count - 1), false);
+    }
+    if (segment_count > 1) {
+      add_block(segment_count - 1, segment_count, true);
+    }
+  }
+
+  void add_block(const std::size_t first, const std::size_t end, const bool extrapolates)
+  {
+    SegmentBlock block{first, end, extrapolates, {}};
+    for (std::size_t i = first; i <= end; ++i) {
+      block.box.extend(points_[i]);
+    }
+    blocks_.push_back(block);
+  }
+
+  //! The foot of q on segment i; nullopt for a segment shorter than S_EPS
+  std::optional<SegmentFoot> foot_on_segment(const std::size_t i, const Point2d & q) const
+  {
+    const double dx = points_[i + 1].x() - points_[i].x();
+    const double dy = points_[i + 1].y() - points_[i].y();
+    const double seg_len2 = dx * dx + dy * dy;
+    if (seg_len2 < S_EPS * S_EPS) {
+      return std::nullopt;
+    }
+    const double qx = q.x() - points_[i].x();
+    const double qy = q.y() - points_[i].y();
+    double t = (qx * dx + qy * dy) / seg_len2;
+    // Only the first and the last segment may extrapolate, so that a point just beyond an end
+    // of the centerline is not lost. Inside, the parameter is clamped to [0, 1] rather than
+    // rejected: at a kink the perpendicular bands of the neighboring segments do not meet and
+    // leave a wedge of width |l*dtheta| on the outside of the turn. Treating a point in that
+    // wedge as belonging to no segment would, for a generator whose boundary vertices sit at the
+    // centerline samples, drop the outer vertices entirely and remove the lateral constraint
+    // over that s range, i.e. fail open
+    if (i != 0) {
+      t = std::max(t, 0.0);
+    }
+    if (i + 2 != points_.size()) {
+      t = std::min(t, 1.0);
+    }
+    const double foot_x = points_[i].x() + t * dx;
+    const double foot_y = points_[i].y() + t * dy;
+    return SegmentFoot{
+      t, (q.x() - foot_x) * (q.x() - foot_x) + (q.y() - foot_y) * (q.y() - foot_y)};
+  }
+
   double curvature_at(const double s) const
   {
     if (curvature_.empty()) {
@@ -160,6 +241,7 @@ private:
   std::vector<double> s_;
   std::vector<Point2d> points_;
   std::vector<double> curvature_;
+  std::vector<SegmentBlock> blocks_;
 };
 
 //! Subdivides a polyline to steps of at most CENTERLINE_SAMPLE_INTERVAL_M. Projecting only the
