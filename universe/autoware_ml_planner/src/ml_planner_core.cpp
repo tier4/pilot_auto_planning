@@ -45,6 +45,14 @@ namespace autoware::ml_planner
 namespace
 {
 #ifdef AUTOWARE_ML_PLANNER_USE_ACADOS
+/// Whether the solver stopped at its iteration or time limit, as opposed to failing outright.
+bool is_solver_limit_reached(const int solver_status)
+{
+  constexpr int acados_maxiter = 2;  // ACADOS_MAXITER
+  constexpr int acados_timeout = 7;  // ACADOS_TIMEOUT
+  return solver_status == acados_maxiter || solver_status == acados_timeout;
+}
+
 bool optimization_params_changed(
   const optimization::TrajectoryOptimizationParams & lhs,
   const optimization::TrajectoryOptimizationParams & rhs)
@@ -393,8 +401,8 @@ PlannerOutput MLPlannerCore::create_planner_output(
       trajectory = std::move(avoidance_result.trajectory);
     }
 
-    // A candidate whose optimization failed is dropped entirely rather than falling back to
-    // the raw model output (see PlannerOutput::trajectory).
+    // When the solver hits its iteration or time limit, the unoptimized trajectory is used.
+    // A candidate whose optimization failed otherwise is dropped (see PlannerOutput::trajectory).
     bool optimization_failed = false;
 
 #ifdef AUTOWARE_ML_PLANNER_USE_ACADOS
@@ -412,8 +420,18 @@ PlannerOutput MLPlannerCore::create_planner_output(
         output.optimization_debug.solver_status = optimization_result.solver_status;
         output.optimization_debug.solve_time_ms = optimization_result.solve_time_ms;
       }
-      optimization_failed = !optimization_result.optimized;
+      const bool use_unoptimized = !optimization_result.optimized &&
+                                   is_solver_limit_reached(optimization_result.solver_status);
+      optimization_failed = !optimization_result.optimized && !use_unoptimized;
       trajectory = std::move(optimization_result.trajectory);
+      if (use_unoptimized) {
+        postprocess::fill_kinematics_from_poses(
+          trajectory, kinematic_state.pose.pose, current_steering_angle_rad,
+          vehicle_info_.wheel_base_m, vehicle_info_.max_steer_angle_rad);
+      }
+      if (i == 0) {
+        output.optimization_debug.used_unoptimized = use_unoptimized;
+      }
     }
 #else
     (void)current_steering_angle_rad;

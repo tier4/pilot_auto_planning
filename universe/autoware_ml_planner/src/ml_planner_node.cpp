@@ -917,24 +917,35 @@ void MLPlanner::on_timer()
     solve_time_msg.data = optimization_debug.solve_time_ms;
     pub_optimization_time_->publish(solve_time_msg);
     if (!optimization_debug.optimized) {
-      // status 0 with no solution means the solve never ran - the model output was too
-      // short to build the horizon from - which is a different problem from a solver that
-      // ran and failed. Either way the cycle is skipped.
-      if (optimization_debug.solver_status == 0) {
+      if (optimization_debug.used_unoptimized) {
         RCLCPP_WARN_THROTTLE(
           get_logger(), *this->get_clock(), constants::LOG_THROTTLE_INTERVAL_MS,
-          "Trajectory optimization did not run (model output too short); skipping this "
-          "cycle.");
-      } else {
-        RCLCPP_WARN_THROTTLE(
-          get_logger(), *this->get_clock(), constants::LOG_THROTTLE_INTERVAL_MS,
-          "Trajectory optimization failed (acados status %d); skipping this cycle.",
+          "Trajectory optimization hit a solver limit (acados status %d); publishing the "
+          "unoptimized trajectory.",
           optimization_debug.solver_status);
+        diagnostics_inference_->update_level_and_message(
+          DiagnosticStatus::WARN,
+          "Trajectory optimization hit a solver limit, unoptimized trajectory published");
+      } else {
+        // status 0 with no solution means the solve never ran - the model output was too
+        // short to build the horizon from - which is a different problem from a solver that
+        // ran and failed. Either way the cycle is skipped.
+        if (optimization_debug.solver_status == 0) {
+          RCLCPP_WARN_THROTTLE(
+            get_logger(), *this->get_clock(), constants::LOG_THROTTLE_INTERVAL_MS,
+            "Trajectory optimization did not run (model output too short); skipping this "
+            "cycle.");
+        } else {
+          RCLCPP_WARN_THROTTLE(
+            get_logger(), *this->get_clock(), constants::LOG_THROTTLE_INTERVAL_MS,
+            "Trajectory optimization failed (acados status %d); skipping this cycle.",
+            optimization_debug.solver_status);
+        }
+        // WARN, not ERROR: a skipped cycle is expected to be recovered by the next one, so it
+        // should be visible without escalating into an MRM.
+        diagnostics_inference_->update_level_and_message(
+          DiagnosticStatus::WARN, "Trajectory optimization failed, cycle skipped");
       }
-      // WARN, not ERROR: a skipped cycle is expected to be recovered by the next one, so it
-      // should be visible without escalating into an MRM.
-      diagnostics_inference_->update_level_and_message(
-        DiagnosticStatus::WARN, "Trajectory optimization failed, cycle skipped");
     }
   }
 
