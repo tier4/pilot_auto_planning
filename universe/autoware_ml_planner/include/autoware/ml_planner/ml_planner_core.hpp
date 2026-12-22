@@ -70,6 +70,8 @@ struct TrajectoryOptimizationDebug
 {
   bool attempted{false};
   bool optimized{false};
+  /// The solver hit its iteration or time limit and the unoptimized trajectory is output.
+  bool used_unoptimized{false};
   int solver_status{0};
   double solve_time_ms{0.0};
 };
@@ -85,13 +87,13 @@ struct PlannerOutput
 {
   /// The trajectory to publish, or nullopt when this cycle is skipped.
   ///
-  /// Unset when the trajectory optimization was attempted and did not produce a solution.
-  /// The raw model output is not a usable fallback: it is pose-only and its timing carries
-  /// no velocity profile consistent with the current ego state, so publishing it would hand
-  /// the controller a trajectory the optimization never validated. Skipping the cycle keeps
-  /// the previously published trajectory in effect until the next solve succeeds.
+  /// When the solver hits its iteration or time limit, this is the unoptimized trajectory (after
+  /// road border avoidance) with velocity, acceleration and steering derived from its poses. It
+  /// is not constrained to the optimizer's limits nor to the current ego state.
+  /// Unset when the optimization failed for any other reason; skipping the cycle keeps the
+  /// previously published trajectory in effect until the next solve succeeds.
   std::optional<Trajectory> trajectory;
-  /// Candidates whose optimization succeeded. Empty when none did.
+  /// Candidates that were not dropped by a failed optimization. Empty when all were.
   CandidateTrajectories candidate_trajectories;
   PredictedObjects predicted_objects;
   TurnIndicatorsCommand turn_indicators_command;

@@ -80,7 +80,7 @@ struct TrajectoryOptimizationParams
   int max_qp_iterations{50};
   /// Wall-time budget per solve [ms]; 0 disables it (the node parameter defaults to 150). acados
   /// stops before an SQP iteration that, judging by the slowest iteration so far in this solve,
-  /// would exceed the budget, and reports ACADOS_TIMEOUT (a failed solve). A single QP is not
+  /// would exceed the budget, and reports ACADOS_TIMEOUT (no solution). A single QP is not
   /// interrupted, so a solve can overrun the budget by up to one SQP iteration.
   double max_solve_time_ms{0.0};
 

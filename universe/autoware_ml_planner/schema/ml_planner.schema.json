@@ -246,7 +246,7 @@
               "type": "number",
               "default": 150.0,
               "minimum": 0.0,
-              "description": "Wall-time budget per solve [ms]; 0 disables it. The solver stops before an SQP iteration predicted to exceed the budget and the cycle counts as a failed solve (acados status 7, ACADOS_TIMEOUT)"
+              "description": "Wall-time budget per solve [ms]; 0 disables it. The solver stops before an SQP iteration predicted to exceed the budget and the unoptimized trajectory is output (acados status 7, ACADOS_TIMEOUT)"
             },
             "temporal_consistency": {
               "type": "object",

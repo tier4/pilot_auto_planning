@@ -54,6 +54,51 @@ TEST(PostprocessingUtilsTest, CreateTrajectoryAndMultipleTrajectories)
   ASSERT_EQ(traj.points.size(), expected_points);
 }
 
+TEST(PostprocessingUtilsTest, FillKinematicsFromPosesOnConstantRadiusTurn)
+{
+  // Arrange: 5 m/s on a 20 m radius left turn, starting at the origin.
+  constexpr double speed = 5.0;
+  constexpr double radius = 20.0;
+  constexpr double wheelbase = 3.0;
+  geometry_msgs::msg::Pose ego_pose;
+  autoware_planning_msgs::msg::Trajectory trajectory;
+  for (int i = 1; i <= 80; ++i) {
+    const double yaw = speed * 0.1 * i / radius;
+    autoware_planning_msgs::msg::TrajectoryPoint point;
+    point.pose.position.x = radius * std::sin(yaw);
+    point.pose.position.y = radius * (1.0 - std::cos(yaw));
+    point.pose.orientation.z = std::sin(yaw / 2.0);
+    point.pose.orientation.w = std::cos(yaw / 2.0);
+    trajectory.points.push_back(point);
+  }
+
+  // Act
+  postprocess::fill_kinematics_from_poses(trajectory, ego_pose, 0.0, wheelbase, 0.6);
+
+  // Assert
+  for (const auto & point : trajectory.points) {
+    EXPECT_NEAR(point.longitudinal_velocity_mps, speed, 0.01);
+    EXPECT_NEAR(point.acceleration_mps2, 0.0, 0.01);
+    EXPECT_NEAR(point.front_wheel_angle_rad, std::atan(wheelbase / radius), 0.001);
+    EXPECT_NEAR(point.heading_rate_rps, speed / radius, 0.001);
+  }
+}
+
+TEST(PostprocessingUtilsTest, FillKinematicsFromPosesKeepsSteeringWhileStopped)
+{
+  geometry_msgs::msg::Pose ego_pose;
+  autoware_planning_msgs::msg::Trajectory trajectory;
+  trajectory.points.resize(80);
+
+  postprocess::fill_kinematics_from_poses(trajectory, ego_pose, 0.2, 3.0, 0.6);
+
+  for (const auto & point : trajectory.points) {
+    EXPECT_FLOAT_EQ(point.longitudinal_velocity_mps, 0.0F);
+    EXPECT_FLOAT_EQ(point.acceleration_mps2, 0.0F);
+    EXPECT_FLOAT_EQ(point.front_wheel_angle_rad, 0.2F);
+  }
+}
+
 TEST(PostprocessingUtilsTest, FixStopPointsAfterConfiguredDecelerationDuration)
 {
   Trajectory trajectory;

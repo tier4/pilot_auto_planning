@@ -136,6 +136,26 @@ std::optional<size_t> fix_stop_points(
   Trajectory & trajectory, const StopPointFixingParams & params);
 
 /**
+ * @brief Recompute velocity, acceleration, steering angle and heading rate from the poses.
+ *
+ * Used when a trajectory is published without optimization. Poses are left untouched. Values are
+ * finite differences over a window of neighboring points to attenuate the noise of the model
+ * output, with the ego pose as the point at t = 0. Velocity is the displacement along the heading,
+ * so lateral shifts do not inflate it, and is never negative. The steering angle follows the
+ * kinematic bicycle model; where the vehicle barely moves, the preceding angle is kept.
+ *
+ * @param trajectory Trajectory to modify in place, with a constant time step of 0.1 s.
+ * @param ego_pose Current ego pose (t = 0).
+ * @param current_steering_angle_rad Steering angle used until the vehicle moves.
+ * @param wheelbase_m Wheelbase [m].
+ * @param max_steering_angle_rad Bound on the absolute steering angle [rad].
+ */
+void fill_kinematics_from_poses(
+  Trajectory & trajectory, const geometry_msgs::msg::Pose & ego_pose,
+  const double current_steering_angle_rad, const double wheelbase_m,
+  const double max_steering_angle_rad);
+
+/**
  * @brief Keeps the turn indicator on for a while after the model turns it on.
  *
  * Once left or right is commanded, DISABLE is replaced by that side until hold_duration_sec has

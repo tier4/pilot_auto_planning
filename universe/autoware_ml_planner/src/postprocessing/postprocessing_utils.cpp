@@ -306,6 +306,73 @@ std::optional<size_t> fix_stop_points(Trajectory & trajectory, const StopPointFi
   return static_cast<size_t>(std::distance(points.begin(), stop_it));
 }
 
+void fill_kinematics_from_poses(
+  Trajectory & trajectory, const geometry_msgs::msg::Pose & ego_pose,
+  const double current_steering_angle_rad, const double wheelbase_m,
+  const double max_steering_angle_rad)
+{
+  constexpr double dt = 0.1;
+  constexpr size_t half_window = 3;
+  constexpr double min_distance_for_steering_m = 0.3;
+
+  auto & points = trajectory.points;
+  if (points.empty()) {
+    return;
+  }
+
+  const auto yaw_of = [](const geometry_msgs::msg::Pose & pose) {
+    const auto & q = pose.orientation;
+    return std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+  };
+
+  // Index 0 is the ego pose, index i + 1 is trajectory point i. Both are cumulative.
+  const size_t last = points.size();
+  std::vector<double> distances(last + 1, 0.0);
+  std::vector<double> yaws(last + 1, yaw_of(ego_pose));
+  for (size_t i = 1; i <= last; ++i) {
+    const auto & from = i == 1 ? ego_pose : points[i - 2].pose;
+    const auto & to = points[i - 1].pose;
+    const double yaw = yaw_of(to);
+    const double yaw_diff = std::atan2(std::sin(yaw - yaws[i - 1]), std::cos(yaw - yaws[i - 1]));
+    yaws[i] = yaws[i - 1] + yaw_diff;
+    const double middle_yaw = yaws[i - 1] + 0.5 * yaw_diff;
+    distances[i] = distances[i - 1] + (to.position.x - from.position.x) * std::cos(middle_yaw) +
+                   (to.position.y - from.position.y) * std::sin(middle_yaw);
+  }
+
+  double steering =
+    std::clamp(current_steering_angle_rad, -max_steering_angle_rad, max_steering_angle_rad);
+  for (size_t i = 1; i <= last; ++i) {
+    // Symmetric window, shrunk at both ends so that values are not shifted in time.
+    const size_t half = std::min({half_window, i, last - i});
+    const size_t begin = half == 0 ? i - 1 : i - half;
+    const size_t end = i + half;
+    const double distance = distances[end] - distances[begin];
+    const double velocity = std::max(distance / (dt * static_cast<double>(end - begin)), 0.0);
+    if (distance >= min_distance_for_steering_m) {
+      steering = std::clamp(
+        std::atan(wheelbase_m * (yaws[end] - yaws[begin]) / distance), -max_steering_angle_rad,
+        max_steering_angle_rad);
+    }
+    auto & point = points[i - 1];
+    point.longitudinal_velocity_mps = static_cast<float>(velocity);
+    point.lateral_velocity_mps = 0.0F;
+    point.front_wheel_angle_rad = static_cast<float>(steering);
+    point.heading_rate_rps = static_cast<float>(velocity * std::tan(steering) / wheelbase_m);
+  }
+
+  for (size_t i = 0; i < last; ++i) {
+    const size_t begin = i >= half_window ? i - half_window : 0;
+    const size_t end = std::min(i + half_window, last - 1);
+    points[i].acceleration_mps2 =
+      end > begin
+        ? static_cast<float>(
+            (points[end].longitudinal_velocity_mps - points[begin].longitudinal_velocity_mps) /
+            (dt * static_cast<double>(end - begin)))
+        : 0.0F;
+  }
+}
+
 namespace
 {
 Trajectory get_trajectory_from_poses(
