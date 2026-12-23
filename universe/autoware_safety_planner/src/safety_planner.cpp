@@ -305,9 +305,9 @@ make_deceleration_trajectory_from_normal(
   Trajectory trajectory = normal;
   std::vector<double> s_arr(trajectory.points.size(), 0.0);
   for (std::size_t i = 1; i < trajectory.points.size(); ++i) {
-    s_arr[i] = s_arr[i - 1] + autoware_utils_geometry::calc_distance2d(
-                                trajectory.points[i - 1].pose.position,
-                                trajectory.points[i].pose.position);
+    s_arr[i] =
+      s_arr[i - 1] + autoware_utils_geometry::calc_distance2d(
+                       trajectory.points[i - 1].pose.position, trajectory.points[i].pose.position);
   }
 
   // Nearest Gate crossing along the normal trajectory
