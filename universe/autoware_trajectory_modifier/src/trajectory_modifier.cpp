@@ -26,6 +26,7 @@
 #include <exception>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -209,6 +210,8 @@ void TrajectoryModifier::on_trajectories(AUTOWARE_MESSAGE_CONST_SHARED_PTR(Candi
 
   CandidateTrajectories output = *msg;
   std::string modified_instances;
+  // Sum ObstacleStop calls across candidates and omit the sample if the plugin never ran.
+  std::optional<double> obstacle_stop_ms;
   for (std::size_t candidate_index = 0; candidate_index < output.candidate_trajectories.size();
        ++candidate_index) {
     auto & candidate = output.candidate_trajectories.at(candidate_index);
@@ -217,7 +220,14 @@ void TrajectoryModifier::on_trajectories(AUTOWARE_MESSAGE_CONST_SHARED_PTR(Candi
     data.candidate_index = candidate_index;
     data.candidate_count = output.candidate_trajectories.size();
     for (auto & modifier_plugin : plugins_) {
+      const bool is_obstacle_stop = modifier_plugin->get_short_name() == "ObstacleStop";
+      if (is_obstacle_stop) {
+        stop_watch.tic("ObstacleStop");
+      }
       const auto result = modifier_plugin->process(candidate.points, data);
+      if (is_obstacle_stop) {
+        obstacle_stop_ms = obstacle_stop_ms.value_or(0.0) + stop_watch.toc("ObstacleStop");
+      }
       modifier_plugin->publish_debug_data("trajectory_" + std::to_string(candidate_index));
       // Always publish so inspection-only plugins (ModelPlanningFactorID) can emit factors
       // without mutating the trajectory. An empty publish also clears stale factors.
@@ -257,6 +267,10 @@ void TrajectoryModifier::on_trajectories(AUTOWARE_MESSAGE_CONST_SHARED_PTR(Candi
   selected.points = output.candidate_trajectories.front().points;
   trajectory_pub_->publish(selected);
   publish_processing_time(stop_watch.toc(__func__));
+  if (obstacle_stop_ms) {
+    debug_publisher_->publish<autoware_internal_debug_msgs::msg::Float64Stamped>(
+      "modifier_obstacle_stop/processing_time_ms", *obstacle_stop_ms);
+  }
 }
 
 }  // namespace autoware::trajectory_modifier
