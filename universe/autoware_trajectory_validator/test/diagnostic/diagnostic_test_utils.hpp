@@ -90,19 +90,13 @@ inline const DiagnosticStatus * find_status(
 
 inline TrajectoryValidatorDiagnostic make_diag(
   autoware::agnocast_wrapper::Node & node, FilterConfiguredActionsMap filter_map,
-  std::string no_valid_trajectory_emergency_diag_status_name,
-  const std::unordered_set<std::string> & active_filter_names = {},
-  std::string no_valid_trajectory_moderate_diag_status_name = "", double escalation_time_s = 1.0)
+  std::string no_candidates_diag_status_name,
+  const std::unordered_set<std::string> & active_filter_names = {})
 {
   trajectory_validator_diagnostic::Params params;
-  params.no_valid_trajectory_moderate_diag_status_name =
-    std::move(no_valid_trajectory_moderate_diag_status_name);
-  params.no_valid_trajectory_emergency_diag_status_name =
-    std::move(no_valid_trajectory_emergency_diag_status_name);
-  params.no_valid_trajectory_escalation_time_s = escalation_time_s;
-  auto diag_by_name = build_diagnostic_interface_map(
-    node, filter_map, params.no_valid_trajectory_moderate_diag_status_name,
-    params.no_valid_trajectory_emergency_diag_status_name);
+  params.no_candidates_diag_status_name = no_candidates_diag_status_name;
+  auto diag_by_name =
+    build_diagnostic_interface_map(node, filter_map, no_candidates_diag_status_name);
   return {std::move(filter_map), params, active_filter_names, std::move(diag_by_name)};
 }
 
@@ -122,12 +116,12 @@ struct DiagHarness
 
   void run(
     TrajectoryValidatorDiagnostic & diag, const std::vector<ValidationReport> & reports,
-    bool has_valid_trajectory = true, const std::optional<rclcpp::Time> & stamp = std::nullopt)
+    const std::optional<rclcpp::Time> & stamp = std::nullopt)
   {
     spin_until(node, [this]() { return sub->get_publisher_count() > 0; });
     received.clear();
     const auto publish_stamp = stamp ? *stamp : node->get_clock()->now();
-    diag.update_and_publish(reports, has_valid_trajectory, publish_stamp);
+    diag.update_and_publish(reports, publish_stamp);
     spin_until(node, [this]() { return !received.empty(); });
     // Each status is its own message. Keep spinning until a short quiet gap so a cycle with
     // several publishers is fully collected.
