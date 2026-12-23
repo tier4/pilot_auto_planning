@@ -39,18 +39,82 @@ namespace
 
 using autoware::trajectory_modifier::utils::clamp_stop_point_arc_length;
 using autoware::trajectory_modifier::utils::obstacle_stop::build_trajectory_footprint_index;
+using autoware::trajectory_modifier::utils::obstacle_stop::compute_cruise_velocity;
 using autoware::trajectory_modifier::utils::obstacle_stop::get_nearest_object_collision;
 using autoware::trajectory_modifier::utils::obstacle_stop::LateralMarginMap;
 using autoware::trajectory_modifier::utils::obstacle_stop::ObjectDecelMap;
 using autoware::trajectory_modifier::utils::obstacle_stop::ObjectFilter;
 using autoware::trajectory_modifier::utils::obstacle_stop::ObjectType;
+using autoware::trajectory_modifier::utils::obstacle_stop::select_cruise_target;
 using autoware::trajectory_modifier::utils::obstacle_stop::TargetObject;
 using autoware::trajectory_modifier::utils::obstacle_stop::TargetObjects;
 using autoware::trajectory_modifier::utils::obstacle_stop::TrajectoryShape;
+using ObstacleStopParams = autoware::safety_planner::Params::ObstacleStop;
+
+constexpr double CRUISE_REGION_SAMPLE_INTERVAL_M = 1.0;
+constexpr double CRUISE_BACKWARD_MARGIN_M = 3.0;
+
+Polygon2d make_region(
+  const PathPointTrajectory & path, const double s0, const double s1, const double half_width_m)
+{
+  const auto num_division =
+    static_cast<std::size_t>(std::ceil((s1 - s0) / CRUISE_REGION_SAMPLE_INTERVAL_M));
+  std::vector<Pose2d> centerline;
+  centerline.reserve(num_division + 1);
+  for (std::size_t i = 0; i <= num_division; ++i) {
+    const double s = std::min(s0 + static_cast<double>(i) * CRUISE_REGION_SAMPLE_INTERVAL_M, s1);
+    const auto position = path.compute(s).point.pose.position;
+    centerline.push_back(Pose2d{Point2d{position.x, position.y}, path.azimuth(s)});
+  }
+  return make_band_polygon(centerline, half_width_m);
+}
+
+std::vector<Constraint> make_cruise_constraints(
+  const PlannerContext & context, const TargetObjects & target_objects, const double s_ego,
+  const ObstacleStopParams & p, const std::string & name)
+{
+  const auto target = select_cruise_target(target_objects);
+  if (!target) {
+    return {};
+  }
+  const double min_distance = std::max(p.cruise.min_distance, p.stop_margin);
+  const double ego_decel = std::min(p.cruise.ego_decel, p.rss_params.ego_decel);
+  const double ego_vel = std::max(context.odometry.twist.twist.linear.x, 0.0);
+  const double kept_distance = std::max(min_distance, p.cruise.time_headway * ego_vel);
+  const auto & state = target->rss_state;
+  const double velocity = compute_cruise_velocity(
+    state.gap, ego_decel, state.stopping_distance, p.delay_response_time, kept_distance);
+
+  // start the zone where ego can slow down to the cruise velocity with ego_decel
+  constexpr double eps = 1e-3;
+  const double s_begin = s_ego + std::max(ego_vel * ego_vel - velocity * velocity, 0.0) /
+                                   (2.0 * std::max(ego_decel, eps));
+  const auto & path = context.reference_path;
+  if (s_begin >= path.length()) {
+    return {};
+  }
+
+  const double half_width = context.vehicle_info.vehicle_width_m / 2.0;
+  const auto make_speed_limit_constraint =
+    [&](const double s0, const double s1, const double v_max, const std::string & target_id) {
+      Constraint constraint;
+      constraint.certainty = Certainty::DEFINITE;
+      constraint.payload = SpeedLimitZone{make_region(path, s0, s1, half_width), v_max};
+      constraint.source = Source{name, target_id, "cruise"};
+      return constraint;
+    };
+  return {
+    make_speed_limit_constraint(
+      std::max(s_ego - CRUISE_BACKWARD_MARGIN_M, 0.0), s_begin, std::max(ego_vel, velocity), ""),
+    make_speed_limit_constraint(
+      s_begin, path.length(), velocity,
+      autoware_utils_uuid::to_hex_string(target->object.object_id))};
+}
 
 MarkerArray make_debug_markers(
   const TrajectoryShape & shape, const TargetObjects & target_objects,
-  const builtin_interfaces::msg::Time & stamp, const double ego_z)
+  const std::vector<Constraint> & cruise, const builtin_interfaces::msg::Time & stamp,
+  const double ego_z)
 {
   using autoware_utils_geometry::calc_offset_pose;
   using autoware_utils_geometry::create_point;
@@ -137,6 +201,28 @@ MarkerArray make_debug_markers(
     id++;
   }
 
+  for (const auto & constraint : cruise) {
+    const auto cruise_target =
+      std::find_if(target_objects.begin(), target_objects.end(), [&](const TargetObject & obj) {
+        return autoware_utils_uuid::to_hex_string(obj.object.object_id) ==
+               constraint.source.target_id;
+      });
+    if (cruise_target == target_objects.end()) {
+      continue;
+    }
+    std::stringstream ss;
+    ss << std::fixed << std::setprecision(2);
+    ss << "cruise: " << std::get<SpeedLimitZone>(constraint.payload).v_max
+       << " m/s, gap: " << cruise_target->rss_state.gap << " m";
+    auto text = create_default_marker(
+      "map", stamp, "cruise_target", id, Marker::TEXT_VIEW_FACING,
+      create_marker_scale(0.4, 0.4, 0.4), yellow);
+    text.pose.position = cruise_target->rss_state.nearest_point;
+    text.pose.position.z = ego_z + 2.0;
+    text.text = ss.str();
+    marker_array.markers.push_back(text);
+  }
+
   return marker_array;
 }
 
@@ -209,8 +295,10 @@ ConstraintGeneratorOutput ObstacleStopConstraintGenerator::generate_constraints(
     object_filter.filter_by_target_area(
       target_objects, vehicle_info, trajectory_shape, lateral_margin_map, object_decel_map);
 
+    auto rss_traj_points = traj_points;
+    rss_traj_points.front().longitudinal_velocity_mps = static_cast<float>(std::max(ego_vel, 0.0));
     collision_point = get_nearest_object_collision(
-      target_objects, traj_points, p.rss_params.ego_decel, p.delay_response_time, p.stop_margin,
+      target_objects, rss_traj_points, p.rss_params.ego_decel, p.delay_response_time, p.stop_margin,
       p.rss_params.safety_margin, p.rss_params.enable);
     if (collision_point) {
       colliding_object_id = autoware_utils_uuid::to_hex_string(
@@ -257,8 +345,14 @@ ConstraintGeneratorOutput ObstacleStopConstraintGenerator::generate_constraints(
     clamped_stop_point_.reset();
   }
 
+  std::vector<Constraint> cruise;
+  if (p.cruise.enable) {
+    cruise = make_cruise_constraints(context, target_objects, s_ego, p, get_name());
+    output.constraints.insert(output.constraints.end(), cruise.begin(), cruise.end());
+  }
+
   output.debug_markers = make_debug_markers(
-    trajectory_shape, target_objects, context.odometry.header.stamp, ego_pose.position.z);
+    trajectory_shape, target_objects, cruise, context.odometry.header.stamp, ego_pose.position.z);
   return output;
 }
 
