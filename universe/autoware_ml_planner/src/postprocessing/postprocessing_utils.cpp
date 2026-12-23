@@ -64,28 +64,33 @@ Trajectory get_trajectory_from_poses(
   const double base_z, const rclcpp::Time & stamp);
 };  // namespace
 
-std::vector<float> denormalize_prediction(const std::vector<float> & prediction)
+std::vector<float> denormalize_prediction(
+  const std::vector<float> & prediction, const int64_t num_used_agents)
 {
   const size_t trajectory_size = static_cast<size_t>(MAX_NUM_AGENTS) * OUTPUT_T * POSE_DIM;
   if (prediction.empty() || prediction.size() % trajectory_size != 0) {
     throw std::runtime_error("Unsupported prediction shape for trajectory denormalization.");
   }
 
+  const size_t used_size = static_cast<size_t>(num_used_agents) * OUTPUT_T * POSE_DIM;
   std::vector<float> denormalized = prediction;
-  for (size_t index = 0; index < denormalized.size(); index += POSE_DIM) {
-    denormalized[index] *= POSITION_SCALE;
-    denormalized[index + 1] *= POSITION_SCALE;
-    const float norm = std::hypot(denormalized[index + 2], denormalized[index + 3]);
-    const float safe_norm = std::max(norm, 1.0e-6F);
-    denormalized[index + 2] /= safe_norm;
-    denormalized[index + 3] /= safe_norm;
+  for (size_t batch_begin = 0; batch_begin < denormalized.size(); batch_begin += trajectory_size) {
+    for (size_t index = batch_begin; index < batch_begin + used_size; index += POSE_DIM) {
+      denormalized[index] *= POSITION_SCALE;
+      denormalized[index + 1] *= POSITION_SCALE;
+      const float norm = std::hypot(denormalized[index + 2], denormalized[index + 3]);
+      const float safe_norm = std::max(norm, 1.0e-6F);
+      denormalized[index + 2] /= safe_norm;
+      denormalized[index + 3] /= safe_norm;
+    }
   }
 
   return denormalized;
 }
 
 std::vector<std::vector<std::vector<Eigen::Matrix4d>>> parse_predictions(
-  const std::vector<float> & prediction, const Eigen::Matrix4d & transform_ego_to_map)
+  const std::vector<float> & prediction, const Eigen::Matrix4d & transform_ego_to_map,
+  const int64_t num_used_agents)
 {
   const int64_t batch_size = prediction.size() / (MAX_NUM_AGENTS * OUTPUT_T * POSE_DIM);
 
@@ -97,14 +102,14 @@ std::vector<std::vector<std::vector<Eigen::Matrix4d>>> parse_predictions(
       ") is smaller than required (" + std::to_string(required_size) + ")");
   }
 
-  // Structure: batch -> agent -> timestep -> pose
+  // Structure: batch -> agent -> timestep -> pose (agents [0, num_used_agents) only)
   std::vector<std::vector<std::vector<Eigen::Matrix4d>>> parsed_predictions(
     batch_size,
     std::vector<std::vector<Eigen::Matrix4d>>(
-      MAX_NUM_AGENTS, std::vector<Eigen::Matrix4d>(OUTPUT_T, Eigen::Matrix4d::Identity())));
+      num_used_agents, std::vector<Eigen::Matrix4d>(OUTPUT_T, Eigen::Matrix4d::Identity())));
 
   for (int64_t batch_idx = 0; batch_idx < batch_size; ++batch_idx) {
-    for (int64_t agent_idx = 0; agent_idx < MAX_NUM_AGENTS; ++agent_idx) {
+    for (int64_t agent_idx = 0; agent_idx < num_used_agents; ++agent_idx) {
       for (int64_t time_idx = 0; time_idx < OUTPUT_T; ++time_idx) {
         const int64_t pred_base_idx =
           (batch_idx * MAX_NUM_AGENTS * OUTPUT_T + agent_idx * OUTPUT_T + time_idx) * POSE_DIM;

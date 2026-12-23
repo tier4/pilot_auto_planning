@@ -448,6 +448,11 @@ trajectory_mppi_optimizer:
     default_value: true
     description: Enable actuator input delay compensation
     read_only: false
+  enable_plant_prediction_accuracy:
+    type: bool
+    default_value: true
+    description: Evaluate open-loop plant prediction accuracy for warm-start gates and debug; disable to skip the catch-up replay
+    read_only: false
   prevent_reverse_velocity:
     type: bool
     default_value: true

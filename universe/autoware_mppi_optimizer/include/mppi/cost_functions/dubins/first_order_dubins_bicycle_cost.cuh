@@ -11,6 +11,8 @@
 #include <mppi/cost_functions/dubins/distance_map_texture.cuh>
 #include <mppi/cost_functions/dubins/first_order_dubins_bicycle_kinematic_limits.cuh>
 #include <mppi/cost_functions/obstacle_margin_profile.cuh>
+#include <mppi/cost_functions/path_tracking_geometry.cuh>
+#include <mppi/cost_functions/sat.cuh>
 #include <mppi/dynamics/dubins/first_order_dubins_bicycle.cuh>
 #include <mppi/utils/pinned_host_buffer.cuh>
 
@@ -141,6 +143,21 @@ struct FirstOrderDubinsBicycleCostParams : public CostParams<2>
   {
     return is_static ? obstacle_margin_profile_static : obstacle_margin_profile_dynamic;
   }
+  // Shared mask bounds must cover either class. Exact checks use the individual profiles.
+  __host__ __device__ mppi::cost::detail::ObstacleMarginProfile obstacleMaskMargins() const
+  {
+    auto bounds = obstacleMarginProfile(true);
+    const auto & other = obstacleMarginProfile(false);
+    bounds.collision_lon = fmaxf(bounds.collision_lon, other.collision_lon);
+    bounds.collision_lat = fmaxf(bounds.collision_lat, other.collision_lat);
+    bounds.safe_lon = fmaxf(bounds.safe_lon, other.safe_lon);
+    bounds.safe_lat = fmaxf(bounds.safe_lat, other.safe_lat);
+    bounds.collision_ego_margin = fmaxf(bounds.collision_ego_margin, other.collision_ego_margin);
+    bounds.collision_extra_length =
+      fmaxf(bounds.collision_extra_length, other.collision_extra_length);
+    bounds.collision_extra_width = fmaxf(bounds.collision_extra_width, other.collision_extra_width);
+    return bounds;
+  }
 };
 
 template <int NUM_TIMESTEPS>
@@ -153,6 +170,13 @@ struct alignas(16) FirstOrderDubinsRuntimeData
 
   float ref_x_[NUM_TIMESTEPS] = {};
   float ref_y_[NUM_TIMESTEPS] = {};
+  /** Local-frame endpoint differences and conservative projection group bounds. */
+  mppi::cost::detail::PolylineSegmentDelta ref_segment_delta_[NUM_TIMESTEPS] = {};
+  mppi::cost::detail::PolylineGroupBounds ref_group_bounds_
+    [(NUM_TIMESTEPS + mppi::cost::detail::kPolylineGroupSize - 1) /
+     mppi::cost::detail::kPolylineGroupSize] = {};
+  bool ref_group_bounds_valid_ = false;
+  bool projection_pruning_enabled_ = true;
   /** Cumulative reference chord length [m], allowing O(1) projected path-length lookup. */
   float ref_s_[NUM_TIMESTEPS] = {};
   float ref_v_[NUM_TIMESTEPS] = {};
@@ -166,6 +190,13 @@ struct alignas(16) FirstOrderDubinsRuntimeData
   int num_lateral_corridor_points_ = 0;
   float lateral_corridor_x_[kMaxLateralCorridorPoints] = {};
   float lateral_corridor_y_[kMaxLateralCorridorPoints] = {};
+  mppi::cost::detail::PolylineGroupBounds
+    lateral_corridor_group_bounds_[mppi::cost::detail::polylineGroupCount(
+      kMaxLateralCorridorPoints)] = {};
+  bool lateral_corridor_group_bounds_valid_ = false;
+  /** Local-frame endpoint differences for exhaustive corridor projection. */
+  mppi::cost::detail::PolylineSegmentDelta
+    lateral_corridor_segment_delta_[kMaxLateralCorridorPoints - 1] = {};
   /** Cumulative chord length [m] along lateral_corridor_* (s[0]=0); valid when count >= 1. */
   float lateral_corridor_s_[kMaxLateralCorridorPoints] = {};
   /** Reference longitudinal velocity [m/s] at each corridor vertex. */
@@ -204,6 +235,10 @@ struct alignas(16) FirstOrderDubinsRuntimeData
   float road_border_y0_[kMaxRoadBorderSegments] = {};
   float road_border_x1_[kMaxRoadBorderSegments] = {};
   float road_border_y1_[kMaxRoadBorderSegments] = {};
+  /** Per-8-segment AABBs for the exact road-border SAT broad phase
+   * (setRoadBorderBroadphaseEnabled). */
+  SegmentGroupBounds road_border_groups_[kMaxRoadBorderSegments / kSegmentGroupSize] = {};
+  int road_border_broadphase_ = 0;
   static constexpr int kMaxPreferredLaneCenterSegments =
     autoware::mppi_optimizer::kMaxPreferredLaneCenterSegments;
   int num_preferred_lane_center_segments_ = 0;
@@ -251,6 +286,10 @@ public:
   mppi::memory::PinnedHostBuffer<RuntimeData> runtime_data_{};
   /** Value-initialized CPU storage before GPU setup; copied into the device-side cost object. */
   RuntimeData runtime_data_device_{};
+  /** Device-generated exact collision axes. Outside RuntimeData to avoid per-cycle uploads.
+   * Host validation continues to evaluate std::cos/std::sin directly from the stored yaw. */
+  float obstacle_cos_device_[kMaxObstacles][NUM_TIMESTEPS] = {};
+  float obstacle_sin_device_[kMaxObstacles][NUM_TIMESTEPS] = {};
   DistanceMapTextureState texture_state_{};
 
   __host__ __device__ __forceinline__ RuntimeData & runtimeData()
@@ -366,6 +405,40 @@ public:
   /** Exact-only mode for validation and backend benchmarks. */
   void setPreferredLaneCenterTextureEnabled(bool enabled);
 
+  /** Exact broad phase of the soft obstacle cost: per-cell masks of the obstacles that can reach
+   * a cell (buildObstacleMaskKernel). Outputs are bitwise identical with and without it; on by
+   * default. */
+  void setObstacleMaskEnabled(bool on) { obstacle_mask_enabled_ = on; }
+  bool obstacle_mask_enabled_ = true;
+  /** Exact candidate-segment ranges for the path projection (generateNearestSegmentMapKernel).
+   * Outputs are bitwise identical with and without them; on by default. Enabling takes effect at
+   * the next nearest-segment rebuild; disabling drops the current ranges at once. */
+  void setProjectionRangeEnabled(bool on)
+  {
+    projection_range_enabled_ = on;
+    if (!on && texture_state_.nearest_segment_range_points_ != 0) {
+      texture_state_.nearest_segment_range_points_ = 0;
+      if (this->GPUMemStatus_) distanceMapStateToDevice();
+    }
+  }
+  bool projection_range_enabled_ = true;
+  /** Exact broad phase of the road-border SAT over groups of 8 segments (bitwise identical); on
+   * by default. Takes effect at the next road-border update. */
+  void setRoadBorderBroadphaseEnabled(bool on) { road_border_broadphase_enabled_ = on; }
+  bool road_border_broadphase_enabled_ = true;
+  /** Split obstacle distance map: obstacles active at every step with a bitwise-identical pose
+   * are evaluated once per texel instead of once per step slice (bitwise identical); on by
+   * default. */
+  void setSplitObstacleMapEnabled(bool on) { split_obstacle_map_enabled_ = on; }
+  bool split_obstacle_map_enabled_ = true;
+
+  /** Diagnostic baseline switch; no ROS parameter. Call with exclusive access. */
+  void setProjectionPruningEnabled(bool enabled)
+  {
+    runtimeData().projection_pruning_enabled_ = enabled;
+    dataToDevice();
+  }
+
   /** Limit moving-object costs and validation to horizon_s; zero uses the full horizon. */
   void setDynamicObstacleHorizon(float horizon_s, float dt);
 
@@ -383,6 +456,9 @@ public:
     const float * half_width, int obstacle_count, int num_timesteps);
 
   void clearObstacles();
+
+  /** Host diagnostic: successful cache-build launches over this object's lifetime. */
+  std::uint64_t obstacleAxesBuildCount() const { return obstacle_axes_build_count_; }
 
   /** Local-frame vegetation points; rebuilt into the third static distance-map channel. */
   void setVegetationPoints(const std::vector<autoware::mppi_optimizer::VegetationPoint> & points);
@@ -461,7 +537,8 @@ public:
    * Also stores path length along the corridor chord-length array and remaining distance
    * to the polyline end (used by remaining_distance_coeff).
    * On device, a texture fetch or per-sample theta_c hint supplies an optional first candidate.
-   * Both host and device scan every segment and select the lowest index on equal distances.
+   * Host scans every segment; device skips only groups proven farther than the best candidate.
+   * Both select the lowest index on equal computed distances.
    */
   struct LateralPathMetrics
   {
@@ -594,6 +671,7 @@ private:
 
   __host__ void dataToDevice();
   __host__ void uploadDataToDevice();
+  __host__ void refreshObstacleAxes();
   __host__ bool updateDistanceMapGrid(
     DistanceMapTextureGrid & grid, int width, int height, float resolution);
   __host__ bool updateNearestSegmentMapGrid();
@@ -623,6 +701,8 @@ private:
   bool preferred_lane_center_texture_enabled_ = true;
   bool data_update_active_ = false;
   bool runtime_data_dirty_ = false;
+  bool obstacle_axes_dirty_ = true;
+  std::uint64_t obstacle_axes_build_count_ = 0;
   bool distance_map_refresh_pending_ = false;
   bool obstacle_geometry_dirty_ = false;
   bool road_border_geometry_dirty_ = false;

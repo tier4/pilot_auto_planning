@@ -106,9 +106,7 @@ MLPlanner::MLPlanner(const rclcpp::NodeOptions & options)
   // Create core instance
   core_ = std::make_unique<MLPlannerCore>(params_, vehicle_info_);
 
-  planning_factor_interface_ =
-    std::make_unique<autoware::planning_factor_interface::PlanningFactorInterface>(
-      this, "ml_planner");
+  planning_factor_interface_ = std::make_unique<PlanningFactorInterface>(this, "ml_planner");
 
   diagnostics_inference_ = std::make_unique<DiagnosticsInterface>(this, "inference_status");
   try {
@@ -127,7 +125,7 @@ MLPlanner::MLPlanner(const rclcpp::NodeOptions & options)
     }
   }
 
-  timer_ = rclcpp::create_timer(
+  timer_ = autoware::agnocast_wrapper::create_timer(
     this, get_clock(), rclcpp::Rate(params_.planning_frequency_hz).period(),
     std::bind(&MLPlanner::on_timer, this));
 
@@ -236,6 +234,10 @@ void MLPlanner::set_up_params()
     this->declare_parameter<double>("trajectory_optimization.max_lateral_acceleration_mps2", 3.0);
   opt.max_sqp_iterations =
     this->declare_parameter<int>("trajectory_optimization.max_sqp_iterations", 50);
+  opt.max_qp_iterations =
+    this->declare_parameter<int>("trajectory_optimization.max_qp_iterations", 50);
+  opt.max_solve_time_ms =
+    this->declare_parameter<double>("trajectory_optimization.max_solve_time_ms", 150.0);
   auto & temporal = opt.temporal_consistency;
   temporal.enable =
     this->declare_parameter<bool>("trajectory_optimization.temporal_consistency.enable", false);
@@ -418,6 +420,9 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
     opt.max_lateral_acceleration_mps2);
   update_param<int>(
     parameters, "trajectory_optimization.max_sqp_iterations", opt.max_sqp_iterations);
+  update_param<int>(parameters, "trajectory_optimization.max_qp_iterations", opt.max_qp_iterations);
+  update_param<double>(
+    parameters, "trajectory_optimization.max_solve_time_ms", opt.max_solve_time_ms);
   auto & temporal = opt.temporal_consistency;
   update_param<bool>(
     parameters, "trajectory_optimization.temporal_consistency.enable", temporal.enable);
@@ -572,8 +577,12 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   }
   if (
     opt.max_steering_rate_rps < 0.0 || opt.max_lateral_acceleration_mps2 < 0.0 ||
-    opt.max_sqp_iterations < 1) {
-    return failure("trajectory optimization limits and max_sqp_iterations must be positive");
+    opt.max_sqp_iterations < 1 || opt.max_qp_iterations < 1) {
+    return failure(
+      "trajectory optimization limits, max_sqp_iterations and max_qp_iterations must be positive");
+  }
+  if (!(opt.max_solve_time_ms >= 0.0)) {
+    return failure("trajectory_optimization.max_solve_time_ms must be non-negative (0 disables)");
   }
   {
     const auto & temporal = opt.temporal_consistency;
@@ -623,7 +632,7 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
       load_model();
     }
     if (recreate_timer) {
-      timer_ = rclcpp::create_timer(
+      timer_ = autoware::agnocast_wrapper::create_timer(
         this, get_clock(), rclcpp::Rate(params_.planning_frequency_hz).period(),
         std::bind(&MLPlanner::on_timer, this));
     }
@@ -727,18 +736,18 @@ void MLPlanner::on_timer()
   }
 
   // Take data from subscribers
-  auto objects = sub_tracked_objects_.take_data();
+  auto objects = sub_tracked_objects_->take_data();
   if (remap_unsupported_objects_to_pedestrian_) {
     // Rewrite here, before the messages reach the core buffers, so that the preprocessing
     // pipeline sees ordinary PEDESTRIAN objects and needs no knowledge of this feature.
     objects = utils::remap_unsupported_objects_to_pedestrian(objects);
   }
-  auto ego_kinematic_state = sub_current_odometry_.take_data();
-  auto traffic_signals = sub_traffic_signals_.take_data();
-  auto temp_route_ptr = route_subscriber_.take_data();
-  auto turn_indicators_ptr = sub_turn_indicators_.take_data();
-  auto steering_reports = sub_steering_.take_data();
-  auto acceleration_ptr = sub_acceleration_.take_data();
+  auto ego_kinematic_state = sub_current_odometry_->take_data();
+  auto traffic_signals = sub_traffic_signals_->take_data();
+  auto temp_route_ptr = route_subscriber_->take_data();
+  auto turn_indicators_ptr = sub_turn_indicators_->take_data();
+  auto steering_reports = sub_steering_->take_data();
+  auto acceleration_ptr = sub_acceleration_->take_data();
 
   if (traffic_signals.empty()) {
     RCLCPP_WARN_THROTTLE(
@@ -969,7 +978,7 @@ void MLPlanner::publish_planning_factor(const Trajectory & trajectory)
   planning_factor_interface_->publish();
 }
 
-void MLPlanner::on_map(const HADMapBin::ConstSharedPtr map_msg)
+void MLPlanner::on_map(const AUTOWARE_MESSAGE_CONST_SHARED_PTR(HADMapBin) & map_msg)
 {
   lanelet_map_ptr_ = autoware::experimental::lanelet2_utils::from_autoware_map_msgs(*map_msg);
   core_->set_map(lanelet_map_ptr_);

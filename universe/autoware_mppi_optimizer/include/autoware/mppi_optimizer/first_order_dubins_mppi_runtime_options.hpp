@@ -92,6 +92,12 @@ struct FirstOrderDubinsMppiRuntimeOptions
    * Vehicle τ (first-order lag) is unchanged. Default true preserves delay compensation.
    */
   bool enable_input_delay_compensation{true};
+  /**
+   * When true, open-loop plant-predict the last accepted control horizon to measured odometry
+   * (warm-start gates and debug.prediction_accuracy). Can be expensive when catch-up spans many
+   * steps; disable to skip evaluation and the warm-start prediction-error gate.
+   */
+  bool enable_plant_prediction_accuracy{true};
 };
 
 }  // namespace autoware::mppi_optimizer

@@ -14,6 +14,7 @@
     collision_check:
       global_setting:
         time_resolution: 0.1
+        max_risk_level: fatal # high_caution: rank-only (never rejects, no MRM diag)
       drac:
         stop_tracking:
           ego:
@@ -116,6 +117,15 @@
           base: -4.0
         error_threshold:
           ego_acceleration: -4.0
+      road_following:
+        ego_priority_rule: turn_signal # turn_signal or road_following
+        ego_footprint_margin:
+          lateral: -0.1
+          front: 0.0
+          rear: 0.0
+        max_front_lateral_deviation: 0.8
+        window_distance: 30.0
+        window_time: 3.0
 
     trajectory_feasibility:
       max_speed: 16.7 # m/s
@@ -133,6 +143,10 @@
       speed_limit_tolerance: # linearly interpolated by the lanelet speed limit, clamped at both ends
         speed_limits_kmph: [10.0, 20.0, 30.0, 40.0] # km/h
         tolerances_kmph: [1.0, 2.0, 3.0, 5.0] # km/h
+      switch_acceleration: # cross-generator continuity vs ego acceleration
+        enable: true
+        max_switch_accel_delta: 1.0 # m/s^2, candidate more positive than ego
+        max_switch_decel_delta: 0.5 # m/s^2, candidate more negative than ego
 
     crosswalk:
       object_types: ["pedestrian", "bicycle"]

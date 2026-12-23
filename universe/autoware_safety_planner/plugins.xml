@@ -16,6 +16,10 @@
            base_class_type="autoware::safety_planner::ConstraintGeneratorInterface">
       <description>Builds the drivable area from the lane bounds of the lanelets on the route</description>
     </class>
+    <class type="autoware::safety_planner::experimental::MapBasedStopConstraintGenerator"
+           base_class_type="autoware::safety_planner::ConstraintGeneratorInterface">
+      <description>Emits the stop point of the mandatory targets (stop line, walkway) and the one of the possibility targets (crosswalk, traffic light, intersection, private area, road shoulder)</description>
+    </class>
     <class type="autoware::safety_planner::experimental::ObstacleStopConstraintGenerator"
            base_class_type="autoware::safety_planner::ConstraintGeneratorInterface">
       <description>The obstacle_stop of autoware_minimum_rule_based_planner, emitting its stop point as a Gate</description>
@@ -23,6 +27,10 @@
     <class type="autoware::safety_planner::experimental::ObstacleSlowDownConstraintGenerator"
            base_class_type="autoware::safety_planner::ConstraintGeneratorInterface">
       <description>The obstacle_slow_down of motion_velocity_planner, emitting one SpeedLimitZone per obstacle the ego passes close by</description>
+    </class>
+    <class type="autoware::safety_planner::experimental::SurroundObstacleStopConstraintGenerator"
+           base_class_type="autoware::safety_planner::ConstraintGeneratorInterface">
+      <description>The surround_obstacle_stop of autoware_minimum_rule_based_planner, emitting a Gate at the ego front while an object is too close and the ego is stopped</description>
     </class>
   </library>
   <library path="autoware_safety_planner_trajectory_planner_plugins">
