@@ -20,7 +20,9 @@
 #include "../type_alias.hpp"
 
 #include <autoware_utils_debug/time_keeper.hpp>
+#include <tl/expected.hpp>
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -31,17 +33,27 @@
 namespace autoware::safety_planner
 {
 
+/*
+  - a path: optimization successful
+  - nullopt: no optimization, as is
+  - unexpected: optimization failed
+*/
+using PathOptimizationResult = tl::expected<std::optional<PathPointTrajectory>, std::string>;
+
 struct TrajectoryPlannerInput
 {
   const PlannerContext & context;
   const std::vector<Constraint> & normal_constraints;    //!< certainty = DEFINITE only
   const std::vector<Constraint> & cautious_constraints;  //!< DEFINITE + POSSIBLE
+  std::optional<std::string> path_optimization_failure{};
 };
 
 struct TrajectoryPlannerDebug
 {
   std::map<std::string, Trajectory> trajectories;
   std::map<std::string, MarkerArray> markers;
+  //! Status codes of the optimizations the planner runs, by name (layout defined by the planner)
+  std::map<std::string, std::vector<std::int32_t>> solver_statuses;
 };
 
 struct PlannedTrajectory
@@ -50,12 +62,25 @@ struct PlannedTrajectory
   TurnIndicatorsCommand turn_indicators;
 };
 
+//! A section of the reference path in which a speed limit zone caused by an object holds
+struct SlowDownFactorData
+{
+  double start_distance{0.0};  //!< [m] from the ego, 0 once the ego is inside the section
+  double end_distance{0.0};    //!< [m] from the ego
+  Pose start_pose;
+  Pose end_pose;
+  double velocity_mps{0.0};  //!< [m/s] speed limit of the section
+  SafetyFactorArray safety_factors;
+  std::string detail;
+};
+
 struct PlanningFactorData
 {
   double distance;
   Pose control_point_pose;
   SafetyFactorArray safety_factors;
   std::string detail;
+  std::vector<SlowDownFactorData> slow_downs;  //!< ascending in start_distance
 };
 
 struct TrajectoryPlannerResult
@@ -82,6 +107,16 @@ public:
   }
 
   virtual std::string get_name() const = 0;
+
+  virtual PathOptimizationResult optimize_path(
+    [[maybe_unused]] const PlannerContext & context,
+    [[maybe_unused]] const std::vector<Constraint> & constraints,
+    [[maybe_unused]] TrajectoryPlannerDebug & debug)
+  {
+    return PathOptimizationResult{std::nullopt};
+  }
+
+  //! Stage 2: the trajectories along input.context.reference_path
   virtual TrajectoryPlannerResult plan_trajectories(const TrajectoryPlannerInput & input) = 0;
 
 protected:

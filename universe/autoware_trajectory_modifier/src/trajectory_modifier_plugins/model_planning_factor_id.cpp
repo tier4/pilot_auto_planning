@@ -64,11 +64,19 @@ void ModelPlanningFactorID::add_detected_factors(const TrajectoryPoints & traj_p
 ProcessingResult ModelPlanningFactorID::process(
   TrajectoryPoints & traj_points, [[maybe_unused]] TrajectoryModifierData & input)
 {
-  if (!enabled_ || traj_points.empty()) {
+  if (!enabled_ || (!params_.enable_stop && !params_.enable_slowdown) || traj_points.empty()) {
     return ProcessingResult::Unchanged;
   }
   add_detected_factors(traj_points);
   return ProcessingResult::Unchanged;
+}
+
+void ModelPlanningFactorID::publish_planning_factor()
+{
+  if (!enabled_ || (!params_.enable_stop && !params_.enable_slowdown)) {
+    return;
+  }
+  TrajectoryModifierPluginBase::publish_planning_factor();
 }
 
 }  // namespace autoware::trajectory_modifier::plugin

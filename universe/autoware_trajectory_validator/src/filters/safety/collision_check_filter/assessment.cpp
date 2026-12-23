@@ -514,8 +514,7 @@ DracEvaluation assess_drac_object_prioritized_object_earlier(
 
 DracArtifact assess_map_based(
   const trajectory::EgoTrajectoryCache & ego_trajectory_cache,
-  const trajectory::ObjectTrajectoryCache & object_trajectory_cache,
-  const autoware_vehicle_msgs::msg::TurnIndicatorsCommand & ego_turn_indicator,
+  const trajectory::ObjectTrajectoryCache & object_trajectory_cache, const bool is_road_following,
   const autoware_perception_msgs::msg::PredictedObject & object, const StopTrackers & stop_trackers,
   const DracParams & drac_params, const GlobalParams & global_params,
   const lanelet::LaneletMap & lanelet_map)
@@ -542,8 +541,7 @@ DracArtifact assess_map_based(
       continue;
     }
     const bool use_object_prioritized_assessment = [&]() {
-      if (
-        ego_turn_indicator.command != autoware_vehicle_msgs::msg::TurnIndicatorsCommand::DISABLE) {
+      if (!is_road_following) {
         return true;
       }
       if (!is_pedestrian_or_bicycle(object)) {
@@ -607,8 +605,7 @@ DracArtifact assess_map_based(
 
 DracArtifact assess(
   const trajectory::EgoTrajectoryCache & ego_trajectory_cache,
-  const trajectory::ObjectTrajectoryCache & object_trajectory_cache,
-  const autoware_vehicle_msgs::msg::TurnIndicatorsCommand & ego_turn_indicator,
+  const trajectory::ObjectTrajectoryCache & object_trajectory_cache, const bool is_road_following,
   const nav_msgs::msg::Odometry & odometry,
   const autoware_perception_msgs::msg::PredictedObjects & predicted_objects,
   const lanelet::LaneletMap & lanelet_map, StopTrackers & stop_trackers,
@@ -633,7 +630,7 @@ DracArtifact assess(
 
     if (drac_params.map_based.enable_assessment) {
       drac_artifact.merge(assess_map_based(
-        ego_trajectory_cache, object_trajectory_cache, ego_turn_indicator, predicted_object,
+        ego_trajectory_cache, object_trajectory_cache, is_road_following, predicted_object,
         stop_trackers, drac_params, global_params, lanelet_map));
     }
   }
@@ -644,11 +641,11 @@ DracArtifact assess(
 
 namespace autoware::trajectory_validator::plugin::safety::rss_deceleration
 {
-std::optional<double> compute_distance_to_collision(
+std::optional<RssCollision> compute_distance_to_collision(
   const TrajectoryData & ego_trajectory,
   const autoware_perception_msgs::msg::PredictedObject & object)
 {
-  const auto object_footprint =
+  auto object_footprint =
     geometry::to_polygon2d(object.kinematics.initial_pose_with_covariance.pose, object.shape, true);
   const auto object_envelope = boost::geometry::return_envelope<Box2d>(object_footprint);
 
@@ -661,7 +658,8 @@ std::optional<double> compute_distance_to_collision(
     const auto prev_i = (i == 0) ? 0 : (i - 1);
     const auto & ego_footprint = ego_trajectory.get_or_compute_convex(IndexRange{prev_i, i});
     if (geometry::intersects_sat(ego_footprint, object_footprint)) {
-      return ego_trajectory.getDistances().at(i);
+      return RssCollision{
+        ego_trajectory.getDistances().at(i), ego_footprint, std::move(object_footprint)};
     }
   }
 
@@ -675,18 +673,18 @@ RssDetail assess_required_acceleration(
 {
   const auto ego_long_vel = ego_twist.linear.x;
   if (ego_long_vel <= 0.0) {
-    return RssDetail{TrajectoryIdentification{object, stamp}, 0.0};
+    return RssDetail{TrajectoryIdentification{object, stamp}, 0.0, std::nullopt};
   }
 
-  const auto distance_to_collision = compute_distance_to_collision(ego_trajectory, object);
-  if (!distance_to_collision.has_value()) {
-    return RssDetail{TrajectoryIdentification{object, stamp}, 0.0};
+  auto collision = compute_distance_to_collision(ego_trajectory, object);
+  if (!collision.has_value()) {
+    return RssDetail{TrajectoryIdentification{object, stamp}, 0.0, std::nullopt};
   }
 
   const double obj_long_vel =
     std::clamp(compute_longitudinal_velocity(ego_trajectory.getPoses(), object), 0.0, 30.0);
   const double safe_distance =
-    distance_to_collision.value() - rss_params.stop_distance_margin +
+    collision->distance - rss_params.stop_distance_margin +
     obj_long_vel * obj_long_vel * 0.5 / -rss_params.object_assumed_acceleration -
     ego_long_vel * rss_params.ego_total_braking_delay;
 
@@ -694,7 +692,8 @@ RssDetail assess_required_acceleration(
                                          ? std::numeric_limits<double>::infinity()
                                          : ego_long_vel * ego_long_vel * 0.5 / safe_distance;
 
-  return RssDetail{TrajectoryIdentification{object, stamp}, -required_deceleration};
+  return RssDetail{
+    TrajectoryIdentification{object, stamp}, -required_deceleration, std::move(collision)};
 }
 
 RssArtifact assess(

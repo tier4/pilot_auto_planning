@@ -132,6 +132,22 @@ PredictedObjects::ConstSharedPtr make_objects(const UUID & named_id, const UUID 
   return objects;
 }
 
+//! One speed limit zone of 5 m/s over [28, 45] m, caused by target_id
+CompiledConstraints make_zone_compiled(std::string target_id)
+{
+  CompiledConstraints compiled;
+  auto constraint = make_constraint("obstacle_slow_down", "slow_down", std::move(target_id));
+  constraint.payload = SpeedLimitZone{};
+  compiled.raw_constraints.push_back(std::move(constraint));
+  ScalarBoundEntry bound;
+  bound.quantity = BoundedQuantity::VELOCITY;
+  bound.s0 = 28.0;
+  bound.s1 = 45.0;
+  bound.max = 5.0;
+  compiled.scalar_bounds.push_back(bound);
+  return compiled;
+}
+
 }  // namespace
 
 // Nothing to stop for: the factor is the end of the path, and it is safe
@@ -292,6 +308,70 @@ TEST(CreatePlanningFactorData, DetailUsesWhicheverSourceFieldIsSet)
   EXPECT_EQ(
     factor_of("obstacle_stop", "dynamic_obstacle").detail, "obstacle_stop: dynamic_obstacle");
   EXPECT_TRUE(factor_of("", "").detail.empty());
+}
+
+// A speed limit zone caused by an object ahead is one SLOW_DOWN section over its projected
+// interval, limited to the zone speed, explained by that object; the stop is unchanged
+TEST(CreatePlanningFactorData, ObjectZoneIsReportedAsASlowDownSection)
+{
+  const auto named_id = make_uuid(0xab);
+  const Scene scene(EGO_S, make_objects(named_id, make_uuid(0x11)));
+  const auto compiled = make_zone_compiled(autoware_utils_uuid::to_hex_string(named_id));
+
+  const auto data = create_planning_factor_data(scene.context(), compiled, HORIZON_S);
+
+  expect_safe_at_path_end(data);
+  ASSERT_EQ(data.slow_downs.size(), 1u);
+  const auto & slow_down = data.slow_downs.front();
+  EXPECT_NEAR(slow_down.start_distance, 28.0 - EGO_S, 1e-6);
+  EXPECT_NEAR(slow_down.end_distance, 45.0 - EGO_S, 1e-6);
+  expect_control_point_at(slow_down.start_pose, 28.0);
+  expect_control_point_at(slow_down.end_pose, 45.0);
+  EXPECT_DOUBLE_EQ(slow_down.velocity_mps, 5.0);
+  EXPECT_EQ(slow_down.detail, "obstacle_slow_down: slow_down");
+  EXPECT_FALSE(slow_down.safety_factors.is_safe);
+  ASSERT_EQ(slow_down.safety_factors.factors.size(), 1u);
+  const auto & factor = slow_down.safety_factors.factors.front();
+  EXPECT_EQ(factor.type, SafetyFactor::OBJECT);
+  EXPECT_EQ(factor.object_id.uuid, named_id.uuid);
+}
+
+// Only zones that name an object in the current predictions explain a slow down: a lanelet speed
+// limit and a zone of an object no longer predicted give none
+TEST(CreatePlanningFactorData, OnlyZonesOfPredictedObjectsAreSlowDowns)
+{
+  const auto named_id = make_uuid(0xab);
+  const Scene scene(EGO_S, make_objects(named_id, make_uuid(0x11)));
+  const auto slow_downs_of = [&scene](const std::string & target_id) {
+    return create_planning_factor_data(scene.context(), make_zone_compiled(target_id), HORIZON_S)
+      .slow_downs;
+  };
+
+  EXPECT_EQ(slow_downs_of(autoware_utils_uuid::to_hex_string(named_id)).size(), 1u);
+  EXPECT_TRUE(slow_downs_of("1234").empty());
+  EXPECT_TRUE(slow_downs_of(std::string(32, '0')).empty());
+}
+
+// The section starts at the ego while the ego is inside the zone, and disappears once the zone
+// end is not ahead of the ego
+TEST(CreatePlanningFactorData, SlowDownStartsAtTheEgoInsideTheZone)
+{
+  const auto named_id = make_uuid(0xab);
+  const auto objects = make_objects(named_id, make_uuid(0x11));
+  const auto slow_downs_at = [&](const double ego_s) {
+    const Scene scene(ego_s, objects);
+    const auto compiled = make_zone_compiled(autoware_utils_uuid::to_hex_string(named_id));
+    return create_planning_factor_data(scene.context(), compiled, HORIZON_S).slow_downs;
+  };
+
+  const auto inside = slow_downs_at(30.0);
+  ASSERT_EQ(inside.size(), 1u);
+  EXPECT_NEAR(inside.front().start_distance, 0.0, 1e-6);
+  EXPECT_NEAR(inside.front().end_distance, 15.0, 1e-6);
+  expect_control_point_at(inside.front().start_pose, 30.0);
+
+  EXPECT_EQ(slow_downs_at(45.0 - 1e-3).size(), 1u);
+  EXPECT_TRUE(slow_downs_at(45.0).empty());
 }
 
 }  // namespace autoware::safety_planner

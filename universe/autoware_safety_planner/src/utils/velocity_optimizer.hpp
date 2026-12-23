@@ -70,6 +70,8 @@ struct VelocityPlanningParams
   double lat_accel;     //!< [m/s^2]
   double steer_rate;    //!< [rad/s], INF when unbounded
   double wheel_base_m;  //!< [m]
+  //! [m] window the steer rate is averaged over; 0 means no averaging
+  double steer_rate_window_m{0.0};
   VelocityOptimizerParams optimizer;
 };
 

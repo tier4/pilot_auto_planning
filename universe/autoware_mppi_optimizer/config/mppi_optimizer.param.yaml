@@ -4,16 +4,15 @@
       enabled: true
       shadow_mode: false
       output_acceleration_state: false
-      output_steering_state: false
+      output_steering_state: true
       # Conditional mode is opt-in; either enabled collision condition activates MPPI.
       optimize_only_on_input_collision: false
       trigger_on_road_border_collision: true
       trigger_on_static_object_collision: true
+      trigger_on_dynamic_object_collision: false
       use_soft_margins_for_input_collision: false
       min_input_collision_activation_duration_s: 0.0
-      road_border_max_height_difference_m: 2.5
       limit_velocity_from_map: false
-      limit_velocity_from_external: false
       # Aligned debug override arrays: lanelet ID -> maximum velocity [m/s].
       limit_velocity_from_map_debug_lanelet_ids: [0]
       limit_velocity_from_map_debug_max_velocities: [0.0]
@@ -67,7 +66,8 @@
       # Independent command-change regularization for t >= 1; not physical jerk.
       accel_cmd_rate_coeff: 0.0
       steer_cmd_rate_coeff: 0.0
-      initial_steer_rate_coeff: 800000.0 # only applied in 1st step but still divided by horizon (80 steps)
+      # Applied only at the first step; an internal horizon factor cancels the rollout average.
+      initial_steer_rate_coeff: 800000.0
       # Shared deadband-quadratic cost for optional VelocityLimit bounds.
       overlimit_coeff: 10000.0
       # MPPI control-sample noise std-devs around the nominal (u_nom).
@@ -82,17 +82,26 @@
       # Crash costs
       boundary_threshold: 1.2
       lateral_boundary_soft_margin: 0.7
-      obstacle_collision_margin: 0.2
+      # Obstacle margins in the obstacle's own box axes: _lateral = sides, _longitudinal =
+      # front/back. Separate copies for static and dynamic obstacles. A negative longitudinal
+      # value means "same as lateral".
+      obstacle_collision_margin_lateral_static: 0.2
+      obstacle_collision_margin_longitudinal_static: 0.2
+      obstacle_collision_margin_lateral_dynamic: 0.2
+      obstacle_collision_margin_longitudinal_dynamic: 0.2
       road_border_collision_margin: 0.2
-      obstacle_safe_margin: 0.3
+      obstacle_safe_margin_lateral_static: 0.3
+      obstacle_safe_margin_longitudinal_static: 0.3
+      obstacle_safe_margin_lateral_dynamic: 0.3
+      obstacle_safe_margin_longitudinal_dynamic: 0.3
       use_vegetation_pointcloud: false
       vegetation_collision_margin: 0.2
       vegetation_safe_margin: 0.3
       vegetation_min_height_m: 0.2
       vegetation_height_buffer_m: 0.2
       road_border_safe_margin: 0.3
-      # Hard output validation remains the final collision gate. A 50k soft target strongly
-      # separates unsafe rollouts without compressing all normal costs against a 100k outlier.
+      # Soft barrier calibration target and per-stage kinematic-cost cap.
+      # Hard rollout eligibility and final output validation are independent of soft costs.
       crash_contact_penalty: 100000.0
 
       # Cold-start curvature uses a local quadratic fit and advances by predicted distance.
@@ -103,6 +112,7 @@
       # node. For DELAY_STEER_ACC_GEARED_FOR_DIFFUSION_PLANNER, nested v{version}.* fields
       # (vehicle-identified model); otherwise flat top-level fields.
       enable_input_delay_compensation: true
+      enable_plant_prediction_accuracy: false
       prevent_reverse_velocity: true
 
       ignore_obstacles: false
@@ -113,7 +123,6 @@
       ignore_drivable_area: true
       force_cold_start_each_step: false
       skip_if_invalid: true
-      validation_interpolation_substeps: 1  # >1 adds time-aligned intermediate validation samples
       min_optimization_length: 10.0
       # Hold the last accepted steering command when the remaining reference is very short.
       steering_hold_reference_length_threshold_m: 0.5
@@ -141,6 +150,12 @@
 
       # Expensive per-iteration sampled rollout markers.
       enable_iteration_rollout_debug: false
+      # Obstacle cost heatmap (axis-aligned, centered on the reference path) on
+      # ~/debug/mppi/obstacle_costmap (nav_msgs/OccupancyGrid).
+      enable_obstacle_costmap_debug: false
+      obstacle_costmap_time_step: 0
+      # Road-border and drivable-area heatmaps on ~/debug/mppi/{road_border,drivable_area}_costmap.
+      enable_static_costmap_debug: false
       # Optional offline debug log output.
       enable_debug_trajectory_log: true
       debug_trajectory_log_directory: ""

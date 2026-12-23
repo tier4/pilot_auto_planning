@@ -5,6 +5,15 @@
 - DRAC+PET 自車、及び他車の双方が、適切な減速を行うことにより（PETマージンを確保して）衝突を回避できるかを判定
 - RSS 自車の通過領域にいる物体が急停止した際に、衝突前に停止できるかを判定
 
+## 報告レベルの上限（`global_setting.max_risk_level`）
+
+各メトリクスの risk level は `max_risk_level` で頭打ちにしてから報告する。報告したレベルが、validator の棄却判定、ranker の safety penalty、diag のすべてに使われる。
+
+- `fatal`（デフォルト）: 上限なし。
+- `high_caution`: ランク付けだけに使う。HIGH_CAUTION は feasible なので候補は棄却されない。diag は CCF に設定された moderate / emergency に一致しないので、MRM も出ない。
+
+デバッグマーカーと PlanningFactor は、上限をかける前のレベルで作る。
+
 ## 軌跡生成
 
 物体や自身が、”どの時刻”に”どのような位置と向き”にいるかを予測し、その結果を衝突判定に用いています。
@@ -27,6 +36,7 @@
 - **0. 準備：** 評価対象となる減速度のリスト（計画速度、1.0～6.0 m/s²など）を、値の小さい（弱いブレーキ）順に用意する。
 - **1. 候補の選択：** リストから「テスト減速度」を1つ選び、全物体の軌跡に対して、安全に避けられるかのチェックを行う。
 - **2. 衝突リスクの確認：** 各物体の各予測経路に対し、「物体が等速で動いた場合」または「物体も自車と同等に減速した場合」のいずれかで十分なPETマージンが確保できるか判定する。
+
   - どちらも危険な場合はその減速度では衝突を回避できないとし、次の強い減速度候補へ進む。
   - 現状は自車を特別扱いしないアルゴリズムを組んでいるが、実験結果からここの見直しが必要なことが見えている。
 
@@ -154,6 +164,21 @@ flowchart TD
 | `error_threshold.ego_acceleration` | 経路をフィルタリングするかを判定する減速度閾値                    | -4.0 [m/s²] | J6の最大減速度 -6.0より、いくらかのマージンをとった値                                           |
 
 object_assumed_accelerationにerror_threshold.ego_accelerationよりも強い減速度を設定すると、停止位置よりも手前での衝突リスクが考慮できないことに注意
+
+### デバッグマーカー
+
+SAFE以外と判定された物体について、衝突判定に用いたポリゴンをデバッグマーカーとして出力する。
+
+| namespace                        | 内容                                                                       | 色  |
+| -------------------------------- | -------------------------------------------------------------------------- | --- |
+| `rss_collision/ego_footprint`    | 物体と最初に重なった自車経路区間のfootprint（`ego_footprint_margin` 込み） | 青  |
+| `rss_collision/object_footprint` | 衝突判定に用いた物体のfootprint（現在位置）                                | 赤  |
+
+判定内容のテキスト（namespace `collision_check_error`、DRACと共通）は、1周期の全候補軌道の分を`----`で区切って1つのマーカーにまとめ、自車位置に表示する。同一内容の候補軌道は1回だけ表示する。判定の詳細はこのテキストマーカーにのみ出力し、ログには出力しない。rosbagでは`~/debug/validator/markers/collision_check_filter`の`markers[:]{ns=="collision_check_error"}.text`で確認できる。
+
+### PlanningFactor
+
+DANGER以上と判定された物体ごとに、detail `RSS`のPlanningFactor（behavior STOP、制御点は自車位置）を出力する（DRACはdetail `DRAC`）。safety factorの位置は物体footprintの中心とし、RSSは衝突時刻を計算しないためTTCはNaNとする。
 
 ### 疑似コード
 

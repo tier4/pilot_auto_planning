@@ -67,6 +67,12 @@
           "exclusiveMinimum": 0,
           "description": "Timeout for traffic light group messages (seconds)"
         },
+        "route_type": {
+          "type": "string",
+          "default": "ego_start",
+          "enum": ["ego_start", "segment_start"],
+          "description": "Start of route_waypoints: the ego projection on the route (ego_start) or the start of the ego's route segment (segment_start). Must match the model."
+        },
         "build_only": {
           "type": "boolean",
           "default": false,
@@ -229,6 +235,18 @@
               "default": 50,
               "minimum": 1,
               "description": "Maximum SQP iterations per solve"
+            },
+            "max_qp_iterations": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1,
+              "description": "Maximum QP solver (HPIPM) iterations per SQP iteration. Reaching it does not fail the solve by itself (SQP continues with the inexact QP step), but a too-low value keeps SQP from converging"
+            },
+            "max_solve_time_ms": {
+              "type": "number",
+              "default": 150.0,
+              "minimum": 0.0,
+              "description": "Wall-time budget per solve [ms]; 0 disables it. The solver stops before an SQP iteration predicted to exceed the budget and the cycle counts as a failed solve (acados status 7, ACADOS_TIMEOUT)"
             },
             "temporal_consistency": {
               "type": "object",
@@ -419,6 +437,7 @@
         "model",
         "planning_frequency_hz",
         "traffic_light_group_msg_timeout_seconds",
+        "route_type",
         "batch_size",
         "noise_scale",
         "planning_factor",

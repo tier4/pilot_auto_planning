@@ -10,6 +10,9 @@
 #include <mppi/cost_functions/cost.cuh>
 #include <mppi/cost_functions/dubins/distance_map_texture.cuh>
 #include <mppi/cost_functions/dubins/first_order_dubins_bicycle_kinematic_limits.cuh>
+#include <mppi/cost_functions/obstacle_margin_profile.cuh>
+#include <mppi/cost_functions/path_tracking_geometry.cuh>
+#include <mppi/cost_functions/sat.cuh>
 #include <mppi/dynamics/dubins/first_order_dubins_bicycle.cuh>
 #include <mppi/utils/pinned_host_buffer.cuh>
 
@@ -86,11 +89,24 @@ struct FirstOrderDubinsBicycleCostParams : public CostParams<2>
   float ego_length = 0.55F * 1.5F;
   float ego_width = 0.28F * 1.5F;
   float ego_axle_to_box_center = 0.2F;
-  /** Added to ego half-length/width in OBB collision test (~standoff to obstacle surfaces). */
-  float obstacle_collision_margin = 0.2F;
+  /**
+   * Obstacle collision margin (~standoff to obstacle surfaces) on the obstacle's sides, i.e. its
+   * lateral direction. Separate copies for static and dynamic obstacles. The longitudinal
+   * counterpart (front/back of the obstacle) is below.
+   */
+  float obstacle_collision_margin_lateral_static = 0.2F;
+  float obstacle_collision_margin_lateral_dynamic = 0.2F;
+  /** Longitudinal obstacle collision margin; negative means "same as the lateral margin". */
+  float obstacle_collision_margin_longitudinal_static = -1.0F;
+  float obstacle_collision_margin_longitudinal_dynamic = -1.0F;
   /** Added to the ego footprint when testing collision with road-border segments. */
   float road_border_collision_margin = 0.2F;
-  float obstacle_safe_margin = 0.5F;
+  /** Soft-barrier width beyond the collision margin on the obstacle's sides (lateral). */
+  float obstacle_safe_margin_lateral_static = 0.5F;
+  float obstacle_safe_margin_lateral_dynamic = 0.5F;
+  /** Longitudinal soft-barrier width; negative means "same as the lateral margin". */
+  float obstacle_safe_margin_longitudinal_static = -1.0F;
+  float obstacle_safe_margin_longitudinal_dynamic = -1.0F;
   float obstacle_barrier_weight = 0.0F;
   float vegetation_collision_margin = 0.2F;
   float vegetation_safe_margin = 0.4F;
@@ -100,6 +116,48 @@ struct FirstOrderDubinsBicycleCostParams : public CostParams<2>
   float drivable_area_safe_margin = 0.0F;
   float drivable_area_barrier_weight = 2000.0F;
   float crash_contact_penalty = 100000.0F;
+
+  /**
+   * Resolved static/dynamic margin shells. Rebuilt by refreshObstacleMarginProfiles() when the
+   * raw margin fields change; hot paths only read these. Defaults match the raw fields above.
+   */
+  mppi::cost::detail::ObstacleMarginProfile obstacle_margin_profile_static =
+    mppi::cost::detail::makeObstacleMarginProfile(0.2F, -1.0F, 0.5F, -1.0F);
+  mppi::cost::detail::ObstacleMarginProfile obstacle_margin_profile_dynamic =
+    mppi::cost::detail::makeObstacleMarginProfile(0.2F, -1.0F, 0.5F, -1.0F);
+
+  /** Rebuild the cached static/dynamic profiles from the raw margin fields. */
+  __host__ void refreshObstacleMarginProfiles()
+  {
+    obstacle_margin_profile_static = mppi::cost::detail::makeObstacleMarginProfile(
+      obstacle_collision_margin_lateral_static, obstacle_collision_margin_longitudinal_static,
+      obstacle_safe_margin_lateral_static, obstacle_safe_margin_longitudinal_static);
+    obstacle_margin_profile_dynamic = mppi::cost::detail::makeObstacleMarginProfile(
+      obstacle_collision_margin_lateral_dynamic, obstacle_collision_margin_longitudinal_dynamic,
+      obstacle_safe_margin_lateral_dynamic, obstacle_safe_margin_longitudinal_dynamic);
+  }
+
+  /** Cached lateral/longitudinal obstacle zones for a static or dynamic obstacle. */
+  __host__ __device__ const mppi::cost::detail::ObstacleMarginProfile & obstacleMarginProfile(
+    const bool is_static) const
+  {
+    return is_static ? obstacle_margin_profile_static : obstacle_margin_profile_dynamic;
+  }
+  // Shared mask bounds must cover either class. Exact checks use the individual profiles.
+  __host__ __device__ mppi::cost::detail::ObstacleMarginProfile obstacleMaskMargins() const
+  {
+    auto bounds = obstacleMarginProfile(true);
+    const auto & other = obstacleMarginProfile(false);
+    bounds.collision_lon = fmaxf(bounds.collision_lon, other.collision_lon);
+    bounds.collision_lat = fmaxf(bounds.collision_lat, other.collision_lat);
+    bounds.safe_lon = fmaxf(bounds.safe_lon, other.safe_lon);
+    bounds.safe_lat = fmaxf(bounds.safe_lat, other.safe_lat);
+    bounds.collision_ego_margin = fmaxf(bounds.collision_ego_margin, other.collision_ego_margin);
+    bounds.collision_extra_length =
+      fmaxf(bounds.collision_extra_length, other.collision_extra_length);
+    bounds.collision_extra_width = fmaxf(bounds.collision_extra_width, other.collision_extra_width);
+    return bounds;
+  }
 };
 
 template <int NUM_TIMESTEPS>
@@ -112,6 +170,13 @@ struct alignas(16) FirstOrderDubinsRuntimeData
 
   float ref_x_[NUM_TIMESTEPS] = {};
   float ref_y_[NUM_TIMESTEPS] = {};
+  /** Local-frame endpoint differences and conservative projection group bounds. */
+  mppi::cost::detail::PolylineSegmentDelta ref_segment_delta_[NUM_TIMESTEPS] = {};
+  mppi::cost::detail::PolylineGroupBounds ref_group_bounds_
+    [(NUM_TIMESTEPS + mppi::cost::detail::kPolylineGroupSize - 1) /
+     mppi::cost::detail::kPolylineGroupSize] = {};
+  bool ref_group_bounds_valid_ = false;
+  bool projection_pruning_enabled_ = true;
   /** Cumulative reference chord length [m], allowing O(1) projected path-length lookup. */
   float ref_s_[NUM_TIMESTEPS] = {};
   float ref_v_[NUM_TIMESTEPS] = {};
@@ -125,6 +190,13 @@ struct alignas(16) FirstOrderDubinsRuntimeData
   int num_lateral_corridor_points_ = 0;
   float lateral_corridor_x_[kMaxLateralCorridorPoints] = {};
   float lateral_corridor_y_[kMaxLateralCorridorPoints] = {};
+  mppi::cost::detail::PolylineGroupBounds
+    lateral_corridor_group_bounds_[mppi::cost::detail::polylineGroupCount(
+      kMaxLateralCorridorPoints)] = {};
+  bool lateral_corridor_group_bounds_valid_ = false;
+  /** Local-frame endpoint differences for exhaustive corridor projection. */
+  mppi::cost::detail::PolylineSegmentDelta
+    lateral_corridor_segment_delta_[kMaxLateralCorridorPoints - 1] = {};
   /** Cumulative chord length [m] along lateral_corridor_* (s[0]=0); valid when count >= 1. */
   float lateral_corridor_s_[kMaxLateralCorridorPoints] = {};
   /** Reference longitudinal velocity [m/s] at each corridor vertex. */
@@ -142,6 +214,8 @@ struct alignas(16) FirstOrderDubinsRuntimeData
   float obs_x_[kMaxObstacles][NUM_TIMESTEPS] = {};
   float obs_y_[kMaxObstacles][NUM_TIMESTEPS] = {};
   float obs_yaw_[kMaxObstacles][NUM_TIMESTEPS] = {};
+  /** True obstacle half extents (no margin growth). Soft and collision margins are applied at use.
+   */
   float obs_half_length_[kMaxObstacles] = {};
   float obs_half_width_[kMaxObstacles] = {};
   /** True when the obstacle pose is invariant across the supplied horizon. */
@@ -161,6 +235,10 @@ struct alignas(16) FirstOrderDubinsRuntimeData
   float road_border_y0_[kMaxRoadBorderSegments] = {};
   float road_border_x1_[kMaxRoadBorderSegments] = {};
   float road_border_y1_[kMaxRoadBorderSegments] = {};
+  /** Per-8-segment AABBs for the exact road-border SAT broad phase
+   * (setRoadBorderBroadphaseEnabled). */
+  SegmentGroupBounds road_border_groups_[kMaxRoadBorderSegments / kSegmentGroupSize] = {};
+  int road_border_broadphase_ = 0;
   static constexpr int kMaxPreferredLaneCenterSegments =
     autoware::mppi_optimizer::kMaxPreferredLaneCenterSegments;
   int num_preferred_lane_center_segments_ = 0;
@@ -208,8 +286,11 @@ public:
   mppi::memory::PinnedHostBuffer<RuntimeData> runtime_data_{};
   /** Value-initialized CPU storage before GPU setup; copied into the device-side cost object. */
   RuntimeData runtime_data_device_{};
+  /** Device-generated exact collision axes. Outside RuntimeData to avoid per-cycle uploads.
+   * Host validation continues to evaluate std::cos/std::sin directly from the stored yaw. */
+  float obstacle_cos_device_[kMaxObstacles][NUM_TIMESTEPS] = {};
+  float obstacle_sin_device_[kMaxObstacles][NUM_TIMESTEPS] = {};
   DistanceMapTextureState texture_state_{};
-  bool distance_map_texture_debug_enabled_{false};
 
   __host__ __device__ __forceinline__ RuntimeData & runtimeData()
   {
@@ -256,6 +337,14 @@ public:
   using PARENT_CLASS = Cost<CLASS_T, PARAMS_T, DYN_PARAMS_T>;
   using output_array = typename PARENT_CLASS::output_array;
   using control_array = typename PARENT_CLASS::control_array;
+
+  /** Refresh cached margin profiles, then upload params (including the cache) to the device. */
+  void setParams(const PARAMS_T & params)
+  {
+    PARAMS_T refreshed = params;
+    refreshed.refreshObstacleMarginProfiles();
+    PARENT_CLASS::setParams(refreshed);
+  }
 
   __host__ FirstOrderDubinsBicycleCostImpl(cudaStream_t stream = 0);
 
@@ -316,6 +405,40 @@ public:
   /** Exact-only mode for validation and backend benchmarks. */
   void setPreferredLaneCenterTextureEnabled(bool enabled);
 
+  /** Exact broad phase of the soft obstacle cost: per-cell masks of the obstacles that can reach
+   * a cell (buildObstacleMaskKernel). Outputs are bitwise identical with and without it; on by
+   * default. */
+  void setObstacleMaskEnabled(bool on) { obstacle_mask_enabled_ = on; }
+  bool obstacle_mask_enabled_ = true;
+  /** Exact candidate-segment ranges for the path projection (generateNearestSegmentMapKernel).
+   * Outputs are bitwise identical with and without them; on by default. Enabling takes effect at
+   * the next nearest-segment rebuild; disabling drops the current ranges at once. */
+  void setProjectionRangeEnabled(bool on)
+  {
+    projection_range_enabled_ = on;
+    if (!on && texture_state_.nearest_segment_range_points_ != 0) {
+      texture_state_.nearest_segment_range_points_ = 0;
+      if (this->GPUMemStatus_) distanceMapStateToDevice();
+    }
+  }
+  bool projection_range_enabled_ = true;
+  /** Exact broad phase of the road-border SAT over groups of 8 segments (bitwise identical); on
+   * by default. Takes effect at the next road-border update. */
+  void setRoadBorderBroadphaseEnabled(bool on) { road_border_broadphase_enabled_ = on; }
+  bool road_border_broadphase_enabled_ = true;
+  /** Split obstacle distance map: obstacles active at every step with a bitwise-identical pose
+   * are evaluated once per texel instead of once per step slice (bitwise identical); on by
+   * default. */
+  void setSplitObstacleMapEnabled(bool on) { split_obstacle_map_enabled_ = on; }
+  bool split_obstacle_map_enabled_ = true;
+
+  /** Diagnostic baseline switch; no ROS parameter. Call with exclusive access. */
+  void setProjectionPruningEnabled(bool enabled)
+  {
+    runtimeData().projection_pruning_enabled_ = enabled;
+    dataToDevice();
+  }
+
   /** Limit moving-object costs and validation to horizon_s; zero uses the full horizon. */
   void setDynamicObstacleHorizon(float horizon_s, float dt);
 
@@ -334,6 +457,9 @@ public:
 
   void clearObstacles();
 
+  /** Host diagnostic: successful cache-build launches over this object's lifetime. */
+  std::uint64_t obstacleAxesBuildCount() const { return obstacle_axes_build_count_; }
+
   /** Local-frame vegetation points; rebuilt into the third static distance-map channel. */
   void setVegetationPoints(const std::vector<autoware::mppi_optimizer::VegetationPoint> & points);
 
@@ -349,11 +475,48 @@ public:
 
   void clearDrivableArea();
 
-  /** Enable or disable the CUDA-OpenGL distance-map debug window. */
-  __host__ void setDistanceMapTextureDebugEnabled(bool enable);
+  /**
+   * Queue an asynchronous copy of one obstacle texture slice into pinned host memory. The copy is
+   * ordered on the rollout stream, so call it after commitDataUpdate() and before
+   * computeControl(); the controller's own synchronization then completes it. The copy is
+   * skipped while the texture has not been rebuilt since the last copy of the same slice.
+   * @return false when no valid obstacle texture is available.
+   */
+  __host__ bool enqueueObstacleCostmap(int time_step);
 
-  /** Refresh the debug window after all distance maps for the current control cycle are ready. */
-  __host__ void renderDistanceMapTextureDebug();
+  /**
+   * Hand out the slice queued by enqueueObstacleCostmap() (once). Coordinates are in the cost's
+   * local frame; frame_id, stamp and ego pose are left to the caller.
+   */
+  __host__ bool collectObstacleCostmap(
+    autoware::mppi_optimizer::FirstOrderDubinsMppiCostmapSnapshot & out);
+
+  /**
+   * Queue an asynchronous copy of the static (road-border / drivable-area) distance texture into
+   * pinned host memory, with the same ordering and synchronization contract as
+   * enqueueObstacleCostmap(). The copy is skipped while the texture has not been rebuilt since
+   * the last copy.
+   * @return false when no static texture is available.
+   */
+  __host__ bool enqueueStaticCostmaps();
+
+  /**
+   * Hand out the layers queued by enqueueStaticCostmaps() (once). Coordinates are in the cost's
+   * local frame; frame_id, stamp and ego pose are left to the caller. A layer whose texture channel
+   * is not valid (or has no geometry) is returned `empty`.
+   */
+  __host__ bool collectStaticCostmaps(
+    autoware::mppi_optimizer::FirstOrderDubinsMppiCostmapSnapshot & road_border,
+    autoware::mppi_optimizer::FirstOrderDubinsMppiCostmapSnapshot & drivable_area);
+
+  /** Number of device-to-host static texture copies issued so far. */
+  [[nodiscard]] std::uint64_t staticCostmapCopyCount() const { return static_costmap_copy_count_; }
+
+  /** Number of device-to-host slice copies issued so far. */
+  [[nodiscard]] std::uint64_t obstacleCostmapCopyCount() const
+  {
+    return obstacle_costmap_copy_count_;
+  }
 
   /** Euclidean position error squared: ||p - ref[t]||^2. */
   __host__ __device__ float computeTrackValue(
@@ -374,7 +537,8 @@ public:
    * Also stores path length along the corridor chord-length array and remaining distance
    * to the polyline end (used by remaining_distance_coeff).
    * On device, a texture fetch or per-sample theta_c hint supplies an optional first candidate.
-   * Both host and device scan every segment and select the lowest index on equal distances.
+   * Host scans every segment; device skips only groups proven farther than the best candidate.
+   * Both select the lowest index on equal computed distances.
    */
   struct LateralPathMetrics
   {
@@ -426,6 +590,14 @@ public:
    */
   __host__ __device__ float distanceToClosestObstacle(
     float x, float y, float yaw, int timestep, int * closest_obstacle = nullptr) const;
+
+  /**
+   * Anisotropic soft-obstacle violation in [0, 1] for the ego spine circles: 1 at/inside the
+   * collision-inflated box, 0 at/outside each axis's safe margin. The max over circles and
+   * obstacles is returned.
+   */
+  __host__ __device__ float softViolationToClosestObstacle(
+    float x, float y, float yaw, int timestep) const;
 
   /** Exact inflated-footprint collision; optionally returns the first intersecting segment. */
   __host__ __device__ bool egoIntersectsRoadBorder(
@@ -499,6 +671,7 @@ private:
 
   __host__ void dataToDevice();
   __host__ void uploadDataToDevice();
+  __host__ void refreshObstacleAxes();
   __host__ bool updateDistanceMapGrid(
     DistanceMapTextureGrid & grid, int width, int height, float resolution);
   __host__ bool updateNearestSegmentMapGrid();
@@ -521,11 +694,15 @@ private:
   __host__ void distanceMapStateToDevice();
   __host__ void uploadVegetationCollisionPoints();
   __host__ void releaseDistanceMapResources();
+  __host__ void ensureObstacleCostmapResources();
+  __host__ void ensureStaticCostmapResources();
 
   bool preferred_lane_center_geometry_dirty_ = false;
   bool preferred_lane_center_texture_enabled_ = true;
   bool data_update_active_ = false;
   bool runtime_data_dirty_ = false;
+  bool obstacle_axes_dirty_ = true;
+  std::uint64_t obstacle_axes_build_count_ = 0;
   bool distance_map_refresh_pending_ = false;
   bool obstacle_geometry_dirty_ = false;
   bool road_border_geometry_dirty_ = false;
@@ -540,6 +717,30 @@ private:
   cudaEvent_t vegetation_collision_upload_done_ = nullptr;
   bool nearest_segment_refresh_pending_ = false;
   bool nearest_segment_geometry_dirty_ = false;
+
+  mppi::memory::PinnedHostBuffer<float> obstacle_costmap_host_{};
+  cudaEvent_t obstacle_costmap_done_ = nullptr;
+  bool obstacle_costmap_pending_ = false;
+  bool obstacle_costmap_empty_ = true;
+  int obstacle_costmap_time_step_ = 0;
+  DistanceMapTextureGrid obstacle_costmap_grid_{};
+  /** The pinned buffer holds slice obstacle_costmap_cached_step_ of that texture build. */
+  bool obstacle_costmap_cached_ = false;
+  std::uint64_t obstacle_costmap_cached_build_ = 0;
+  int obstacle_costmap_cached_step_ = 0;
+  std::uint64_t obstacle_costmap_copy_count_ = 0;
+  /** Interleaved (road border, drivable area) distances of the static texture build below. */
+  mppi::memory::PinnedHostBuffer<float> static_costmap_host_{};
+  cudaEvent_t static_costmap_done_ = nullptr;
+  bool static_costmap_pending_ = false;
+  DistanceMapTextureGrid static_costmap_grid_{};
+  bool static_costmap_road_border_valid_ = false;
+  bool static_costmap_drivable_area_valid_ = false;
+  bool static_costmap_cached_ = false;
+  std::uint64_t static_costmap_cached_build_ = 0;
+  std::uint64_t static_costmap_copy_count_ = 0;
+  std::uint64_t static_texture_build_count_ = 0;
+  std::uint64_t obstacle_texture_build_count_ = 0;
 };
 
 template <int NUM_TIMESTEPS>

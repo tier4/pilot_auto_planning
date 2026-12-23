@@ -209,7 +209,11 @@ public:
   /** Host state-aware control filtering with prevent_reverse_velocity. */
   void enforceConstraints(Eigen::Ref<state_array> state, Eigen::Ref<control_array> control);
 
-  /** Device state-aware control filtering. */
+  /**
+   * Device state-aware control filtering on Y worker zero after a block barrier for parent clamps.
+   * All block threads must call with published state/controls, including padded rollout workers;
+   * synchronize again before consuming the result.
+   */
   __device__ void enforceConstraints(float * state, float * control);
 
   void stateToOutput(const Eigen::Ref<const state_array> & state, Eigen::Ref<output_array> output);

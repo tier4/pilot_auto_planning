@@ -17,6 +17,9 @@
 #include <autoware/motion_utils/distance/distance.hpp>
 #include <autoware/traffic_light_utils/traffic_light_utils.hpp>
 
+#include <autoware_internal_planning_msgs/msg/control_point.hpp>
+#include <autoware_internal_planning_msgs/msg/planning_factor.hpp>
+
 #include <algorithm>
 #include <limits>
 #include <memory>
@@ -202,12 +205,21 @@ TrafficLightFilter::result_t TrafficLightFilter::is_feasible(
     return risk_level;
   };
 
+  // value reported when the traj doesn't cross the stop line and risk level is SAFE.
+  constexpr double no_cross_metric_value = 100.0;
+  auto metric_value = [&](const bool is_crossing, const double arc_length_to_stop_line) {
+    if (!is_crossing) return no_cross_metric_value;
+    const auto ego_front_to_stop_line =
+      arc_length_to_stop_line - vehicle_info_ptr_->max_longitudinal_offset_m;
+    return ego_front_to_stop_line - stopping_distance_.minimum.value_or(0.0);
+  };
+
   metrics.push_back(
     autoware_internal_planning_msgs::build<MetricReport>()
       .validator_name(get_name())
       .validator_category(category())
       .metric_name("check_crossing_red_light")
-      .metric_value(0.0)
+      .metric_value(metric_value(is_crossing_red, red_arc_length_to_stop_line))
       .risk(make_risk(is_crossing_red, red_arc_length_to_stop_line)));
 
   metrics.push_back(
@@ -215,10 +227,33 @@ TrafficLightFilter::result_t TrafficLightFilter::is_feasible(
       .validator_name(get_name())
       .validator_category(category())
       .metric_name("check_crossing_amber_light")
-      .metric_value(0.0)
+      .metric_value(metric_value(is_crossing_amber, amber_arc_length_to_stop_line))
       .risk(make_risk(is_crossing_amber, amber_arc_length_to_stop_line)));
 
-  return ValidationResult{std::move(metrics)};
+  auto planning_factors = [&]() {
+    autoware_internal_planning_msgs::msg::PlanningFactorArray planning_factors;
+    if (!is_crossing_red && !is_crossing_amber) return planning_factors;
+
+    auto control_point =
+      autoware_internal_planning_msgs::build<autoware_internal_planning_msgs::msg::ControlPoint>()
+        .pose(context.odometry->pose.pose)
+        .velocity(0.0)
+        .shift_length(0.0)
+        .distance(0.0);
+    const auto detail = is_crossing_red ? "red_light_violation" : "amber_light_violation";
+    auto planning_factor =
+      autoware_internal_planning_msgs::build<autoware_internal_planning_msgs::msg::PlanningFactor>()
+        .module("traffic_light_filter")
+        .is_driving_forward(true)
+        .control_points({control_point})
+        .behavior(autoware_internal_planning_msgs::msg::PlanningFactor::STOP)
+        .detail(detail)
+        .safety_factors(autoware_internal_planning_msgs::msg::SafetyFactorArray{});
+    planning_factors.factors.push_back(planning_factor);
+    return planning_factors;
+  }();
+
+  return ValidationResult{std::move(metrics), std::move(planning_factors)};
 }
 
 RiskLevel::_level_type TrafficLightFilter::get_risk_level(

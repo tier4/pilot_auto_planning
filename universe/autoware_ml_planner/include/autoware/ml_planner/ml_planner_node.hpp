@@ -18,6 +18,8 @@
 #include "autoware/ml_planner/ml_planner_core.hpp"
 #include "autoware/ml_planner/utils/planning_factor_utils.hpp"
 
+#include <autoware/agnocast_wrapper/node.hpp>
+#include <autoware/agnocast_wrapper/polling_subscriber.hpp>
 #include <autoware/lanelet2_utils/conversion.hpp>
 #include <autoware/planning_factor_interface/planning_factor_interface.hpp>
 #include <autoware/vehicle_info_utils/vehicle_info.hpp>
@@ -60,7 +62,10 @@ using autoware_vehicle_msgs::msg::TurnIndicatorsCommand;
 using HADMapBin = autoware_map_msgs::msg::LaneletMapBin;
 using autoware::vehicle_info_utils::VehicleInfo;
 using autoware_internal_planning_msgs::msg::PlanningFactor;
-using autoware_utils_diagnostics::DiagnosticsInterface;
+using DiagnosticsInterface =
+  autoware_utils_diagnostics::BasicDiagnosticsInterface<autoware::agnocast_wrapper::Node>;
+using PlanningFactorInterface =
+  autoware::planning_factor_interface::PlanningFactorInterfaceT<autoware::agnocast_wrapper::Node>;
 using geometry_msgs::msg::Pose;
 using rcl_interfaces::msg::SetParametersResult;
 using unique_identifier_msgs::msg::UUID;
@@ -116,7 +121,7 @@ struct MLPlannerPlanningFactorParams
  * - generator_uuid_: Unique identifier for the planner instance.
  * - vehicle_info_: Vehicle-specific parameters.
  */
-class MLPlanner : public rclcpp::Node
+class MLPlanner : public autoware::agnocast_wrapper::Node
 {
 public:
   explicit MLPlanner(const rclcpp::NodeOptions & options);
@@ -143,7 +148,7 @@ private:
    * @brief Callback for receiving and processing map data.
    * @param map_msg The received map message.
    */
-  void on_map(const HADMapBin::ConstSharedPtr map_msg);
+  void on_map(const AUTOWARE_MESSAGE_CONST_SHARED_PTR(HADMapBin) & map_msg);
 
   /**
    * @brief Publish visualization markers for debugging.
@@ -183,43 +188,40 @@ private:
     const std_srvs::srv::SetBool::Request::SharedPtr request,
     const std_srvs::srv::SetBool::Response::SharedPtr response);
 
-  // Core logic instance
-  std::unique_ptr<MLPlannerCore> core_;
-
   // Node parameters
-  OnSetParametersCallbackHandle::SharedPtr set_param_res_;
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr set_param_res_;
   MLPlannerParams params_;
   MLPlannerDebugParams debug_params_;
 
   // Node elements
-  rclcpp::TimerBase::SharedPtr timer_;
-  rclcpp::Publisher<autoware_utils::ProcessingTimeDetail>::SharedPtr
-    debug_processing_time_detail_pub_;
-  rclcpp::Publisher<autoware_internal_debug_msgs::msg::Float64Stamped>::SharedPtr
-    debug_processing_time_pub_;
-  rclcpp::Publisher<Trajectory>::SharedPtr pub_trajectory_{nullptr};
-  rclcpp::Publisher<CandidateTrajectories>::SharedPtr pub_trajectories_{nullptr};
-  rclcpp::Publisher<PredictedObjects>::SharedPtr pub_objects_{nullptr};
-  rclcpp::Publisher<MarkerArray>::SharedPtr pub_lane_marker_{nullptr};
-  rclcpp::Publisher<MarkerArray>::SharedPtr pub_linestring_marker_{nullptr};
-  rclcpp::Publisher<MarkerArray>::SharedPtr pub_route_marker_{nullptr};
-  rclcpp::Publisher<TurnIndicatorsCommand>::SharedPtr pub_turn_indicators_{nullptr};
-  rclcpp::Publisher<autoware_perception_msgs::msg::TrafficLightGroup>::SharedPtr
-    pub_traffic_signal_{nullptr};
-  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr pub_inference_time_{nullptr};
+  AUTOWARE_TIMER_PTR timer_;
+  AUTOWARE_PUBLISHER_PTR(autoware_utils::ProcessingTimeDetail)
+  debug_processing_time_detail_pub_;
+  AUTOWARE_PUBLISHER_PTR(autoware_internal_debug_msgs::msg::Float64Stamped)
+  debug_processing_time_pub_;
+  AUTOWARE_PUBLISHER_PTR(Trajectory) pub_trajectory_ { nullptr };
+  AUTOWARE_PUBLISHER_PTR(CandidateTrajectories) pub_trajectories_ { nullptr };
+  AUTOWARE_PUBLISHER_PTR(PredictedObjects) pub_objects_ { nullptr };
+  AUTOWARE_PUBLISHER_PTR(MarkerArray) pub_lane_marker_ { nullptr };
+  AUTOWARE_PUBLISHER_PTR(MarkerArray) pub_linestring_marker_ { nullptr };
+  AUTOWARE_PUBLISHER_PTR(MarkerArray) pub_route_marker_ { nullptr };
+  AUTOWARE_PUBLISHER_PTR(TurnIndicatorsCommand) pub_turn_indicators_ { nullptr };
+  AUTOWARE_PUBLISHER_PTR(autoware_perception_msgs::msg::TrafficLightGroup)
+  pub_traffic_signal_{nullptr};
+  AUTOWARE_PUBLISHER_PTR(std_msgs::msg::Float64) pub_inference_time_ { nullptr };
   // Trajectory optimization debug topics (published when the optimizer runs)
-  rclcpp::Publisher<Trajectory>::SharedPtr pub_raw_trajectory_{nullptr};
-  rclcpp::Publisher<std_msgs::msg::Int32>::SharedPtr pub_optimization_status_{nullptr};
-  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr pub_optimization_time_{nullptr};
+  AUTOWARE_PUBLISHER_PTR(Trajectory) pub_raw_trajectory_ { nullptr };
+  AUTOWARE_PUBLISHER_PTR(std_msgs::msg::Int32) pub_optimization_status_ { nullptr };
+  AUTOWARE_PUBLISHER_PTR(std_msgs::msg::Float64) pub_optimization_time_ { nullptr };
   // Road border avoidance debug topics (published when the avoidance runs)
-  rclcpp::Publisher<Trajectory>::SharedPtr pub_avoidance_trajectory_{nullptr};
-  rclcpp::Publisher<std_msgs::msg::Int32>::SharedPtr pub_avoidance_shifted_count_{nullptr};
+  AUTOWARE_PUBLISHER_PTR(Trajectory) pub_avoidance_trajectory_ { nullptr };
+  AUTOWARE_PUBLISHER_PTR(std_msgs::msg::Int32) pub_avoidance_shifted_count_ { nullptr };
   // Stop point fixing debug topic (published when the fixing is enabled)
-  rclcpp::Publisher<Trajectory>::SharedPtr pub_pre_stop_fixing_trajectory_{nullptr};
+  AUTOWARE_PUBLISHER_PTR(Trajectory) pub_pre_stop_fixing_trajectory_ { nullptr };
 
   // Start service: while enabled, ego velocity in the model input is overwritten (1 m/s).
   // Cleared automatically once the measured ego velocity reaches that value.
-  rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr srv_start_{nullptr};
+  AUTOWARE_SERVICE_PTR(std_srvs::srv::SetBool) srv_start_ { nullptr };
   bool start_velocity_override_enabled_{false};
 
   // Rewrite tracked objects whose class the model does not support into PEDESTRIAN, at the node
@@ -229,37 +231,54 @@ private:
   mutable std::shared_ptr<autoware_utils::TimeKeeper> time_keeper_{nullptr};
 
   template <typename MessageT>
-  using BufferingPollingSubscriber =
-    autoware_utils::InterProcessPollingSubscriber<MessageT, autoware_utils::polling_policy::All>;
+  using BufferingPollingSubscriber = autoware::agnocast_wrapper::polling::PollingSubscriber<
+    MessageT, autoware_utils::polling_policy::All>;
 
   template <typename MessageT>
-  using NewestPollingSubscriber =
-    autoware_utils::InterProcessPollingSubscriber<MessageT, autoware_utils::polling_policy::Newest>;
+  using NewestPollingSubscriber = autoware::agnocast_wrapper::polling::PollingSubscriber<
+    MessageT, autoware_utils::polling_policy::Newest>;
 
-  BufferingPollingSubscriber<Odometry> sub_current_odometry_{this, "~/input/odometry"};
-  BufferingPollingSubscriber<TrackedObjects> sub_tracked_objects_{this, "~/input/tracked_objects"};
-  BufferingPollingSubscriber<autoware_perception_msgs::msg::TrafficLightGroupArray>
-    sub_traffic_signals_{this, "~/input/traffic_signals", rclcpp::QoS{10}};
-  BufferingPollingSubscriber<TurnIndicatorsReport> sub_turn_indicators_{
-    this, "~/input/turn_indicators"};
-  BufferingPollingSubscriber<SteeringReport> sub_steering_{this, "~/input/steering_status"};
-  NewestPollingSubscriber<geometry_msgs::msg::AccelWithCovarianceStamped> sub_acceleration_{
-    this, "~/input/acceleration"};
-  NewestPollingSubscriber<LaneletRoute> route_subscriber_{
-    this, "~/input/route", rclcpp::QoS{1}.transient_local()};
-  NewestPollingSubscriber<LaneletMapBin> vector_map_subscriber_{
-    this, "~/input/vector_map", rclcpp::QoS{1}.transient_local()};
-  rclcpp::Subscription<HADMapBin>::SharedPtr sub_map_;
+  BufferingPollingSubscriber<Odometry>::SharedPtr sub_current_odometry_ =
+    autoware::agnocast_wrapper::polling::create_polling_subscriber<
+      Odometry, autoware_utils::polling_policy::All>(this, "~/input/odometry");
+  BufferingPollingSubscriber<TrackedObjects>::SharedPtr sub_tracked_objects_ =
+    autoware::agnocast_wrapper::polling::create_polling_subscriber<
+      TrackedObjects, autoware_utils::polling_policy::All>(this, "~/input/tracked_objects");
+  BufferingPollingSubscriber<autoware_perception_msgs::msg::TrafficLightGroupArray>::SharedPtr
+    sub_traffic_signals_ = autoware::agnocast_wrapper::polling::create_polling_subscriber<
+      autoware_perception_msgs::msg::TrafficLightGroupArray, autoware_utils::polling_policy::All>(
+      this, "~/input/traffic_signals", rclcpp::QoS{10});
+  BufferingPollingSubscriber<TurnIndicatorsReport>::SharedPtr sub_turn_indicators_ =
+    autoware::agnocast_wrapper::polling::create_polling_subscriber<
+      TurnIndicatorsReport, autoware_utils::polling_policy::All>(this, "~/input/turn_indicators");
+  BufferingPollingSubscriber<SteeringReport>::SharedPtr sub_steering_ =
+    autoware::agnocast_wrapper::polling::create_polling_subscriber<
+      SteeringReport, autoware_utils::polling_policy::All>(this, "~/input/steering_status");
+  NewestPollingSubscriber<geometry_msgs::msg::AccelWithCovarianceStamped>::SharedPtr
+    sub_acceleration_ = autoware::agnocast_wrapper::polling::create_polling_subscriber<
+      geometry_msgs::msg::AccelWithCovarianceStamped, autoware_utils::polling_policy::Newest>(
+      this, "~/input/acceleration");
+  NewestPollingSubscriber<LaneletRoute>::SharedPtr route_subscriber_ =
+    autoware::agnocast_wrapper::polling::create_polling_subscriber<
+      LaneletRoute, autoware_utils::polling_policy::Newest>(
+      this, "~/input/route", rclcpp::QoS{1}.transient_local());
+  NewestPollingSubscriber<LaneletMapBin>::SharedPtr vector_map_subscriber_ =
+    autoware::agnocast_wrapper::polling::create_polling_subscriber<
+      LaneletMapBin, autoware_utils::polling_policy::Newest>(
+      this, "~/input/vector_map", rclcpp::QoS{1}.transient_local());
+  AUTOWARE_SUBSCRIPTION_PTR(HADMapBin) sub_map_;
   UUID generator_uuid_;
   VehicleInfo vehicle_info_;
+
+  // Core logic instance
+  std::unique_ptr<MLPlannerCore> core_;
 
   std::unique_ptr<DiagnosticsInterface> diagnostics_inference_;
   std::shared_ptr<const lanelet::LaneletMap> lanelet_map_ptr_{nullptr};
 
   std::unique_ptr<autoware_utils_system::StopWatch<std::chrono::milliseconds>> stop_watch_ptr_;
 
-  std::unique_ptr<autoware::planning_factor_interface::PlanningFactorInterface>
-    planning_factor_interface_;
+  std::unique_ptr<PlanningFactorInterface> planning_factor_interface_;
   MLPlannerPlanningFactorParams planning_factor_params_;
 };
 

@@ -5,10 +5,8 @@
   <version>0.50.0</version>
   <description>The autoware_planning_validator_intersection_collision_checker package</description>
 
-  <maintainer email="satoshi.ota@tier4.jp">Satoshi Ota</maintainer>
-  <maintainer email="alqudah.mohammad@tier4.jp">Alqudah Mohammad</maintainer>
+  <maintainer email="mohammad.alqudah.dev@gmail.com">Alqudah Mohammad</maintainer>
   <maintainer email="maxime.clement@tier4.jp">Maxime Clement</maintainer>
-  <maintainer email="kyoichi.sugahara@tier4.jp">Kyoichi Sugahara</maintainer>
 
   <license>Apache License 2.0</license>
 
