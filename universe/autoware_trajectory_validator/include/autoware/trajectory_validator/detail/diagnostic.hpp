@@ -132,7 +132,7 @@ public:
     DiagnosticInterfaceMap diag_by_name);
 
   /**
-   * @brief Aggregates reports into a best-available action and publishes all tracked statuses.
+   * @brief Aggregates reports by the best candidate rating and publishes all tracked statuses.
    * @param reports One ValidationReport per candidate trajectory.
    * @param has_valid_trajectory True when at least one candidate passed every active filter.
    *        False starts or continues the no-valid escalation timer. True resets it.
@@ -150,9 +150,8 @@ private:
    * A filter with both a MODERATE and EMERGENCY configured_action fires only the MODERATE one
    * when its current action is MODERATE, and only the EMERGENCY one when its current action is
    * EMERGENCY — each level triggers an independent diagnostic response.
-   * @param filter_current_action Current action level reached by each filter (minimum across all
-   *        candidates: NONE if the filter passed on at least one candidate, otherwise the worst
-   *        level seen).
+   * @param filter_current_action Action to publish for each filter. A filter is present only
+   *        when it matches the frame rating on a best candidate.
    * @param diag_level_by_status_name Output map of status name to DiagnosticStatus level.
    */
   void get_active_statuses(

@@ -34,7 +34,8 @@ protected:
   }
 };
 
-// Test 3: Validator passes on one candidate (SAFE) and fails on another -> min action NONE -> OK
+// Test 3: One candidate is SAFE and another is HIGH_CAUTION. The frame rating is NONE, so the
+// status stays OK.
 TEST_F(TrajectoryValidatorDiagnosticTest, ValidatorPassesOnOneCandidateStatusOk)
 {
   DiagHarness h("t3_node");
@@ -91,7 +92,8 @@ TEST_F(TrajectoryValidatorDiagnosticTest, TwoValidatorsBindingBothFire)
   EXPECT_EQ(sb->level, DiagnosticStatus::ERROR);
 }
 
-// Test 6b: Filter fails on ALL candidates -> min action MODERATE -> status fires at ERROR
+// Test 6b: Filter fails on every candidate. Both candidates rate MODERATE, so the frame is
+// MODERATE and the status fires at ERROR.
 TEST_F(TrajectoryValidatorDiagnosticTest, ValidatorFailsOnAllCandidatesFires)
 {
   DiagHarness h("t6b_node");
@@ -108,8 +110,9 @@ TEST_F(TrajectoryValidatorDiagnosticTest, ValidatorFailsOnAllCandidatesFires)
   EXPECT_EQ(status->level, DiagnosticStatus::ERROR);
 }
 
-// Test 6c: Each filter fails on a different candidate -> per-filter min is NONE -> neither fires
-TEST_F(TrajectoryValidatorDiagnosticTest, EachValidatorFailsOnDifferentCandidateNeitherFires)
+// Test 6c: Each filter fails on a different candidate. Both candidates rate MODERATE, so both
+// filters are at the frame action on a best candidate and both statuses fire.
+TEST_F(TrajectoryValidatorDiagnosticTest, EachValidatorFailsOnDifferentCandidateBothFire)
 {
   DiagHarness h("t6c_node");
   FilterConfiguredActionsMap filter_map;
@@ -131,12 +134,13 @@ TEST_F(TrajectoryValidatorDiagnosticTest, EachValidatorFailsOnDifferentCandidate
   auto sb = h.find("status_2");
   ASSERT_TRUE(sa.has_value());
   ASSERT_TRUE(sb.has_value());
-  EXPECT_EQ(sa->level, DiagnosticStatus::OK);  // min action NONE (passes on candidate2)
-  EXPECT_EQ(sb->level, DiagnosticStatus::OK);  // min action NONE (passes on candidate1)
+  EXPECT_EQ(sa->level, DiagnosticStatus::ERROR);
+  EXPECT_EQ(sb->level, DiagnosticStatus::ERROR);
 }
 
-// Test 6d: filter_1 fails on all candidates, filter_2 has one safe candidate -> only filter_1 fires
-TEST_F(TrajectoryValidatorDiagnosticTest, OneAlwaysFailsOtherHasSafeCandidateOnlyAlwaysFailFires)
+// Test 6d: Both candidates rate MODERATE. filter_2 is at MODERATE on tied candidate 1, so it
+// fires even though candidate 2 passes filter_2.
+TEST_F(TrajectoryValidatorDiagnosticTest, TiedBestCandidatesFireEveryFilterAtTheFrameAction)
 {
   DiagHarness h("t6d_node");
   FilterConfiguredActionsMap filter_map;
@@ -158,8 +162,142 @@ TEST_F(TrajectoryValidatorDiagnosticTest, OneAlwaysFailsOtherHasSafeCandidateOnl
   auto sb = h.find("status_2");
   ASSERT_TRUE(sa.has_value());
   ASSERT_TRUE(sb.has_value());
-  EXPECT_EQ(sa->level, DiagnosticStatus::ERROR);  // min action MODERATE (fails on both)
-  EXPECT_EQ(sb->level, DiagnosticStatus::OK);     // min action NONE (passes on candidate2)
+  EXPECT_EQ(sa->level, DiagnosticStatus::ERROR);
+  EXPECT_EQ(sb->level, DiagnosticStatus::ERROR);
+}
+
+// Every candidate is FATAL, each on a different filter. The frame is EMERGENCY, and each
+// filter is at EMERGENCY on its tied best candidate.
+TEST_F(TrajectoryValidatorDiagnosticTest, AllCandidatesFatalOnDifferentFiltersFireEmergency)
+{
+  DiagHarness h("fatal_split_node");
+  FilterConfiguredActionsMap filter_map;
+  filter_map["filter_1"][Action::EMERGENCY] = "status_1";
+  filter_map["filter_2"][Action::EMERGENCY] = "status_2";
+  auto diag = make_diag(*h.node, filter_map, "", {"filter_1", "filter_2"});
+
+  auto candidate1 = make_report(
+    {make_metric("filter_1", RiskLevel::FATAL), make_metric("filter_2", RiskLevel::SAFE)});
+  auto candidate2 = make_report(
+    {make_metric("filter_1", RiskLevel::SAFE), make_metric("filter_2", RiskLevel::FATAL)});
+
+  h.run(diag, {candidate1, candidate2});
+
+  auto sa = h.find("status_1");
+  auto sb = h.find("status_2");
+  ASSERT_TRUE(sa.has_value());
+  ASSERT_TRUE(sb.has_value());
+  EXPECT_EQ(sa->level, DiagnosticStatus::ERROR);
+  EXPECT_EQ(sb->level, DiagnosticStatus::ERROR);
+}
+
+// The best candidate is HIGH_CAUTION. Only that candidate's comfortable status fires.
+// The worse candidate's FATAL filter stays silent.
+TEST_F(TrajectoryValidatorDiagnosticTest, HighCautionBestCandidateFiresOnlyItsComfortableStatus)
+{
+  DiagHarness h("high_caution_node");
+  FilterConfiguredActionsMap filter_map;
+  filter_map["filter_1"][Action::COMFORTABLE] = "status_comfortable";
+  filter_map["filter_2"][Action::EMERGENCY] = "status_emergency";
+  auto diag = make_diag(*h.node, filter_map, "", {"filter_1", "filter_2"});
+
+  auto best = make_report(
+    {make_metric("filter_1", RiskLevel::HIGH_CAUTION), make_metric("filter_2", RiskLevel::SAFE)});
+  auto worse = make_report(
+    {make_metric("filter_1", RiskLevel::SAFE), make_metric("filter_2", RiskLevel::FATAL)});
+
+  h.run(diag, {best, worse});
+
+  auto comfortable = h.find("status_comfortable");
+  auto emergency = h.find("status_emergency");
+  ASSERT_TRUE(comfortable.has_value());
+  ASSERT_TRUE(emergency.has_value());
+  EXPECT_EQ(comfortable->level, DiagnosticStatus::ERROR);
+  EXPECT_EQ(emergency->level, DiagnosticStatus::OK);
+}
+
+// Two tied MODERATE candidates. One also has a COMFORTABLE filter. That filter stays silent
+// because its action is below the frame rating.
+TEST_F(TrajectoryValidatorDiagnosticTest, ComfortableFilterBelowFrameActionDoesNotFire)
+{
+  DiagHarness h("frame_action_only_node");
+  FilterConfiguredActionsMap filter_map;
+  filter_map["filter_1"][Action::MODERATE] = "status_moderate";
+  filter_map["filter_2"][Action::COMFORTABLE] = "status_comfortable";
+  auto diag = make_diag(*h.node, filter_map, "", {"filter_1", "filter_2"});
+
+  auto candidate1 = make_report(
+    {make_metric("filter_1", RiskLevel::DANGER), make_metric("filter_2", RiskLevel::SAFE)});
+  auto candidate2 = make_report(
+    {make_metric("filter_1", RiskLevel::DANGER), make_metric("filter_2", RiskLevel::HIGH_CAUTION)});
+
+  h.run(diag, {candidate1, candidate2});
+
+  auto moderate = h.find("status_moderate");
+  auto comfortable = h.find("status_comfortable");
+  ASSERT_TRUE(moderate.has_value());
+  ASSERT_TRUE(comfortable.has_value());
+  EXPECT_EQ(moderate->level, DiagnosticStatus::ERROR);
+  EXPECT_EQ(comfortable->level, DiagnosticStatus::OK);
+}
+
+// One clean candidate pulls the frame to NONE, so no filter status fires.
+TEST_F(TrajectoryValidatorDiagnosticTest, OneCleanCandidatePublishesNoFilterStatus)
+{
+  DiagHarness h("clean_node");
+  FilterConfiguredActionsMap filter_map;
+  filter_map["filter_1"][Action::MODERATE] = "status_1";
+  filter_map["filter_2"][Action::EMERGENCY] = "status_2";
+  auto diag = make_diag(*h.node, filter_map, "", {"filter_1", "filter_2"});
+
+  auto clean = make_report(
+    {make_metric("filter_1", RiskLevel::SAFE), make_metric("filter_2", RiskLevel::SAFE)});
+  auto rejected = make_report(
+    {make_metric("filter_1", RiskLevel::DANGER), make_metric("filter_2", RiskLevel::FATAL)});
+
+  h.run(diag, {clean, rejected});
+
+  auto sa = h.find("status_1");
+  auto sb = h.find("status_2");
+  ASSERT_TRUE(sa.has_value());
+  ASSERT_TRUE(sb.has_value());
+  EXPECT_EQ(sa->level, DiagnosticStatus::OK);
+  EXPECT_EQ(sb->level, DiagnosticStatus::OK);
+}
+
+// A lone LOW_CAUTION candidate maps to NONE, so no status fires.
+TEST_F(TrajectoryValidatorDiagnosticTest, LoneLowCautionCandidatePublishesNothing)
+{
+  DiagHarness h("low_caution_node");
+  auto diag = make_diag(*h.node, single_map("filter_1", "status_1"), "", {"filter_1"});
+
+  h.run(diag, {make_report({make_metric("filter_1", RiskLevel::LOW_CAUTION)})});
+
+  auto status = h.find("status_1");
+  ASSERT_TRUE(status.has_value());
+  EXPECT_EQ(status->level, DiagnosticStatus::OK);
+}
+
+// LOW_CAUTION beside FATAL pulls the frame to NONE. The FATAL filter stays silent.
+TEST_F(TrajectoryValidatorDiagnosticTest, LowCautionBesideFatalPublishesNothing)
+{
+  DiagHarness h("low_caution_fatal_node");
+  FilterConfiguredActionsMap filter_map;
+  filter_map["filter_1"][Action::MODERATE] = "status_1";
+  filter_map["filter_1"][Action::EMERGENCY] = "status_emergency";
+  auto diag = make_diag(*h.node, filter_map, "", {"filter_1"});
+
+  auto low = make_report({make_metric("filter_1", RiskLevel::LOW_CAUTION)});
+  auto fatal = make_report({make_metric("filter_1", RiskLevel::FATAL)});
+
+  h.run(diag, {low, fatal});
+
+  auto moderate = h.find("status_1");
+  auto emergency = h.find("status_emergency");
+  ASSERT_TRUE(moderate.has_value());
+  ASSERT_TRUE(emergency.has_value());
+  EXPECT_EQ(moderate->level, DiagnosticStatus::OK);
+  EXPECT_EQ(emergency->level, DiagnosticStatus::OK);
 }
 
 // Test 7: DANGER cycle then SAFE cycle -> status returns to OK

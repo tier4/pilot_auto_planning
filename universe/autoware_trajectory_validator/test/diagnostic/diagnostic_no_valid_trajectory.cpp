@@ -71,7 +71,7 @@ protected:
   void TearDown() override { rclcpp::shutdown(); }
 };
 
-TEST_F(NoValidTrajectoryDiagnosticTest, MixedRejectionFiresModerateAndNoPerFilterStatus)
+TEST_F(NoValidTrajectoryDiagnosticTest, MixedRejectionFiresModerateAndBothFilterStatuses)
 {
   DiagHarness h("mixed_node");
   FilterConfiguredActionsMap filter_map;
@@ -88,8 +88,8 @@ TEST_F(NoValidTrajectoryDiagnosticTest, MixedRejectionFiresModerateAndNoPerFilte
 
   h.run(diag, {candidate_a, candidate_b}, false, time_at(0.0));
 
-  expect_level(h, "status_1", DiagnosticStatus::OK);
-  expect_level(h, "status_2", DiagnosticStatus::OK);
+  expect_level(h, "status_1", DiagnosticStatus::ERROR);
+  expect_level(h, "status_2", DiagnosticStatus::ERROR);
   expect_level(h, kModerate, DiagnosticStatus::ERROR);
   expect_level(h, kEmergency, DiagnosticStatus::OK);
 }
