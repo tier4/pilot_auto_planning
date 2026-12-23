@@ -334,9 +334,17 @@ PathOptimizationResult ReferencePathFollowingPlanner::optimize_path(
   if (!params_.reference_path_following_planner.lateral_optimization.enable) {
     return PathOptimizationResult{std::nullopt};
   }
-  const auto compiled_constraints = compile_constraint_list(context, constraints);
+  auto phase = std::make_unique<autoware_utils_debug::ScopedTimeTrack>(
+    "compile_constraint_list", *time_keeper_);
+  const auto compiled_constraints = compile_constraint_list(
+    context, constraints, time_keeper_.get(), BoundaryProjectionMode::HARD_ONLY);
+  phase.reset();
+
+  phase = std::make_unique<autoware_utils_debug::ScopedTimeTrack>(
+    "shift_path_within_hard_bounds", *time_keeper_);
   previous_path_ =
     shift_path_within_hard_bounds(context, compiled_constraints, previous_path_, debug);
+  phase.reset();
   if (!previous_path_) {
     return tl::make_unexpected(std::string{"lateral QP did not solve"});
   }
@@ -386,11 +394,15 @@ std::pair<PlannedTrajectory, PlanningFactorData> ReferencePathFollowingPlanner::
   // projected view refers to it
   auto phase = std::make_unique<autoware_utils_debug::ScopedTimeTrack>(
     "compile_constraint_list", *time_keeper_);
-  const auto compiled_constraints = compile_constraint_list(context, constraints);
+  const auto compiled_constraints = compile_constraint_list(
+    context, constraints, time_keeper_.get(), BoundaryProjectionMode::NONE);
   phase.reset();
 
+  phase = std::make_unique<autoware_utils_debug::ScopedTimeTrack>(
+    "create_planning_factor_data", *time_keeper_);
   const auto planning_factor_data =
     create_planning_factor_data(context, compiled_constraints, params_.trajectory_horizon_s);
+  phase.reset();
 
   phase = std::make_unique<autoware_utils_debug::ScopedTimeTrack>("plan_velocity", *time_keeper_);
   const auto limits = collect_kinematic_limits(compiled_constraints);
@@ -583,8 +595,11 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
     };
     nominal[1] = second_offset(steerable_curvature);
 
+    auto lateral_room_st = std::make_unique<autoware_utils_debug::ScopedTimeTrack>(
+      "lateral_room_within_hard_bounds", *time_keeper_);
     auto [lower, upper] =
       lateral_room_within_hard_bounds(context, compiled_constraints, ss, ego.s, p.clearance_m);
+    lateral_room_st.reset();
     // The first two samples are pinned to the ego, which may already be inside the clearance
     for (std::size_t i = 0; i < 2; ++i) {
       lower[i] = std::min(lower[i], nominal[i]);
@@ -648,24 +663,28 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
       }
       return solved;
     };
-    offsets = solve(LateralAttempt::STEERABLE, steerable_curvature, true, true);
-    if (!offsets && curvature_max > steerable_curvature) {
-      offsets = solve(LateralAttempt::RELAXED_CURVATURE, relaxed_curvature, true, true);
-    }
-    if (!offsets) {
-      offsets = solve(LateralAttempt::END_FREE, relaxed_curvature, false, true);
-    }
-    // The steer continuity is given up last: the steer rate at speed can leave no room between
-    // the bounds (the wheels turned towards a curb close ahead)
-    if (!offsets) {
-      offsets = solve(LateralAttempt::NO_STEER_CONTINUITY, relaxed_curvature, false, false);
-    }
-    if (!offsets) {
-      adopt(LateralAttempt::FAILED);
+    {
+      autoware_utils_debug::ScopedTimeTrack qp_st("solve_lateral_qp", *time_keeper_);
+      offsets = solve(LateralAttempt::STEERABLE, steerable_curvature, true, true);
+      if (!offsets && curvature_max > steerable_curvature) {
+        offsets = solve(LateralAttempt::RELAXED_CURVATURE, relaxed_curvature, true, true);
+      }
+      if (!offsets) {
+        offsets = solve(LateralAttempt::END_FREE, relaxed_curvature, false, true);
+      }
+      // The steer continuity is given up last: the steer rate at speed can leave no room between
+      // the bounds (the wheels turned towards a curb close ahead)
+      if (!offsets) {
+        offsets = solve(LateralAttempt::NO_STEER_CONTINUITY, relaxed_curvature, false, false);
+      }
+      if (!offsets) {
+        adopt(LateralAttempt::FAILED);
+      }
     }
   }
   std::optional<PathPointTrajectory> shifted;
   if (offsets) {
+    autoware_utils_debug::ScopedTimeTrack build_st("build_shifted_path", *time_keeper_);
     // Behind the ego on the same arc, not at offsets along the normals: those swing round where the
     // reference_path turns sharply at the ego, and an offset extrapolated along them lands far off
     // to the side. The arc comes back near the ego only beyond pi / its curvature (~21 m), past

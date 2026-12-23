@@ -470,12 +470,17 @@ bool project_keep_out(
 }  // namespace
 
 CompiledConstraints compile_constraint_list(
-  const PlannerContext & context, const std::vector<Constraint> & constraints)
+  const PlannerContext & context, const std::vector<Constraint> & constraints,
+  TimeKeeper * time_keeper, const BoundaryProjectionMode boundary_projection)
 {
   CompiledConstraints compiled;
   compiled.raw_constraints = constraints;
 
+  auto phase = time_keeper ? std::make_unique<autoware_utils_debug::ScopedTimeTrack>(
+                               "build_centerline", *time_keeper)
+                           : nullptr;
   const Centerline centerline(context.reference_path);
+  phase.reset();
   if (!centerline.valid()) {
     // Without a centerline there are no projected views; raw is unaffected and still applies in
     // the exact evaluation
@@ -486,6 +491,9 @@ CompiledConstraints compile_constraint_list(
     return compiled;
   }
 
+  phase = time_keeper ? std::make_unique<autoware_utils_debug::ScopedTimeTrack>(
+                          "project_constraints", *time_keeper)
+                      : nullptr;
   for (std::size_t i = 0; i < constraints.size(); ++i) {
     const bool projected = std::visit(
       [&](const auto & payload) {
@@ -495,6 +503,12 @@ CompiledConstraints compile_constraint_list(
         } else if constexpr (std::is_same_v<Payload, SpeedLimitZone>) {
           return project_speed_limit_zone(centerline, payload, i, compiled.scalar_bounds);
         } else if constexpr (std::is_same_v<Payload, Boundary>) {
+          if (
+            boundary_projection == BoundaryProjectionMode::NONE ||
+            (boundary_projection == BoundaryProjectionMode::HARD_ONLY &&
+             constraints[i].hardness != Hardness::HARD)) {
+            return true;
+          }
           return project_boundary(centerline, payload, i, compiled.lateral_bounds);
         } else if constexpr (std::is_same_v<Payload, Gate>) {
           return project_gate(centerline, payload, i, compiled.stop_bars);

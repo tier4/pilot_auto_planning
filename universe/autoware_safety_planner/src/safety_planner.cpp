@@ -576,10 +576,13 @@ tl::expected<PathPointTrajectory, std::string> SafetyPlanner::build_reference_pa
     return tl::unexpected("ego_pose is outside route lanelets or exceeds distance/yaw threshold");
   }
 
+  auto phase = std::make_unique<autoware_utils_debug::ScopedTimeTrack>(
+    "build_raw_reference_path", *time_keeper_);
   auto reference_path = experimental::trajectory::build_reference_path(
     window_lanelets, route_manager.current_lanelet(), ego_pose, route_manager.lanelet_map_ptr(),
     route_manager.routing_graph_ptr(), route_manager.traffic_rules_ptr(), forward_length,
     backward_length);
+  phase.reset();
 
   if (!reference_path) {
     return tl::unexpected("Failed to build reference path: " + reference_path.error());
@@ -591,6 +594,7 @@ tl::expected<PathPointTrajectory, std::string> SafetyPlanner::build_reference_pa
   // projects onto whichever end is geometrically closer, which may be the start behind ego.
   double last_on_route_s;
   {
+    autoware_utils_debug::ScopedTimeTrack crop_st("crop_off_route_tail", *time_keeper_);
     const auto points = reference_path->restore();
     const auto bases = reference_path->get_underlying_bases();
     const auto is_on_route = [&](const PathPointWithLaneId & point) {
@@ -668,6 +672,7 @@ tl::expected<PathPointTrajectory, std::string> SafetyPlanner::build_reference_pa
 
   const auto & policy = params_.reference_path.policy;
   if (goal_in_window && (policy == "goal_connection" || policy == "goal_connection_and_smooth")) {
+    autoware_utils_debug::ScopedTimeTrack goal_st("connect_reference_path_to_goal", *time_keeper_);
     if (
       auto connected = connect_reference_path_to_goal(
         *reference_path, input.goal_pose, window_lanelets, route_manager.lanelet_map_ptr(),
@@ -680,6 +685,7 @@ tl::expected<PathPointTrajectory, std::string> SafetyPlanner::build_reference_pa
     }
   }
   if (policy == "goal_connection_and_smooth") {
+    autoware_utils_debug::ScopedTimeTrack smooth_st("smooth_reference_path", *time_keeper_);
     if (
       auto smoothed = smooth_reference_path(
         *reference_path, window_lanelets, input.vehicle_info.max_lateral_offset_m,
@@ -690,6 +696,7 @@ tl::expected<PathPointTrajectory, std::string> SafetyPlanner::build_reference_pa
 
   const auto & ego_blend = params_.reference_path.ego_blend;
   if (ego_blend.enable) {
+    autoware_utils_debug::ScopedTimeTrack blend_st("blend_reference_path_to_ego", *time_keeper_);
     if (
       auto blended = blend_reference_path_to_ego(
         *reference_path, ego_pose, ego_blend.lateral_threshold_m, ego_blend.forward_length_m,
@@ -807,6 +814,8 @@ tl::expected<SafetyPlannerResult, std::string> SafetyPlanner::plan(const SafetyP
   // stop bar (Gate, DEFINITE or POSSIBLE, e.g. a map based stop) when the gentle one would run past
   // it. Left empty when the normal trajectory is absent or has no usable length
   if (result.normal_trajectory) {
+    autoware_utils_debug::ScopedTimeTrack cautious_st(
+      "make_deceleration_trajectory_from_normal", *time_keeper_);
     std::vector<Constraint> gates;
     for (const auto & constraint : cautious_list) {
       if (std::holds_alternative<Gate>(constraint.payload)) {
@@ -837,6 +846,7 @@ std::map<std::string, ConstraintGeneratorOutput> SafetyPlanner::calculate_constr
 
   std::map<std::string, ConstraintGeneratorOutput> constraints;
   for (const auto & plugin : plugins) {
+    autoware_utils_debug::ScopedTimeTrack plugin_st(plugin->get_name(), *time_keeper_);
     constraints.emplace(plugin->get_name(), plugin->generate_constraints(context));
   }
 

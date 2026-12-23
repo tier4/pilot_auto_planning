@@ -145,8 +145,17 @@ struct CompiledConstraints
   std::vector<std::size_t> unprojected;
 };
 
+enum class BoundaryProjectionMode
+{
+  ALL,
+  HARD_ONLY,
+  NONE,
+};
+
 CompiledConstraints compile_constraint_list(
-  const PlannerContext & context, const std::vector<Constraint> & constraints);
+  const PlannerContext & context, const std::vector<Constraint> & constraints,
+  TimeKeeper * time_keeper = nullptr,
+  BoundaryProjectionMode boundary_projection = BoundaryProjectionMode::ALL);
 
 }  // namespace autoware::safety_planner
 
