@@ -494,6 +494,33 @@ safety_planner:
         default_value: 1.5
         read_only: true
         description: "[m]"
+    cruise:
+      enable:
+        type: bool
+        default_value: true
+        read_only: true
+        description: limit the velocity to keep an RSS distance from the nearest forward moving object
+      min_distance:
+        type: double
+        default_value: 7.0
+        read_only: true
+        description: minimum distance [m] to keep from the cruise target, raised to at least stop_margin
+        validation:
+          gt_eq<>: [0.0]
+      time_headway:
+        type: double
+        default_value: 1.0
+        read_only: true
+        description: time gap [s] to keep; the kept distance is max(min_distance, time_headway * ego velocity)
+        validation:
+          gt_eq<>: [0.0]
+      ego_decel:
+        type: double
+        default_value: 1.0
+        read_only: true
+        description: ego deceleration [m/s^2] assumed for the cruise velocity, lowered to at most rss_params.ego_decel
+        validation:
+          gt<>: [0.0]
 
   obstacle_slow_down:
     obstacle_filtering:
