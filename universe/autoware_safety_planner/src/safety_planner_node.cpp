@@ -236,14 +236,14 @@ void SafetyPlannerNode::on_timer()
 
     if (result.normal_planning_factor_data) {
       add_planning_factors(*normal_planning_factor_interface_, *result.normal_planning_factor_data);
-      normal_planning_factor_interface_->publish();
     }
+    normal_planning_factor_interface_->publish();
 
     if (result.cautious_planning_factor_data) {
       add_planning_factors(
         *cautious_planning_factor_interface_, *result.cautious_planning_factor_data);
-      cautious_planning_factor_interface_->publish();
     }
+    cautious_planning_factor_interface_->publish();
   }
 }
 
