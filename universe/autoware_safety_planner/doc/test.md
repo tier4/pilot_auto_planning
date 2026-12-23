@@ -16,7 +16,10 @@ Scenarios live in `test_data/scenarios/<name>.yaml`, one scenario per file. Besi
 `expectation` (`goal_reached`, the default, `stop`: the ego must stall with |v| < 0.1 m/s before the goal, e.g. behind an obstacle, or
 `stop_beside_goal`: the goal is in a lane reachable only by a lane change and the ego must stall next to it) and
 `external_lane_change` (`{start_step, duration_steps, offset_m}`: stands in for a lane change done by the other planner; the ego is
-shifted sideways by `offset_m`, positive = left, spread over `duration_steps` from `start_step`, holding its heading meanwhile). The list of scenarios to run is
+shifted sideways by `offset_m`, positive = left, spread over `duration_steps` from `start_step`, holding its heading meanwhile) and
+`manual_drive` (`{start_step, speed_mps, segments: [{steps, curvature}, ...]}`: stands in for manual driving off the route; from `start_step` on
+the planner's output is ignored and the ego pose is overwritten every cycle, driving at `speed_mps` along the arc of each segment in turn,
+`curvature` in 1/m with positive = left. The planner is still called every cycle, and the run ends with the last segment). The list of scenarios to run is
 `test_data/scenarios.yaml`; it is read when the test executable starts, so adding or disabling a case
 needs no C++ change (only a `colcon build` to re-install `test_data/`, unless `--symlink-install` is used).
 The planner parameters come from the production config: `config/safety_planner.param.yaml` plus the per-plugin files under `config/constraint_generator/` and `config/trajectory_planner/`.
@@ -53,6 +56,10 @@ source install/setup.bash
 ./build/autoware_safety_planner/test_autoware_safety_planner_closed_loop
 ./build/autoware_safety_planner/test_autoware_safety_planner_closed_loop --gtest_filter='*behavior_normal_route*'
 ./build/autoware_safety_planner/test_autoware_safety_planner_closed_loop --gtest_list_tests
+# manual driving off the route on every scenario (see below)
+./build/autoware_safety_planner/test_autoware_safety_planner_closed_loop --gtest_filter='*SurvivesManualDriveOffRoute*'
+# read the parameters from another directory, e.g. the launcher's config the vehicle runs with
+SAFETY_PLANNER_CONFIG_DIR=<path to .../config/neural_net_planner/safety_planner> ./build/autoware_safety_planner/test_autoware_safety_planner_closed_loop
 # run every scenario with another trajectory planner plugin
 SAFETY_PLANNER_TRAJECTORY_PLANNER_PLUGIN=autoware::safety_planner::experimental::FrenetSamplingBasedPlanner ./build/autoware_safety_planner/test_autoware_safety_planner_closed_loop
 ```
@@ -61,6 +68,10 @@ Plugins are resolved by pluginlib from `plugins.xml` under `install/`, so `sourc
 running the executable directly.
 
 Test names have the form `Scenarios/ClosedLoopTest.ReachesGoalWithValidTrajectories/<yaml basename>`.
+`Scenarios/ClosedLoopTest.SurvivesManualDriveOffRoute/<yaml basename>` takes the ego over at several points of the same route and
+drives it left / right off it (an arc of 30 / 90 / 180 deg at three curvatures, then straight on), with the lateral optimization on as
+on the vehicle. It only expects that `SafetyPlanner::plan` neither throws nor takes longer than 1 s; a failure message is the
+`manual_drive` block that reproduces the run when pasted into a scenario file (with `expectation: none`, as the goal is not reached). It takes several minutes per scenario.
 On failure the gtest message contains the termination reason (e.g. `stalled at step N (goal distance = X m)`) and the list of
 violations (`step N: <reason>`).
 

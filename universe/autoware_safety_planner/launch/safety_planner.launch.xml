@@ -6,8 +6,10 @@
   <arg name="safety_planner_vehicle_kinematics_param_path" default="$(var safety_planner_config_dir)/constraint_generator/vehicle_kinematics.param.yaml"/>
   <arg name="safety_planner_external_velocity_limit_param_path" default="$(var safety_planner_config_dir)/constraint_generator/external_velocity_limit.param.yaml"/>
   <arg name="safety_planner_lane_following_drivable_area_param_path" default="$(var safety_planner_config_dir)/constraint_generator/lane_following_drivable_area.param.yaml"/>
+  <arg name="safety_planner_map_based_stop_param_path" default="$(var safety_planner_config_dir)/constraint_generator/map_based_stop.param.yaml"/>
   <arg name="safety_planner_obstacle_stop_param_path" default="$(var safety_planner_config_dir)/constraint_generator/obstacle_stop.param.yaml"/>
   <arg name="safety_planner_obstacle_slow_down_param_path" default="$(var safety_planner_config_dir)/constraint_generator/obstacle_slow_down.param.yaml"/>
+  <arg name="safety_planner_surround_obstacle_stop_param_path" default="$(var safety_planner_config_dir)/constraint_generator/surround_obstacle_stop.param.yaml"/>
   <!-- trajectory planner plugins -->
   <arg name="safety_planner_frenet_sampling_based_planner_param_path" default="$(var safety_planner_config_dir)/trajectory_planner/frenet_sampling_based_planner.param.yaml"/>
   <arg name="safety_planner_reference_path_following_planner_param_path" default="$(var safety_planner_config_dir)/trajectory_planner/reference_path_following_planner.param.yaml"/>
@@ -25,13 +27,17 @@
   <arg name="input_external_velocity_limit_mps" default="/planning/scenario_planning/max_velocity_default"/>
   <arg name="output_candidate_trajectories" default="~/output/candidate_trajectories"/>
 
+  <include file="$(find-pkg-share autoware_agnocast_wrapper)/launch/agnocast_env.launch.xml"/>
+
   <node pkg="autoware_safety_planner" exec="autoware_safety_planner_node" name="safety_planner_node" output="both">
     <param from="$(var safety_planner_param_path)" allow_substs="true"/>
     <param from="$(var safety_planner_vehicle_kinematics_param_path)" allow_substs="true"/>
     <param from="$(var safety_planner_external_velocity_limit_param_path)" allow_substs="true"/>
     <param from="$(var safety_planner_lane_following_drivable_area_param_path)" allow_substs="true"/>
+    <param from="$(var safety_planner_map_based_stop_param_path)" allow_substs="true"/>
     <param from="$(var safety_planner_obstacle_stop_param_path)" allow_substs="true"/>
     <param from="$(var safety_planner_obstacle_slow_down_param_path)" allow_substs="true"/>
+    <param from="$(var safety_planner_surround_obstacle_stop_param_path)" allow_substs="true"/>
     <param from="$(var safety_planner_frenet_sampling_based_planner_param_path)" allow_substs="true"/>
     <param from="$(var safety_planner_reference_path_following_planner_param_path)" allow_substs="true"/>
 
@@ -44,5 +50,6 @@
     <remap from="~/input/pointcloud" to="$(var input_pointcloud)"/>
     <remap from="~/input/external_velocity_limit_mps" to="$(var input_external_velocity_limit_mps)"/>
     <remap from="~/output/candidate_trajectories" to="$(var output_candidate_trajectories)"/>
+    <env name="LD_PRELOAD" value="$(var ld_preload_value)"/>
   </node>
 </launch>

@@ -128,7 +128,7 @@ autoware_agnocast_wrapper_register_node(autoware_ml_planner_component
   PLUGIN "autoware::ml_planner::MLPlanner"
   EXECUTABLE autoware_ml_planner_node
   ROS2_EXECUTOR SingleThreadedExecutor
-  AGNOCAST_EXECUTOR CallbackIsolatedAgnocastExecutor
+  AGNOCAST_EXECUTOR AgnocastOnlyCallbackIsolatedExecutor
 )
 
 if(BUILD_TESTING)

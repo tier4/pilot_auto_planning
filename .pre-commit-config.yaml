@@ -107,6 +107,13 @@ repos:
         language: node
         files: .svg$
         additional_dependencies: [prettier@2.7.1, "@prettier/plugin-xml@2.2.0"]
+      - id: generate-codeowners
+        name: generate CODEOWNERS from package.xml
+        description: Regenerate .github/CODEOWNERS from package.xml maintainers and .github/CODEOWNERS-manual.
+        entry: .github/scripts/generate_codeowners.sh
+        language: script
+        files: (^|/)package\.xml$|^\.github/(CODEOWNERS|CODEOWNERS-manual|scripts/generate_codeowners\.sh)$
+        pass_filenames: false
 
   - repo: https://github.com/AleksaC/hadolint-py
     rev: v2.14.0

@@ -7,22 +7,26 @@ The `rear_collision_checker` is a plugin module of the `autoware_planning_valida
 The module operates by:
 
 1. **Identifying conflict lanes**
+
    - Uses the current route and lanelet topology to determine lanes that the ego vehicle’s trajectory may intersect with during right/left turns or lane changes.
    - Focuses on lanes where vehicles, bicycles, or motorcycles could approach from behind or from a lateral direction, posing a potential rear-end or entrapment risk.
    - Considers the `turn_direction` of the approaching lanelets to filter out irrelevant lanes.
 
 2. **Filtering perception data**
+
    - Subscribes to obstacle pointcloud and first filters by the conflict region, keeping only points that fall within relevant spatial bounds.
    - Performs **clustering** on the filtered points to form obstacle candidates.
    - Associates clusters with nearby lanelets and computes the **nearest face of each obstacle along the lane direction**.
    - Applies configurable range gates (forward/backward, lateral, height) and basic outlier rejection to discard distant or irrelevant clusters.
 
 3. **Estimating motion**
+
    - For each selected object, determines its motion relative to the lane direction.
    - Estimates speed and direction based on frame-to-frame position changes along the lane’s centerline.
    - Maintains a per-lane tracking list to stabilize velocity estimation and reduce noise from perception flicker.
 
 4. **Calculating metrics**
+
    - **The calculation method and decision logic vary based on the selected collision assessment metric (e.g., Time-to-Collision).** The module calculates the chosen metric and uses the result to determine if a collision risk exists.
 
 5. **Judging collision risk**
