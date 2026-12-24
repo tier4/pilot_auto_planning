@@ -229,6 +229,11 @@ public:
    */
   InferenceResult run_inference(const TensorMap & input_data_map);
 
+  autoware::cuda_utils::PerfCounters * perf_counters()
+  {
+    return ml_planner_inference_ ? ml_planner_inference_->perf_counters() : nullptr;
+  }
+
   /**
    * @brief Create all planner output messages from raw inference outputs.
    *
