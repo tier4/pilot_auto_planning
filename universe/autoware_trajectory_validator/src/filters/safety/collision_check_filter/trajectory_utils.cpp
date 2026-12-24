@@ -41,7 +41,18 @@ std::pair<TimeTrajectory, TravelDistanceTrajectory> compute_motion_profile_1d(
   double start_time, double end_time, double time_resolution)
 {
   const double initial_velocity = std::hypot(initial_twist.linear.x, initial_twist.linear.y);
-  if (initial_velocity <= 0.0 || start_time >= end_time) {
+  if (initial_velocity <= 0.0) {
+    return {{start_time}, {0.0}};
+  }
+  return compute_motion_profile_1d(
+    initial_velocity, braking_lag, assumed_acceleration, start_time, end_time, time_resolution);
+}
+
+std::pair<TimeTrajectory, TravelDistanceTrajectory> compute_motion_profile_1d(
+  const double initial_velocity, double braking_lag, double assumed_acceleration, double start_time,
+  double end_time, double time_resolution)
+{
+  if (start_time >= end_time) {
     return {{start_time}, {0.0}};
   }
 
@@ -629,6 +640,22 @@ const TrajectoryData & EgoTrajectoryCache::get_or_compute_trajectory_data(
   });
 }
 
+double estimate_initial_speed(const autoware_perception_msgs::msg::PredictedPath & predicted_path)
+{
+  constexpr double estimation_duration = 1.0;  // [s]
+
+  const double time_step = rclcpp::Duration(predicted_path.time_step).seconds();
+  if (predicted_path.path.size() < 2 || time_step <= 0.0) {
+    return 0.0;
+  }
+
+  const auto step_count = std::clamp<size_t>(
+    static_cast<size_t>(std::lround(estimation_duration / time_step)), 1U,
+    predicted_path.path.size() - 1U);
+  return autoware::motion_utils::calcSignedArcLength(predicted_path.path, 0, step_count) /
+         (static_cast<double>(step_count) * time_step);
+}
+
 TrajectoryData generate_predicted_path_trajectory(
   const autoware_perception_msgs::msg::PredictedObject & predicted_object,
   const autoware_perception_msgs::msg::PredictedPath & predicted_path, double braking_lag,
@@ -636,8 +663,7 @@ TrajectoryData generate_predicted_path_trajectory(
 
 {
   auto [times, distances] = time_distance::compute_motion_profile_1d(
-    predicted_object.kinematics.initial_twist_with_covariance.twist, braking_lag,
-    assumed_acceleration, 0.0,
+    estimate_initial_speed(predicted_path), braking_lag, assumed_acceleration, 0.0,
     std::min(
       max_time, predicted_path.path.size() * rclcpp::Duration(predicted_path.time_step).seconds()),
     time_resolution);
