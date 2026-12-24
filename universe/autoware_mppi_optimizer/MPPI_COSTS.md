@@ -380,14 +380,14 @@ Distances are computed from a four-circle conservative approximation of the ego 
 circle centers lie along the vehicle centerline and each circle encloses its corresponding
 longitudinal box slice.
 
-On the GPU, road/drivable distances use a 1024 x 1024, 0.15 m 2D texture and obstacle distances use
-a 512 x 512 x H, 0.30 m 3D texture. Hardware interpolation smooths the sampled field. Samples
+On the GPU, road/drivable distances use a 1024 x 1024, 0.15 m 2D texture. Obstacle costs and the
+hard obstacle check use exact box geometry, with per-cell obstacle masks on a 512 x 512, 0.30 m grid
+as broad phase. Hardware interpolation smooths the sampled field. Samples
 outside a texture grid fall back to exact segment/OBB geometry, rather than using clamped texture
 coordinates. CPU breakdowns use analytic geometry, so texture-resolution differences are expected.
 Vegetation has a distinct CPU/GPU approximation and out-of-grid policy, described in section 9.5.
-The obstacle texture includes stationary and moving hypotheses; the 2D field contains road borders,
-drivable boundaries, and vegetation. Obstacle rollout queries select a layer center rather than
-interpolating across time.
+The obstacle masks include stationary and moving hypotheses; the 2D field contains road borders,
+drivable boundaries, and vegetation.
 
 ### 9.1 Obstacle barrier
 

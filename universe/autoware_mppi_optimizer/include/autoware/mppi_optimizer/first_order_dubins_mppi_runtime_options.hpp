@@ -29,13 +29,11 @@ struct FirstOrderDubinsMppiRuntimeOptions
   /** Return the road-border and drivable-area distance fields as RViz costmap layers. */
   bool enable_static_costmap_debug{false};
   /**
-   * Copy one slice of the obstacle distance texture (already built for the rollouts) to the host
-   * and return it in the optimization result. The copy is queued on the rollout stream and read
-   * back with the result, so it adds no synchronization point, and is skipped while the texture
-   * is unchanged.
+   * Evaluate the obstacle soft violation on the obstacle grid at one prediction step, on the host,
+   * and return it in the optimization result.
    */
   bool enable_obstacle_costmap_debug{false};
-  /** Obstacle texture time slice returned by the costmap debug (post-step index). */
+  /** Prediction step shown by the obstacle costmap debug (post-step index). */
   int obstacle_costmap_time_step{0};
   /** Capture sampled rollouts after every MPPI iteration and publish them as debug markers. */
   bool enable_iteration_rollout_debug{false};

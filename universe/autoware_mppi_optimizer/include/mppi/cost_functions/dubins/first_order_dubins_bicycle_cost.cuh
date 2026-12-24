@@ -426,11 +426,6 @@ public:
    * by default. Takes effect at the next road-border update. */
   void setRoadBorderBroadphaseEnabled(bool on) { road_border_broadphase_enabled_ = on; }
   bool road_border_broadphase_enabled_ = true;
-  /** Split obstacle distance map: obstacles active at every step with a bitwise-identical pose
-   * are evaluated once per texel instead of once per step slice (bitwise identical); on by
-   * default. */
-  void setSplitObstacleMapEnabled(bool on) { split_obstacle_map_enabled_ = on; }
-  bool split_obstacle_map_enabled_ = true;
 
   /** Diagnostic baseline switch; no ROS parameter. Call with exclusive access. */
   void setProjectionPruningEnabled(bool enabled)
@@ -476,16 +471,14 @@ public:
   void clearDrivableArea();
 
   /**
-   * Queue an asynchronous copy of one obstacle texture slice into pinned host memory. The copy is
-   * ordered on the rollout stream, so call it after commitDataUpdate() and before
-   * computeControl(); the controller's own synchronization then completes it. The copy is
-   * skipped while the texture has not been rebuilt since the last copy of the same slice.
-   * @return false when no valid obstacle texture is available.
+   * Select the time step and grid of the next obstacle costmap. Call it after commitDataUpdate().
+   * @return false when the obstacle grid is not valid yet.
    */
   __host__ bool enqueueObstacleCostmap(int time_step);
 
   /**
-   * Hand out the slice queued by enqueueObstacleCostmap() (once). Coordinates are in the cost's
+   * Hand out the costmap selected by enqueueObstacleCostmap() (once), evaluated on the host from
+   * the obstacle geometry. Coordinates are in the cost's
    * local frame; frame_id, stamp and ego pose are left to the caller.
    */
   __host__ bool collectObstacleCostmap(
@@ -511,12 +504,6 @@ public:
 
   /** Number of device-to-host static texture copies issued so far. */
   [[nodiscard]] std::uint64_t staticCostmapCopyCount() const { return static_costmap_copy_count_; }
-
-  /** Number of device-to-host slice copies issued so far. */
-  [[nodiscard]] std::uint64_t obstacleCostmapCopyCount() const
-  {
-    return obstacle_costmap_copy_count_;
-  }
 
   /** Euclidean position error squared: ||p - ref[t]||^2. */
   __host__ __device__ float computeTrackValue(
@@ -583,10 +570,8 @@ public:
   __host__ __device__ float distanceToClosestVegetation(float x, float y, float yaw) const;
 
   /**
-   * Signed clearance from the ego's four-circle spine approximation to the closest obstacle.
-   * GPU rollout samples the point ESDF at each circle center; host replay evaluates the same
-   * circle-to-box geometry analytically.
-   * Supplying closest_obstacle forces analytical evaluation and returns the nearest index.
+   * Signed clearance from the ego's four-circle spine approximation to the closest obstacle,
+   * evaluated analytically. Supplying closest_obstacle returns the nearest index.
    */
   __host__ __device__ float distanceToClosestObstacle(
     float x, float y, float yaw, int timestep, int * closest_obstacle = nullptr) const;
@@ -694,7 +679,6 @@ private:
   __host__ void distanceMapStateToDevice();
   __host__ void uploadVegetationCollisionPoints();
   __host__ void releaseDistanceMapResources();
-  __host__ void ensureObstacleCostmapResources();
   __host__ void ensureStaticCostmapResources();
 
   bool preferred_lane_center_geometry_dirty_ = false;
@@ -718,17 +702,10 @@ private:
   bool nearest_segment_refresh_pending_ = false;
   bool nearest_segment_geometry_dirty_ = false;
 
-  mppi::memory::PinnedHostBuffer<float> obstacle_costmap_host_{};
-  cudaEvent_t obstacle_costmap_done_ = nullptr;
   bool obstacle_costmap_pending_ = false;
   bool obstacle_costmap_empty_ = true;
   int obstacle_costmap_time_step_ = 0;
   DistanceMapTextureGrid obstacle_costmap_grid_{};
-  /** The pinned buffer holds slice obstacle_costmap_cached_step_ of that texture build. */
-  bool obstacle_costmap_cached_ = false;
-  std::uint64_t obstacle_costmap_cached_build_ = 0;
-  int obstacle_costmap_cached_step_ = 0;
-  std::uint64_t obstacle_costmap_copy_count_ = 0;
   /** Interleaved (road border, drivable area) distances of the static texture build below. */
   mppi::memory::PinnedHostBuffer<float> static_costmap_host_{};
   cudaEvent_t static_costmap_done_ = nullptr;
@@ -740,7 +717,6 @@ private:
   std::uint64_t static_costmap_cached_build_ = 0;
   std::uint64_t static_costmap_copy_count_ = 0;
   std::uint64_t static_texture_build_count_ = 0;
-  std::uint64_t obstacle_texture_build_count_ = 0;
 };
 
 template <int NUM_TIMESTEPS>

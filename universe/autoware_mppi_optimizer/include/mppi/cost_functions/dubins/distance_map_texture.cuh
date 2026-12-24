@@ -48,7 +48,6 @@ struct alignas(16) DistanceMapTextureState
   bool preferred_lane_center_texture_valid_ = false;
   std::uint64_t preferred_lane_center_build_count_ = 0;
   cudaTextureObject_t static_distance_texture_ = 0;
-  cudaTextureObject_t obstacle_distance_texture_ = 0;
   cudaTextureObject_t nearest_segment_texture_ = 0;
   bool road_border_texture_valid_ = false;
   bool drivable_area_texture_valid_ = false;
@@ -121,10 +120,8 @@ struct alignas(16) DistanceMapTextureState
   static constexpr float kNearestSegmentMapPadding = 10.0F;
 
   cudaArray_t static_distance_array_ = nullptr;
-  cudaArray_t obstacle_distance_array_ = nullptr;
   cudaArray_t nearest_segment_array_ = nullptr;
   cudaSurfaceObject_t static_distance_surface_ = 0;
-  cudaSurfaceObject_t obstacle_distance_surface_ = 0;
   cudaSurfaceObject_t nearest_segment_surface_ = 0;
 };
 
