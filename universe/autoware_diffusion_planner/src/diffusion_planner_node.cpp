@@ -150,9 +150,18 @@ DiffusionPlanner::DiffusionPlanner(const rclcpp::NodeOptions & options)
     }
   }
 
-  timer_ = autoware::agnocast_wrapper::create_timer(
-    this, get_clock(), rclcpp::Rate(params_.planning_frequency_hz).period(),
-    std::bind(&DiffusionPlanner::on_timer, this));
+  if (this->declare_parameter<bool>("plan_on_timer", true)) {
+    auto poller = autoware::agnocast_wrapper::polling::create_polling_subscriber<TrackedObjects>(
+      this, "~/input/tracked_objects", 1);
+    sub_tracked_objects_ = poller;
+    timer_ = autoware::agnocast_wrapper::create_timer(
+      this, get_clock(), rclcpp::Rate(params_.planning_frequency_hz).period(),
+      [this, poller]() { plan(poller->take_data()); });
+  } else {
+    sub_tracked_objects_ = create_subscription<TrackedObjects>(
+      "~/input/tracked_objects", rclcpp::QoS{1},
+      [this](std::shared_ptr<const TrackedObjects> msg) { plan(msg); });
+  }
 
   sub_map_ = create_subscription<HADMapBin>(
     "~/input/vector_map", rclcpp::QoS{1}.transient_local(),
@@ -547,9 +556,8 @@ void DiffusionPlanner::publish_debug_markers(
   }
 }
 
-void DiffusionPlanner::on_timer()
+void DiffusionPlanner::plan(const std::shared_ptr<const TrackedObjects> & objects)
 {
-  // Timer callback function
   autoware_utils_debug::ScopedTimeTrack st(__func__, *time_keeper_);
   stop_watch_ptr_ = std::make_unique<autoware_utils_system::StopWatch<std::chrono::milliseconds>>();
   stop_watch_ptr_->tic("processing_time");
@@ -576,7 +584,6 @@ void DiffusionPlanner::on_timer()
   }
 
   // Take data from subscribers
-  auto objects = sub_tracked_objects_->take_data();
   auto ego_kinematic_state = sub_current_odometry_->take_data();
   auto ego_acceleration = sub_current_acceleration_->take_data();
   auto traffic_signals = sub_traffic_signals_->take_data();
