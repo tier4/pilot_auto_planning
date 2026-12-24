@@ -634,13 +634,15 @@ double estimate_initial_speed(const autoware_perception_msgs::msg::PredictedPath
 {
   constexpr double estimation_duration = 1.0 - 1e-3;  // [s]
 
+  const auto & path = predicted_path.path;
+  const double time_step = rclcpp::Duration(predicted_path.time_step).seconds();
+
   // Sum of the point intervals, so the speed is positive for a reversing object as well.
   double travel_distance = 0.0;
   double elapsed_time = 0.0;
-  for (size_t i = 1; i < predicted_path.path.size() && elapsed_time < estimation_duration; ++i) {
-    travel_distance += autoware_utils_geometry::calc_distance3d(
-      predicted_path.path.at(i - 1), predicted_path.path.at(i));
-    elapsed_time += rclcpp::Duration(predicted_path.time_step).seconds();
+  for (size_t i = 1; i < path.size() && elapsed_time < estimation_duration; ++i) {
+    travel_distance += autoware_utils_geometry::calc_distance3d(path.at(i - 1), path.at(i));
+    elapsed_time += time_step;
   }
   return elapsed_time > 0.0 ? travel_distance / elapsed_time : 0.0;
 }
