@@ -29,7 +29,7 @@ struct FirstOrderDubinsMppiRuntimeOptions
   /** Return the road-border and drivable-area distance fields as RViz costmap layers. */
   bool enable_static_costmap_debug{false};
   /**
-   * Copy one slice of the obstacle distance texture (already built for the rollouts) to the host
+   * Fill the obstacle distance texture on every obstacle change and copy one slice to the host
    * and return it in the optimization result. The copy is queued on the rollout stream and read
    * back with the result, so it adds no synchronization point, and is skipped while the texture
    * is unchanged.

@@ -120,8 +120,9 @@ otherwise a single transparent cell is published.
   rollout stream before `computeControl()`, whose synchronization completes it. The copy is skipped
   while the texture is unchanged, but enabled debug still incurs host snapshot generation. Conversion
   to an occupancy grid is skipped while nobody subscribes. The snapshot is returned in
-  `FirstOrderDubinsMppiDebug::obstacle_costmap` with the result. Disabled (the default), this
-  feature incurs no cost.
+  `FirstOrderDubinsMppiDebug::obstacle_costmap` with the result. The obstacle texture is filled
+  only while this is enabled, once per obstacle change. Disabled (the default), this feature
+  incurs no cost.
 
 ## Offline debug logging + retune
 

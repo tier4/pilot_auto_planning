@@ -476,7 +476,8 @@ public:
   void clearDrivableArea();
 
   /**
-   * Queue an asynchronous copy of one obstacle texture slice into pinned host memory. The copy is
+   * Queue an asynchronous copy of one obstacle texture slice into pinned host memory. The texture
+   * is filled here, once per obstacle change; the rollouts do not sample it. The copy is
    * ordered on the rollout stream, so call it after commitDataUpdate() and before
    * computeControl(); the controller's own synchronization then completes it. The copy is
    * skipped while the texture has not been rebuilt since the last copy of the same slice.
@@ -583,10 +584,8 @@ public:
   __host__ __device__ float distanceToClosestVegetation(float x, float y, float yaw) const;
 
   /**
-   * Signed clearance from the ego's four-circle spine approximation to the closest obstacle.
-   * GPU rollout samples the point ESDF at each circle center; host replay evaluates the same
-   * circle-to-box geometry analytically.
-   * Supplying closest_obstacle forces analytical evaluation and returns the nearest index.
+   * Signed clearance from the ego's four-circle spine approximation to the closest obstacle,
+   * evaluated analytically. Supplying closest_obstacle returns the nearest index.
    */
   __host__ __device__ float distanceToClosestObstacle(
     float x, float y, float yaw, int timestep, int * closest_obstacle = nullptr) const;
@@ -682,6 +681,7 @@ private:
   __host__ void rebuildStaticDistanceTexture(
     bool update_road_border, bool update_drivable_area, bool update_vegetation);
   __host__ void rebuildObstacleDistanceTexture();
+  __host__ void fillObstacleDistanceTexture();
   __host__ void rebuildNearestSegmentTexture();
   __host__ void refreshNearestSegmentTexture(bool geometry_changed);
   __host__ void refreshNearestSegmentTextureNow();
@@ -741,6 +741,8 @@ private:
   std::uint64_t static_costmap_copy_count_ = 0;
   std::uint64_t static_texture_build_count_ = 0;
   std::uint64_t obstacle_texture_build_count_ = 0;
+  /** obstacle_texture_build_count_ for which the obstacle distance texture was last filled. */
+  std::uint64_t obstacle_texture_filled_build_ = 0;
 };
 
 template <int NUM_TIMESTEPS>

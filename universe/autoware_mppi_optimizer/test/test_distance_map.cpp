@@ -1214,6 +1214,7 @@ TEST_F(DistanceMapGpuTest, StaticObstacleIsExtrudedAcrossTime)
   constexpr float half_length = 0.8F;
   constexpr float half_width = 0.5F;
   cost_->setOrientedBoxObstacles(&x, &y, &yaw, &half_length, &half_width, 1);
+  ASSERT_TRUE(cost_->enqueueObstacleCostmap(0));  // fills the obstacle texture
   const float at_start = sampleObstacleTexture(*cost_, 4.0F, 0.0F, 0, stream());
   const float at_end = sampleObstacleTexture(*cost_, 4.0F, 0.0F, kTestHorizon - 1, stream());
   EXPECT_FLOAT_EQ(at_start, at_end);
@@ -1232,6 +1233,7 @@ TEST_F(DistanceMapGpuTest, DynamicObstacleFollowsTheTextureTimeAxis)
   cost_->setOrientedBoxObstacleTrajectories(
     x.data(), y.data(), yaw.data(), &half_length, &half_width, 1, kTestHorizon);
 
+  ASSERT_TRUE(cost_->enqueueObstacleCostmap(0));  // fills the obstacle texture
   constexpr float query_x = 10.0F + half_length;
   EXPECT_NEAR(sampleObstacleTexture(*cost_, query_x, 0.0F, 10, stream()), 0.0F, 0.02F);
   EXPECT_NEAR(sampleObstacleTexture(*cost_, query_x, 0.0F, 0, stream()), 10.0F, 0.02F);
@@ -1245,6 +1247,7 @@ TEST_F(DistanceMapGpuTest, OrientedBoxDistanceMatchesAnalyticalValue)
   constexpr float half_length = 2.0F;
   constexpr float half_width = 0.5F;
   cost_->setOrientedBoxObstacles(&x, &y, &yaw, &half_length, &half_width, 1);
+  ASSERT_TRUE(cost_->enqueueObstacleCostmap(0));  // fills the obstacle texture
   constexpr float expected_distance = 2.0F;
   const float query_radius = half_length + expected_distance;
   const float query_x = query_radius * 0.70710678118F;

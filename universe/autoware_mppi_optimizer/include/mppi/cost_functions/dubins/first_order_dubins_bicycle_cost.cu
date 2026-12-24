@@ -1396,38 +1396,6 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
   computeEgoSpineCircles(
     ego_cx, ego_cy, ego_cos, ego_sin, ego_half_length, ego_half_width, circle_x, circle_y,
     circle_radius);
-#ifdef __CUDA_ARCH__
-  const cudaTextureObject_t obstacle_distance_texture =
-    texture_state_.obstacle_texture_valid_ ? texture_state_.obstacle_distance_texture_ : 0;
-  if (obstacle_distance_texture != 0 && closest_obstacle == nullptr) {
-    float texture_x[kEgoSpineCircleCount];
-    float texture_y[kEgoSpineCircleCount];
-    bool all_circles_in_bounds = true;
-#pragma unroll
-    for (int circle = 0; circle < kEgoSpineCircleCount; ++circle) {
-      texture_x[circle] = (circle_x[circle] - texture_state_.obstacle_distance_map_grid_.origin_x) /
-                          texture_state_.obstacle_distance_map_grid_.resolution;
-      texture_y[circle] = (circle_y[circle] - texture_state_.obstacle_distance_map_grid_.origin_y) /
-                          texture_state_.obstacle_distance_map_grid_.resolution;
-      all_circles_in_bounds =
-        all_circles_in_bounds &&
-        textureCoordinateInBounds(
-          texture_x[circle], texture_y[circle], texture_state_.obstacle_distance_map_grid_);
-    }
-    if (all_circles_in_bounds) {
-      const float texture_t = static_cast<float>(t) + 0.5F;
-      float minimum = kDistanceMapEmptyDistance;
-#pragma unroll
-      for (int circle = 0; circle < kEgoSpineCircleCount; ++circle) {
-        minimum = fminf(
-          minimum,
-          tex3D<float>(obstacle_distance_texture, texture_x[circle], texture_y[circle], texture_t) -
-            circle_radius);
-      }
-      return minimum;
-    }
-  }
-#endif
   return distanceToClosestObstacleAnalyticalFallback(
     circle_x, circle_y, circle_radius, t, runtimeData(), closest_obstacle);
 }
@@ -1909,28 +1877,10 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
   // Hard safety is independent of every soft barrier weight.
   const bool check_safety = safety_violation != nullptr || rollout_status != nullptr;
   if (check_safety) {
-    const auto static_margins = this->params_.obstacleMarginProfile(true);
-    const auto dynamic_margins = this->params_.obstacleMarginProfile(false);
-    const float obstacle_distance = distanceToClosestObstacle(x, y, yaw, timestep);
-    float resolution = 0.0F;
-#ifdef __CUDA_ARCH__
-    if (texture_state_.obstacle_texture_valid_) {
-      resolution = texture_state_.obstacle_distance_map_grid_.resolution;
-    }
-#endif
-    const float collision_reach = fmaxf(
-      fmaxf(static_margins.collision_lon, static_margins.collision_lat),
-      fmaxf(dynamic_margins.collision_lon, dynamic_margins.collision_lat));
-    if (
-      (safety_violation != nullptr || rollout_status != nullptr) &&
-      distanceFieldMayIntersectInflatedRectangle(
-        obstacle_distance, collision_reach, resolution, x, y)) {
-      int intersecting_obstacle = -1;
-      const bool collision =
-        egoIntersectsObstacleAtStep(x, y, yaw, timestep, &intersecting_obstacle);
-      if (safety_violation != nullptr) *safety_violation = *safety_violation || collision;
-      markSafetyViolation(rollout_status, collision, 2, timestep, intersecting_obstacle);
-    }
+    int intersecting_obstacle = -1;
+    const bool collision = egoIntersectsObstacleAtStep(x, y, yaw, timestep, &intersecting_obstacle);
+    if (safety_violation != nullptr) *safety_violation = *safety_violation || collision;
+    markSafetyViolation(rollout_status, collision, 2, timestep, intersecting_obstacle);
   }
   if (check_safety) {
     const bool collision = egoIntersectsVegetation(x, y, yaw);

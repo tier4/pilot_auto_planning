@@ -1012,19 +1012,11 @@ __host__ void FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, 
 
 template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
 __host__ void FirstOrderDubinsBicycleCostImpl<
-  CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::rebuildObstacleDistanceTexture()
+  CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::fillObstacleDistanceTexture()
 {
-  if (!this->GPUMemStatus_) {
+  if (obstacle_texture_filled_build_ == obstacle_texture_build_count_) {
     return;
   }
-  this->texture_state_.obstacle_texture_has_obstacles_ = this->runtimeData().num_obstacles_ > 0;
-  if (!this->texture_state_.obstacle_texture_has_obstacles_) {
-    this->texture_state_.obstacle_texture_valid_ = true;
-    return;
-  }
-  mppi::instrumentation::ScopedNvtxRange range(
-    "MPPI/distance_map_obstacle", mppi::instrumentation::NvtxColor::MAP_GENERATION, this->stream_);
-  ensureDistanceMapResources();
   const dim3 block(16, 16, 1);
   const dim3 grid(
     (this->texture_state_.obstacle_distance_map_grid_.width + static_cast<int>(block.x) - 1) /
@@ -1061,6 +1053,24 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
       this->texture_state_.obstacle_distance_map_grid_);
   }
   HANDLE_ERROR(cudaGetLastError());
+  obstacle_texture_filled_build_ = obstacle_texture_build_count_;
+}
+
+template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
+__host__ void FirstOrderDubinsBicycleCostImpl<
+  CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::rebuildObstacleDistanceTexture()
+{
+  if (!this->GPUMemStatus_) {
+    return;
+  }
+  this->texture_state_.obstacle_texture_has_obstacles_ = this->runtimeData().num_obstacles_ > 0;
+  if (!this->texture_state_.obstacle_texture_has_obstacles_) {
+    this->texture_state_.obstacle_texture_valid_ = true;
+    return;
+  }
+  mppi::instrumentation::ScopedNvtxRange range(
+    "MPPI/distance_map_obstacle", mppi::instrumentation::NvtxColor::MAP_GENERATION, this->stream_);
+  ensureDistanceMapResources();
   this->texture_state_.obstacle_texture_valid_ = true;
   ++obstacle_texture_build_count_;
   if (obstacle_mask_enabled_) {
@@ -1175,8 +1185,9 @@ __host__ bool FirstOrderDubinsBicycleCostImpl<
   }
 
   ensureObstacleCostmapResources();
-  // The texture is the optimizer's own distance field and is only rebuilt when the obstacles or
-  // its grid change. Re-copy it only then; otherwise the previous pinned copy is still exact.
+  fillObstacleDistanceTexture();
+  // The texture only changes when the obstacles or its grid change. Re-copy it only then;
+  // otherwise the previous pinned copy is still exact.
   if (
     obstacle_costmap_cached_ && obstacle_costmap_cached_build_ == obstacle_texture_build_count_ &&
     obstacle_costmap_cached_step_ == step) {
