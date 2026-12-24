@@ -331,6 +331,12 @@ TEST(TrajectoryUtilitiesTest, EstimateInitialSpeedFromPredictedPath)
 
   path.time_step = rclcpp::Duration::from_seconds(0.0);
   EXPECT_DOUBLE_EQ(trajectory::estimate_initial_speed(path), 0.0);
+
+  // A time step of 0.1 s does not add up to exactly one second in floating point.
+  auto fine_path = create_constant_speed_path(create_pose(0.0, 0.0), 0.4, 11);
+  fine_path.time_step = rclcpp::Duration::from_seconds(0.1);
+  fine_path.path.push_back(create_pose(20.0, 0.0));
+  EXPECT_NEAR(trajectory::estimate_initial_speed(fine_path), 2.0, 1e-6);
 }
 
 TEST(TrajectoryUtilitiesTest, PredictedPathTrajectoryOfConstantSpeedVehicleFollowsMotionProfile)
