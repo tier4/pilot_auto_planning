@@ -36,18 +36,24 @@ protected:
     twist.linear.y = vy;
     return twist;
   }
+
+  static double to_speed(const geometry_msgs::msg::Twist & twist)
+  {
+    return std::hypot(twist.linear.x, twist.linear.y);
+  }
 };
 
-TEST_F(TimeDistanceTest, ZeroInitialVelocity)
+TEST_F(TimeDistanceTest, ZeroInitialVelocityStaysInPlace)
 {
   auto twist = create_twist(0.0, 0.0);
   auto [times, distances] =
-    compute_motion_profile_1d(twist, 1.0, 1.0, 0.0, 5.0, kDefaultTimeResolution);
+    compute_motion_profile_1d(to_speed(twist), 1.0, 0.0, 0.0, 5.0, kDefaultTimeResolution);
 
-  ASSERT_EQ(times.size(), 1u);
-  ASSERT_EQ(distances.size(), 1u);
-  EXPECT_DOUBLE_EQ(times[0], 0.0);
-  EXPECT_DOUBLE_EQ(distances[0], 0.0);
+  EXPECT_DOUBLE_EQ(times.front(), 0.0);
+  EXPECT_NEAR(times.back(), 5.0, 1e-6);
+  for (const double distance : distances) {
+    EXPECT_DOUBLE_EQ(distance, 0.0);
+  }
 }
 
 TEST_F(TimeDistanceTest, ConstantVelocity)
@@ -58,7 +64,7 @@ TEST_F(TimeDistanceTest, ConstantVelocity)
   double end_time = 3.05;
 
   auto [times, distances] =
-    compute_motion_profile_1d(twist, lag, accel, 0.0, end_time, kDefaultTimeResolution);
+    compute_motion_profile_1d(to_speed(twist), lag, accel, 0.0, end_time, kDefaultTimeResolution);
 
   EXPECT_EQ(times.front(), 0.0);
   EXPECT_NEAR(times.back(), end_time, 1e-6);
@@ -77,7 +83,7 @@ TEST_F(TimeDistanceTest, Acceleration)
   double end_time = 2.05;
 
   auto [times, distances] =
-    compute_motion_profile_1d(twist, lag, accel, 0.0, end_time, kDefaultTimeResolution);
+    compute_motion_profile_1d(to_speed(twist), lag, accel, 0.0, end_time, kDefaultTimeResolution);
 
   ASSERT_FALSE(times.empty());
 
@@ -102,7 +108,7 @@ TEST_F(TimeDistanceTest, DecelerationAndStop)
   double end_time = 5.0;
 
   auto [times, distances] =
-    compute_motion_profile_1d(twist, lag, accel, 0.0, end_time, kDefaultTimeResolution);
+    compute_motion_profile_1d(to_speed(twist), lag, accel, 0.0, end_time, kDefaultTimeResolution);
 
   double expected_stop_time = 3.0;
 
@@ -126,7 +132,7 @@ TEST_F(TimeDistanceTest, LagLongerThanMaxTime)
   double end_time = 2.05;
 
   auto [times, distances] =
-    compute_motion_profile_1d(twist, lag, accel, 0.0, end_time, kDefaultTimeResolution);
+    compute_motion_profile_1d(to_speed(twist), lag, accel, 0.0, end_time, kDefaultTimeResolution);
 
   for (size_t i = 0; i < times.size(); ++i) {
     double t = times[i];
@@ -143,7 +149,7 @@ TEST_F(TimeDistanceTest, SamplesStayWithinRangeAndMonotonicWhenStopTimeExceedsEn
   const double expected_stop_time = 2.97;
 
   auto [times, distances] =
-    compute_motion_profile_1d(twist, lag, accel, 0.0, end_time, kDefaultTimeResolution);
+    compute_motion_profile_1d(to_speed(twist), lag, accel, 0.0, end_time, kDefaultTimeResolution);
 
   ASSERT_FALSE(times.empty());
   ASSERT_EQ(times.size(), distances.size());

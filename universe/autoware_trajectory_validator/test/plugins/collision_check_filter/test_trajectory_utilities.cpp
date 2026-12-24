@@ -225,7 +225,178 @@ DracArtifact assess_stationary_collision(
     lanelet_map, stop_trackers, drac_param_map, GlobalParams{});
 }
 
+constexpr double kPredictionTimeStep = 0.5;
+
+autoware_perception_msgs::msg::PredictedPath create_constant_speed_path(
+  const geometry_msgs::msg::Pose & start, const double speed, const size_t point_count)
+{
+  const double yaw = tf2::getYaw(start.orientation);
+  autoware_perception_msgs::msg::PredictedPath predicted_path;
+  predicted_path.time_step = rclcpp::Duration::from_seconds(kPredictionTimeStep);
+  for (size_t i = 0; i < point_count; ++i) {
+    const double distance = speed * kPredictionTimeStep * static_cast<double>(i);
+    predicted_path.path.push_back(create_pose(
+      start.position.x + distance * std::cos(yaw), start.position.y + distance * std::sin(yaw),
+      yaw));
+  }
+  return predicted_path;
+}
+
+// Ego drives along the x axis at 8 m/s; a pedestrian beside the road at x = crossing_x has a
+// crossing path at 1.39 m/s, whatever its current speed is.
+DracArtifact assess_crossing_pedestrian(const double current_speed, const double crossing_x)
+{
+  constexpr double ego_speed = 8.0;
+  constexpr double crossing_speed = 1.39;
+
+  CandidateTrajectory candidate_trajectory;
+  for (size_t i = 0; i <= 80; ++i) {
+    const double time = 0.1 * static_cast<double>(i);
+    TrajectoryPoint point;
+    point.pose = create_pose(ego_speed * time, 0.0);
+    point.longitudinal_velocity_mps = ego_speed;
+    point.time_from_start = rclcpp::Duration::from_seconds(time);
+    candidate_trajectory.points.push_back(point);
+  }
+
+  const auto pedestrian_pose = create_pose(crossing_x, -4.0, M_PI_2);
+  auto object = create_predicted_object(
+    pedestrian_pose, create_twist(current_speed), create_bounding_box_shape(0.6, 0.6),
+    {create_constant_speed_path(pedestrian_pose, crossing_speed, 25)});
+  object.classification.front().label =
+    autoware_perception_msgs::msg::ObjectClassification::PEDESTRIAN;
+  autoware_perception_msgs::msg::PredictedObjects predicted_objects;
+  predicted_objects.objects = {object};
+
+  DracParams params;
+  params.pet_margin.object_earlier_judgement_bias = 0.0;
+  params.constant_curvature.enable_assessment = false;
+  params.map_based.enable_assessment = true;
+  // The pedestrian is not expected to yield.
+  params.map_based.object_prioritized_ego_earlier.object_drac_acceleration = {-0.0, -0.0};
+
+  nav_msgs::msg::Odometry odometry;
+  odometry.twist.twist = create_twist(ego_speed);
+  const rclcpp::Time stamp(predicted_objects.header.stamp);
+  const trajectory::EgoTrajectoryCache ego_trajectory_cache(
+    candidate_trajectory, stamp, stamp, kDefaultTimeResolution, create_vehicle_info());
+  trajectory::ObjectTrajectoryCache object_trajectory_cache;
+  object_trajectory_cache.update(stamp, kDefaultTimeResolution);
+  StopTrackers stop_trackers;
+  const lanelet::LaneletMap lanelet_map;
+
+  return collision_timing_assessment::assess(
+    ego_trajectory_cache, object_trajectory_cache, true, odometry, predicted_objects, lanelet_map,
+    stop_trackers, DracParamMap{{"pedestrian", params}}, GlobalParams{});
+}
+
 }  // namespace
+
+TEST(CollisionTimingAssessmentTest, CrossingPathIsAssessedRegardlessOfCurrentSpeed)
+{
+  // crossing_x selects which side enters the conflict area first.
+  const std::vector<std::pair<double, std::string>> cases = {
+    {25.0, "map_based, object prioritized, object earlier"},
+    {18.0, "map_based, object prioritized, ego earlier"}};
+  for (const auto & [crossing_x, method] : cases) {
+    const auto reference = assess_crossing_pedestrian(1.39, crossing_x);
+    ASSERT_EQ(reference.evaluations.size(), 1U) << method;
+    EXPECT_EQ(reference.evaluations.front().method, method);
+    EXPECT_GT(reference.risk, RiskLevel::SAFE) << method;
+
+    for (const double current_speed : {0.0, 0.05, 0.3, 0.7}) {
+      const auto artifact = assess_crossing_pedestrian(current_speed, crossing_x);
+      ASSERT_EQ(artifact.evaluations.size(), 1U) << method << ", " << current_speed;
+      EXPECT_EQ(artifact.evaluations.front().method, method) << current_speed;
+      EXPECT_EQ(artifact.risk, reference.risk) << method << ", " << current_speed;
+    }
+  }
+}
+
+TEST(TrajectoryUtilitiesTest, EstimateInitialSpeedFromPredictedPath)
+{
+  const auto start = create_pose(1.0, 2.0, M_PI_4);
+  const auto speed = [&](const size_t point_count) {
+    return trajectory::estimate_initial_speed(create_constant_speed_path(start, 1.39, point_count));
+  };
+  EXPECT_NEAR(speed(25), 1.39, 1e-6);
+  EXPECT_NEAR(speed(2), 1.39, 1e-6);  // shorter than one second
+  EXPECT_DOUBLE_EQ(speed(1), 0.0);
+  EXPECT_DOUBLE_EQ(speed(0), 0.0);
+
+  // Only the first second counts.
+  auto path = create_constant_speed_path(create_pose(0.0, 0.0), 2.0, 3);
+  path.path.push_back(create_pose(20.0, 0.0));
+  EXPECT_NEAR(trajectory::estimate_initial_speed(path), 2.0, 1e-6);
+
+  path.time_step = rclcpp::Duration::from_seconds(0.0);
+  EXPECT_DOUBLE_EQ(trajectory::estimate_initial_speed(path), 0.0);
+
+  // A time step of 0.1 s does not add up to exactly one second in floating point.
+  auto fine_path = create_constant_speed_path(create_pose(0.0, 0.0), 0.4, 11);
+  fine_path.time_step = rclcpp::Duration::from_seconds(0.1);
+  fine_path.path.push_back(create_pose(20.0, 0.0));
+  EXPECT_NEAR(trajectory::estimate_initial_speed(fine_path), 2.0, 1e-6);
+}
+
+TEST(TrajectoryUtilitiesTest, PredictedPathTrajectoryOfConstantSpeedVehicleFollowsMotionProfile)
+{
+  constexpr double speed = 10.0;
+  const auto path = create_constant_speed_path(create_pose(0.0, 0.0), speed, 21);
+  const auto object = create_predicted_object(
+    create_pose(0.0, 0.0), create_twist(speed), create_bounding_box_shape(), {path});
+
+  for (const double acceleration : {0.0, -0.5, -1.2, -3.0}) {
+    const auto actual = trajectory::generate_predicted_path_trajectory(
+      object, path, 0.0, acceleration, 8.0, rclcpp::Time{}, kDefaultTimeResolution);
+    // Profile computed from the current twist, as before the speed was taken from the path.
+    const auto [times, distances] = trajectory::time_distance::compute_motion_profile_1d(
+      speed, 0.0, acceleration, 0.0, 8.0, kDefaultTimeResolution);
+    ASSERT_EQ(actual.size(), times.size()) << acceleration;
+    for (size_t i = 0; i < times.size(); ++i) {
+      EXPECT_NEAR(actual.getTimes().at(i), times.at(i), 1e-6);
+      EXPECT_NEAR(actual.getPoses().at(i).position.x, distances.at(i), 1e-6);
+    }
+  }
+}
+
+TEST(TrajectoryUtilitiesTest, PredictedPathTrajectoryFollowsReversingPath)
+{
+  // Heading is +x while the path goes to -x.
+  auto path = create_constant_speed_path(create_pose(0.0, 0.0), -2.0, 17);
+  const auto object = create_predicted_object(
+    create_pose(0.0, 0.0), create_twist(-2.0), create_bounding_box_shape(), {path});
+
+  EXPECT_NEAR(trajectory::estimate_initial_speed(path), 2.0, 1e-6);
+  const auto actual = trajectory::generate_predicted_path_trajectory(
+    object, path, 0.0, 0.0, 8.0, rclcpp::Time{}, kDefaultTimeResolution);
+  EXPECT_NEAR(actual.getTimes().back(), 8.0, 1e-6);
+  for (size_t i = 0; i < actual.size(); ++i) {
+    EXPECT_NEAR(actual.getPoses().at(i).position.x, -2.0 * actual.getTimes().at(i), 1e-6);
+    EXPECT_NEAR(tf2::getYaw(actual.getPoses().at(i).orientation), 0.0, 1e-6);
+  }
+}
+
+TEST(TrajectoryUtilitiesTest, PredictedPathTrajectoryKeepsStationaryObjectInPlace)
+{
+  const auto pose = create_pose(3.0, 4.0);
+  for (const size_t point_count : {1U, 2U, 17U}) {
+    const auto path = create_constant_speed_path(pose, 0.0, point_count);
+    const auto object =
+      create_predicted_object(pose, create_twist(0.0), create_bounding_box_shape(), {path});
+    for (const double acceleration : {0.0, -1.0}) {
+      const auto actual = trajectory::generate_predicted_path_trajectory(
+        object, path, 0.0, acceleration, 8.0, rclcpp::Time{}, kDefaultTimeResolution);
+      EXPECT_NEAR(
+        actual.getTimes().back(),
+        std::min(8.0, kPredictionTimeStep * static_cast<double>(point_count)), 1e-6);
+      for (const auto & p : actual.getPoses()) {
+        EXPECT_NEAR(p.position.x, 3.0, 1e-6);
+        EXPECT_NEAR(p.position.y, 4.0, 1e-6);
+      }
+    }
+  }
+}
 
 TEST(CollisionCheckParameterTest, StoresObjectEarlierJudgementBiasPerClass)
 {
@@ -663,7 +834,8 @@ TEST(TrajectoryUtilitiesTest, GenerateConstantCurvaturePathTrajectoryMatchesPred
     object, 0.0, 0.0, 0.25, builtin_interfaces::msg::Time{}, kDefaultTimeResolution);
   const auto [expected_times, expected_distances] =
     trajectory::time_distance::compute_motion_profile_1d(
-      initial_twist, 0.0, 0.0, 0.0, 0.25, kDefaultTimeResolution);
+      std::hypot(initial_twist.linear.x, initial_twist.linear.y), 0.0, 0.0, 0.0, 0.25,
+      kDefaultTimeResolution);
   const auto expected_poses = trajectory::pose::constant_curvature_predictor::compute(
     initial_pose, initial_twist, expected_distances);
 

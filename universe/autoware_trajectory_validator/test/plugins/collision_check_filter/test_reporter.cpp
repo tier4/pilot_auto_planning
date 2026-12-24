@@ -83,7 +83,8 @@ protected:
     const double max_time = 10.0;
 
     auto [times, distances] = trajectory::time_distance::compute_motion_profile_1d(
-      twist, assumed_lag, assumed_acceleration, 0.0, max_time, GlobalParams{}.time_resolution);
+      std::hypot(twist.linear.x, twist.linear.y), assumed_lag, assumed_acceleration, 0.0, max_time,
+      GlobalParams{}.time_resolution);
     auto pose_trajectory =
       trajectory::pose::constant_curvature_predictor::compute(initial_pose, twist, distances);
 

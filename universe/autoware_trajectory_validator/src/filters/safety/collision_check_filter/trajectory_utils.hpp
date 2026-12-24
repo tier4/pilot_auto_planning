@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// cspell:ignore Ngon
+
 #ifndef FILTERS__SAFETY__COLLISION_CHECK_FILTER__TRAJECTORY_UTILS_HPP_
 #define FILTERS__SAFETY__COLLISION_CHECK_FILTER__TRAJECTORY_UTILS_HPP_
 
@@ -217,8 +219,8 @@ public:
 namespace autoware::trajectory_validator::plugin::safety::trajectory::time_distance
 {
 std::pair<TimeTrajectory, TravelDistanceTrajectory> compute_motion_profile_1d(
-  const geometry_msgs::msg::Twist & initial_twist, double braking_lag, double assumed_acceleration,
-  double start_time, double end_time, double time_resolution);
+  double initial_velocity, double braking_lag, double assumed_acceleration, double start_time,
+  double end_time, double time_resolution);
 }  // namespace autoware::trajectory_validator::plugin::safety::trajectory::time_distance
 
 namespace autoware::trajectory_validator::plugin::safety::trajectory::pose
@@ -458,6 +460,12 @@ public:
   const TrajectoryData & get_or_compute_trajectory_data(
     const EgoTrajectoryGenerationParams & params) const;
 };
+
+// Average speed over the first second of the predicted path (over the whole path if it is shorter).
+// The object's current twist is not used because the prediction may differ from it, e.g. a crossing
+// path is output for a pedestrian who is still standing. Speed changes predicted after the first
+// second are not reflected, so revisit this when the predictor outputs non-constant speeds.
+double estimate_initial_speed(const autoware_perception_msgs::msg::PredictedPath & predicted_path);
 
 TrajectoryData generate_predicted_path_trajectory(
   const autoware_perception_msgs::msg::PredictedObject & predicted_object,
