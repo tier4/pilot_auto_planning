@@ -29,6 +29,26 @@ metadata.json ml_planner.onnx
 
 This can be downloaded by following [Download artifacts](https://github.com/autowarefoundation/autoware/blob/main/ansible/roles/artifacts/README.md#download-artifacts).
 
+#### Building the TensorRT engine in advance (optional)
+
+With `model.backend: tensorrt`, the node builds the TensorRT engine from the ONNX model on its first start and saves it next to the ONNX as `<onnx stem>_batch<batch_size>_<precision>.engine` (e.g. `ml_planner_batch1_fp32.engine`). It loads that file on later starts instead of building again.
+
+To build the engine without building or running this node, use `scripts/build_trt_engine.py`. It runs `trtexec` with the settings the node uses (1 GiB workspace, no auxiliary streams, batch dimension min=1 and opt=max=`batch_size`), and saves the engine under the name the node looks for.
+
+```bash
+# fp32, batch_size 1 (the defaults in ml_planner.param.yaml)
+./scripts/build_trt_engine.py --onnx ~/autoware_data/ml_models/ml_planner/ml_planner.onnx
+
+# fp16, overwriting an existing engine
+./scripts/build_trt_engine.py --onnx <path/to/onnx> --precision fp16 --force
+```
+
+- It reads the input shapes from the ONNX with the Python `onnxruntime` module. Without the module, only `--batch-size 1` is supported.
+- `--precision` and `--batch-size` must match `model.precision` and `batch_size` in the parameter file, or the node does not find the engine and builds its own.
+- An engine only loads with the TensorRT version and GPU it was built with, so run the script on the machine that runs the node.
+
+Run `./scripts/build_trt_engine.py --help` for all options. Alternatively, `ros2 launch autoware_ml_planner ml_planner.launch.xml build_only:=true` builds the engine with the node itself and exits.
+
 ### (2) Launch the planning simulator
 
 Pass `planning_setting:=ml_planner` to switch the planning stack from the rule-based scenario planner to the ML planner. This argument automatically swaps the trajectory generator, the planning validator input topic, and the diagnostics graph, so no additional launch-file edits are required.
