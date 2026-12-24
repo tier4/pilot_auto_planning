@@ -54,12 +54,6 @@ struct DistanceMapTextureTestAccess
   }
 
   template <class CostT>
-  static cudaArray_t obstacleArray(const CostT & cost)
-  {
-    return cost.texture_state_.obstacle_distance_array_;
-  }
-
-  template <class CostT>
   static cudaArray_t nearestSegmentArray(const CostT & cost)
   {
     return cost.texture_state_.nearest_segment_array_;
@@ -232,18 +226,6 @@ __global__ void sampleGradualSafetyKernel(
   cost->computeGradualCrashCosts(
     x, y, 0.0F, 7, result->drivable, result->obstacle, result->road,
     mode == 1 ? nullptr : &result->unsafe, mode == 0 ? nullptr : &result->status);
-}
-
-__global__ void sampleObstacleTextureKernel(
-  const cudaTextureObject_t texture, const DistanceMapTextureGrid grid, const float world_x,
-  const float world_y, const int timestep, float * output)
-{
-  const int index = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
-  if (index == 0) {
-    const float texture_x = (world_x - grid.origin_x) / grid.resolution;
-    const float texture_y = (world_y - grid.origin_y) / grid.resolution;
-    output[0] = tex3D<float>(texture, texture_x, texture_y, static_cast<float>(timestep) + 0.5F);
-  }
 }
 
 __global__ void sampleNearestSegmentTextureKernel(
@@ -792,21 +774,6 @@ bool sampleVegetationRolloutSafety(
   return result;
 }
 
-float sampleObstacleTexture(
-  const TestCost & cost, const float world_x, const float world_y, const int timestep,
-  const cudaStream_t stream)
-{
-  DeviceBuffer<float> output(1);
-  sampleObstacleTextureKernel<<<1, 32, 0, stream>>>(
-    cost.texture_state_.obstacle_distance_texture_, cost.texture_state_.obstacle_distance_map_grid_,
-    world_x, world_y, timestep, output.get());
-  CUDA_CHECK(cudaGetLastError());
-  float result = 0.0F;
-  output.copyToHost(&result, stream);
-  CUDA_CHECK(cudaStreamSynchronize(stream));
-  return result;
-}
-
 NearestSegmentIndex sampleNearestSegmentTexture(
   const TestCost & cost, const float world_x, const float world_y, const cudaStream_t stream)
 {
@@ -1204,56 +1171,6 @@ TEST_F(DistanceMapGpuTest, StaticTextureChannelsAreIndependent)
   const float2 sample = sampleStaticTexture(*cost_, 1.0F, 2.0F, stream());
   EXPECT_NEAR(sample.x, 4.0F, 1.0E-3F);
   EXPECT_NEAR(sample.y, 3.0F, 1.0E-3F);
-}
-
-TEST_F(DistanceMapGpuTest, StaticObstacleIsExtrudedAcrossTime)
-{
-  constexpr float x = 2.0F;
-  constexpr float y = -1.0F;
-  constexpr float yaw = 0.0F;
-  constexpr float half_length = 0.8F;
-  constexpr float half_width = 0.5F;
-  cost_->setOrientedBoxObstacles(&x, &y, &yaw, &half_length, &half_width, 1);
-  ASSERT_TRUE(cost_->enqueueObstacleCostmap(0));  // fills the obstacle texture
-  const float at_start = sampleObstacleTexture(*cost_, 4.0F, 0.0F, 0, stream());
-  const float at_end = sampleObstacleTexture(*cost_, 4.0F, 0.0F, kTestHorizon - 1, stream());
-  EXPECT_FLOAT_EQ(at_start, at_end);
-}
-
-TEST_F(DistanceMapGpuTest, DynamicObstacleFollowsTheTextureTimeAxis)
-{
-  std::array<float, kTestHorizon> x{};
-  std::array<float, kTestHorizon> y{};
-  std::array<float, kTestHorizon> yaw{};
-  for (int timestep = 0; timestep < kTestHorizon; ++timestep) {
-    x[static_cast<std::size_t>(timestep)] = static_cast<float>(timestep);
-  }
-  constexpr float half_length = 0.6F;
-  constexpr float half_width = 0.5F;
-  cost_->setOrientedBoxObstacleTrajectories(
-    x.data(), y.data(), yaw.data(), &half_length, &half_width, 1, kTestHorizon);
-
-  ASSERT_TRUE(cost_->enqueueObstacleCostmap(0));  // fills the obstacle texture
-  constexpr float query_x = 10.0F + half_length;
-  EXPECT_NEAR(sampleObstacleTexture(*cost_, query_x, 0.0F, 10, stream()), 0.0F, 0.02F);
-  EXPECT_NEAR(sampleObstacleTexture(*cost_, query_x, 0.0F, 0, stream()), 10.0F, 0.02F);
-}
-
-TEST_F(DistanceMapGpuTest, OrientedBoxDistanceMatchesAnalyticalValue)
-{
-  constexpr float x = 0.0F;
-  constexpr float y = 0.0F;
-  constexpr float yaw = kPi * 0.25F;
-  constexpr float half_length = 2.0F;
-  constexpr float half_width = 0.5F;
-  cost_->setOrientedBoxObstacles(&x, &y, &yaw, &half_length, &half_width, 1);
-  ASSERT_TRUE(cost_->enqueueObstacleCostmap(0));  // fills the obstacle texture
-  constexpr float expected_distance = 2.0F;
-  const float query_radius = half_length + expected_distance;
-  const float query_x = query_radius * 0.70710678118F;
-  const float query_y = query_radius * 0.70710678118F;
-  EXPECT_NEAR(
-    sampleObstacleTexture(*cost_, query_x, query_y, 0, stream()), expected_distance, 0.03F);
 }
 
 TEST_F(DistanceMapGpuTest, OutOfBoundsRolloutQueryUsesAnalyticalFallback)
@@ -1681,11 +1598,8 @@ TEST_F(DistanceMapGpuTest, GridUpdatesReuseAllocatedTextureResources)
   const Segment wall{-5.0F, 3.0F, 5.0F, 3.0F};
   cost_->setRoadBorderSegments({wall});
   const cudaArray_t original_static_array = DistanceMapTextureTestAccess::staticArray(*cost_);
-  const cudaArray_t original_obstacle_array = DistanceMapTextureTestAccess::obstacleArray(*cost_);
   const cudaTextureObject_t original_static_texture =
     cost_->texture_state_.static_distance_texture_;
-  const cudaTextureObject_t original_obstacle_texture =
-    cost_->texture_state_.obstacle_distance_texture_;
 
   for (int iteration = 1; iteration <= 100; ++iteration) {
     fillReference(*cost_, 0.5F * static_cast<float>(iteration));
@@ -1693,9 +1607,7 @@ TEST_F(DistanceMapGpuTest, GridUpdatesReuseAllocatedTextureResources)
   }
   CUDA_CHECK(cudaStreamSynchronize(stream()));
   EXPECT_EQ(DistanceMapTextureTestAccess::staticArray(*cost_), original_static_array);
-  EXPECT_EQ(DistanceMapTextureTestAccess::obstacleArray(*cost_), original_obstacle_array);
   EXPECT_EQ(cost_->texture_state_.static_distance_texture_, original_static_texture);
-  EXPECT_EQ(cost_->texture_state_.obstacle_distance_texture_, original_obstacle_texture);
 }
 
 TEST_F(DistanceMapGpuTest, HostAndGpuStateCostsUseTheSameFootprintModel)
@@ -1891,44 +1803,6 @@ TEST_F(DistanceMapGpuTest, ObstacleCostmapReturnsTheRequestedTimeSlice)
   ASSERT_TRUE(cost_->enqueueObstacleCostmap(10 * kTestHorizon));
   ASSERT_TRUE(cost_->collectObstacleCostmap(costmap));
   EXPECT_EQ(costmap.time_step_index, kTestHorizon - 1);
-}
-
-TEST_F(DistanceMapGpuTest, ObstacleCostmapCopiesOnlyWhenTheTextureWasRebuilt)
-{
-  cost_->setParams(distanceOnlyParams());
-  float obstacle_x = 6.0F;
-  constexpr float obstacle_y = 0.0F;
-  constexpr float obstacle_yaw = 0.0F;
-  constexpr float half_length = 0.5F;
-  constexpr float half_width = 0.5F;
-  cost_->setOrientedBoxObstacles(
-    &obstacle_x, &obstacle_y, &obstacle_yaw, &half_length, &half_width, 1);
-
-  autoware::mppi_optimizer::FirstOrderDubinsMppiCostmapSnapshot costmap;
-  ASSERT_TRUE(cost_->enqueueObstacleCostmap(0));
-  ASSERT_TRUE(cost_->collectObstacleCostmap(costmap));
-  const auto copies = cost_->obstacleCostmapCopyCount();
-  const auto first = costmap.clearance_m;
-
-  // Same obstacles, same slice: the pinned copy is reused.
-  ASSERT_TRUE(cost_->enqueueObstacleCostmap(0));
-  ASSERT_TRUE(cost_->collectObstacleCostmap(costmap));
-  EXPECT_EQ(cost_->obstacleCostmapCopyCount(), copies);
-  EXPECT_EQ(costmap.clearance_m, first);
-
-  // A different slice needs a new copy.
-  ASSERT_TRUE(cost_->enqueueObstacleCostmap(1));
-  ASSERT_TRUE(cost_->collectObstacleCostmap(costmap));
-  EXPECT_EQ(cost_->obstacleCostmapCopyCount(), copies + 1U);
-
-  // Moving the obstacle rebuilds the texture, so the next request must copy again.
-  obstacle_x = 8.0F;
-  cost_->setOrientedBoxObstacles(
-    &obstacle_x, &obstacle_y, &obstacle_yaw, &half_length, &half_width, 1);
-  ASSERT_TRUE(cost_->enqueueObstacleCostmap(1));
-  ASSERT_TRUE(cost_->collectObstacleCostmap(costmap));
-  EXPECT_EQ(cost_->obstacleCostmapCopyCount(), copies + 2U);
-  EXPECT_NE(costmap.clearance_m, first);
 }
 
 TEST_F(DistanceMapGpuTest, ObstacleCostmapIsEmptyWithoutObstaclesAndNeverReadsStaleTexture)

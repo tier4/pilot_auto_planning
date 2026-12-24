@@ -997,7 +997,7 @@ struct FirstOrderDubinsMppiInterface::Impl
   bool enable_iteration_rollout_debug{false};
   /** Copy the static road-border / drivable-area textures to the host and return them. */
   bool static_costmap_enabled{false};
-  /** Copy an obstacle texture slice to the host and return it with the result. */
+  /** Return the obstacle costmap of one prediction step with the result. */
   bool obstacle_costmap_enabled{false};
   int obstacle_costmap_time_step{0};
   /** base_link pose (odometry frame) used for the costmap queued by the latest runStep. */
@@ -2455,7 +2455,7 @@ struct FirstOrderDubinsMppiInterface::Impl
       cost.commitDataUpdate();
     }
     if (obstacle_costmap_enabled || static_costmap_enabled) {
-      // Queued on the rollout stream before computeControl(): the async copy of the texture slice
+      // Queued on the rollout stream before computeControl(): the async copy of the static texture
       // finishes under the synchronization computeControl() already does, so reading the result
       // later costs no extra stream sync.
       costmap_ego_x = ego.x;
@@ -2602,14 +2602,6 @@ void FirstOrderDubinsMppiInterface::setProjectionPruningEnabled(const bool enabl
   if (!impl_) throw std::logic_error("MPPI interface has been moved from");
   if (impl_->initialized) throw std::logic_error("Configure projection pruning before initialize");
   impl_->cost.setProjectionPruningEnabled(enabled);
-}
-
-void FirstOrderDubinsMppiInterface::setSplitObstacleMapEnabled(const bool enabled)
-{
-  if (!impl_) throw std::logic_error("MPPI interface has been moved from");
-  if (impl_->initialized)
-    throw std::logic_error("Configure the split obstacle map before initialize");
-  impl_->cost.setSplitObstacleMapEnabled(enabled);
 }
 
 void FirstOrderDubinsMppiInterface::setRoadBorderBroadphaseEnabled(const bool enabled)

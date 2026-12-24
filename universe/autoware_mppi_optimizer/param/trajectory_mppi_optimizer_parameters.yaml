@@ -642,15 +642,14 @@ trajectory_mppi_optimizer:
     type: bool
     default_value: false
     description: >-
-      Copy one slice of the obstacle distance texture to the host and publish it as a heatmap
-      (nav_msgs/OccupancyGrid, axis-aligned, centered on the reference path). The copy is queued
-      on the rollout stream, adds no synchronization point, and is skipped while the texture is
-      unchanged.
+      Evaluate the obstacle soft violation on the obstacle grid at one prediction step and publish
+      it as a heatmap (nav_msgs/OccupancyGrid, axis-aligned, centered on the reference path). It is
+      evaluated on the host and adds no GPU work.
     read_only: false
   obstacle_costmap_time_step:
     type: int
     default_value: 0
-    description: Obstacle texture time slice (post-step index, 0 = first step) shown by the costmap
+    description: Prediction step (post-step index, 0 = first step) shown by the obstacle costmap
     validation: { gt_eq<>: [0] }
     read_only: false
   enable_iteration_rollout_debug:

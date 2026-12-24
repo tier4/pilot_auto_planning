@@ -449,146 +449,6 @@ __global__ void buildObstacleMaskKernel(
   hard_masks[cy * cells_x + cx] = hard_mask;
 }
 
-/** Shared-memory copies of the obstacles that one obstacle distance map step reads. */
-template <int N>
-struct ObstacleSlots
-{
-  float x[N];
-  float y[N];
-  float cos[N];
-  float sin[N];
-  float half_length[N];
-  float half_width[N];
-  bool active[N];
-
-  /** Slot `slot` := obstacle `obstacle` at `timestep`, if it is active there. */
-  template <class DATA_T>
-  __device__ void load(const DATA_T & data, const int slot, const int obstacle, const int timestep)
-  {
-    active[slot] = data.obstacleActiveAtStep(obstacle, timestep);
-    if (!active[slot]) return;
-    x[slot] = mppi::memory::loadReadOnly(&data.obs_x_[obstacle][timestep]);
-    y[slot] = mppi::memory::loadReadOnly(&data.obs_y_[obstacle][timestep]);
-    __sincosf(
-      mppi::memory::loadReadOnly(&data.obs_yaw_[obstacle][timestep]), &sin[slot], &cos[slot]);
-    half_length[slot] = mppi::memory::loadReadOnly(&data.obs_half_length_[obstacle]);
-    half_width[slot] = mppi::memory::loadReadOnly(&data.obs_half_width_[obstacle]);
-  }
-
-  /** fminf of `minimum` and the distances to the active obstacles of slots [0, count), in order. */
-  __device__ float minimumDistance(
-    float minimum, const float world_x, const float world_y, const int count) const
-  {
-    for (int slot = 0; slot < count; ++slot) {
-      if (!active[slot]) continue;
-      minimum = fminf(
-        minimum, signedDistancePointToOrientedBox(
-                   world_x, world_y, x[slot], y[slot], cos[slot], sin[slot], half_length[slot],
-                   half_width[slot]));
-    }
-    return minimum;
-  }
-};
-
-template <class COST_T>
-__global__ void generateObstacleDistanceMapKernel(
-  const COST_T * cost, const cudaSurfaceObject_t output, const DistanceMapTextureGrid grid)
-{
-  __shared__ ObstacleSlots<COST_T::kMaxObstacles> obstacles;
-  const int local_thread = static_cast<int>(threadIdx.y * blockDim.x + threadIdx.x);
-  const int local_thread_count = static_cast<int>(blockDim.x * blockDim.y);
-  const auto & data = cost->runtimeData();
-  const int obstacle_count = mppi::memory::loadReadOnly(&data.num_obstacles_);
-  for (int timestep = static_cast<int>(blockIdx.z * blockDim.z + threadIdx.z);
-       timestep < grid.time_steps; timestep += static_cast<int>(blockDim.z * gridDim.z)) {
-    for (int obstacle = local_thread; obstacle < obstacle_count; obstacle += local_thread_count) {
-      obstacles.load(data, obstacle, obstacle, timestep);
-    }
-    __syncthreads();
-    for (int gy = static_cast<int>(blockIdx.y * blockDim.y + threadIdx.y); gy < grid.height;
-         gy += static_cast<int>(blockDim.y * gridDim.y)) {
-      for (int gx = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x); gx < grid.width;
-           gx += static_cast<int>(blockDim.x * gridDim.x)) {
-        const float world_x = grid.origin_x + (static_cast<float>(gx) + 0.5F) * grid.resolution;
-        const float world_y = grid.origin_y + (static_cast<float>(gy) + 0.5F) * grid.resolution;
-        const float minimum =
-          obstacles.minimumDistance(kDistanceMapEmptyDistance, world_x, world_y, obstacle_count);
-        surf3Dwrite(minimum, output, gx * static_cast<int>(sizeof(float)), gy, timestep);
-      }
-    }
-    __syncthreads();
-  }
-}
-
-// Split obstacle maps (setSplitObstacleMapEnabled). Same texels as
-// generateObstacleDistanceMapKernel: each texel is the minimum over the obstacles active at its
-// step. Obstacles whose pose is bitwise identical at every step and that are active at every step
-// (invariant_mask, decided on the host) give the same distances in every slice, so their minimum is
-// computed once per texel and the per-step loop only adds the others. fminf is order-independent
-// (NaN operands are dropped in either order), so only the sign of an exact zero could differ.
-template <class COST_T>
-__global__ void generateObstacleDistanceMapSplitKernel(
-  const COST_T * cost, const cudaSurfaceObject_t output, const DistanceMapTextureGrid grid,
-  const unsigned long long invariant_mask)
-{
-  constexpr int kMaxObstacles = COST_T::kMaxObstacles;
-  static_assert(kMaxObstacles <= 64, "invariant_mask holds one bit per obstacle");
-  __shared__ ObstacleSlots<kMaxObstacles> invariant;
-  __shared__ ObstacleSlots<kMaxObstacles> varying;
-  __shared__ int varying_index[kMaxObstacles];
-  __shared__ int varying_count;
-  const int local_thread = static_cast<int>(threadIdx.y * blockDim.x + threadIdx.x);
-  const int local_thread_count = static_cast<int>(blockDim.x * blockDim.y);
-  const auto & data = cost->runtimeData();
-  const int obstacle_count = mppi::memory::loadReadOnly(&data.num_obstacles_);
-  const int gx = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
-  const int gy = static_cast<int>(blockIdx.y * blockDim.y + threadIdx.y);
-  const bool in_grid = gx < grid.width && gy < grid.height;
-  const float world_x = grid.origin_x + (static_cast<float>(gx) + 0.5F) * grid.resolution;
-  const float world_y = grid.origin_y + (static_cast<float>(gy) + 0.5F) * grid.resolution;
-  const auto is_invariant = [&](int obstacle) {
-    return ((invariant_mask >> obstacle) & 1ULL) != 0ULL;
-  };
-
-  // Pass 1: the time-invariant obstacles, read at step 0 (bitwise the same at every step). The
-  // others are compacted into varying_index once.
-  for (int obstacle = local_thread; obstacle < obstacle_count; obstacle += local_thread_count) {
-    if (is_invariant(obstacle)) {
-      invariant.load(data, obstacle, obstacle, 0);
-    } else {
-      invariant.active[obstacle] = false;
-    }
-  }
-  if (local_thread == 0) {
-    int count = 0;
-    for (int obstacle = 0; obstacle < obstacle_count; ++obstacle) {
-      if (!is_invariant(obstacle)) varying_index[count++] = obstacle;
-    }
-    varying_count = count;
-  }
-  __syncthreads();
-  const float invariant_minimum =
-    in_grid ? invariant.minimumDistance(kDistanceMapEmptyDistance, world_x, world_y, obstacle_count)
-            : 0.0F;
-  const int varying_obstacles = varying_count;
-
-  // Pass 2: per step, the varying obstacles active at that step, in index order; a step without
-  // any only writes the invariant minimum.
-  for (int timestep = 0; timestep < grid.time_steps; ++timestep) {
-    if (varying_obstacles > 0) {
-      for (int k = local_thread; k < varying_obstacles; k += local_thread_count) {
-        varying.load(data, k, varying_index[k], timestep);
-      }
-      __syncthreads();
-    }
-    if (in_grid) {
-      const float minimum =
-        varying.minimumDistance(invariant_minimum, world_x, world_y, varying_obstacles);
-      surf3Dwrite(minimum, output, gx * static_cast<int>(sizeof(float)), gy, timestep);
-    }
-    if (varying_obstacles > 0) __syncthreads();
-  }
-}
 }  // namespace
 
 template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
@@ -802,13 +662,6 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
     &this->texture_state_.static_distance_array_, &static_channel,
     this->texture_state_.kStaticDistanceMapWidth, this->texture_state_.kStaticDistanceMapHeight,
     cudaArraySurfaceLoadStore));
-  const cudaChannelFormatDesc obstacle_channel = cudaCreateChannelDesc<float>();
-  const cudaExtent obstacle_extent = make_cudaExtent(
-    this->texture_state_.kObstacleDistanceMapWidth, this->texture_state_.kObstacleDistanceMapHeight,
-    NUM_TIMESTEPS);
-  HANDLE_ERROR(cudaMalloc3DArray(
-    &this->texture_state_.obstacle_distance_array_, &obstacle_channel, obstacle_extent,
-    cudaArraySurfaceLoadStore));
 
   cudaResourceDesc static_resource{};
   static_resource.resType = cudaResourceTypeArray;
@@ -823,22 +676,6 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
   static_texture.normalizedCoords = 0;
   HANDLE_ERROR(cudaCreateTextureObject(
     &this->texture_state_.static_distance_texture_, &static_resource, &static_texture, nullptr));
-
-  cudaResourceDesc obstacle_resource{};
-  obstacle_resource.resType = cudaResourceTypeArray;
-  obstacle_resource.res.array.array = this->texture_state_.obstacle_distance_array_;
-  HANDLE_ERROR(
-    cudaCreateSurfaceObject(&this->texture_state_.obstacle_distance_surface_, &obstacle_resource));
-  cudaTextureDesc obstacle_texture{};
-  obstacle_texture.addressMode[0] = cudaAddressModeClamp;
-  obstacle_texture.addressMode[1] = cudaAddressModeClamp;
-  obstacle_texture.addressMode[2] = cudaAddressModeClamp;
-  obstacle_texture.filterMode = cudaFilterModeLinear;
-  obstacle_texture.readMode = cudaReadModeElementType;
-  obstacle_texture.normalizedCoords = 0;
-  HANDLE_ERROR(cudaCreateTextureObject(
-    &this->texture_state_.obstacle_distance_texture_, &obstacle_resource, &obstacle_texture,
-    nullptr));
 }
 
 template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
@@ -1012,52 +849,6 @@ __host__ void FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, 
 
 template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
 __host__ void FirstOrderDubinsBicycleCostImpl<
-  CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::fillObstacleDistanceTexture()
-{
-  if (obstacle_texture_filled_build_ == obstacle_texture_build_count_) {
-    return;
-  }
-  const dim3 block(16, 16, 1);
-  const dim3 grid(
-    (this->texture_state_.obstacle_distance_map_grid_.width + static_cast<int>(block.x) - 1) /
-      static_cast<int>(block.x),
-    (this->texture_state_.obstacle_distance_map_grid_.height + static_cast<int>(block.y) - 1) /
-      static_cast<int>(block.y),
-    this->texture_state_.obstacle_distance_map_grid_.time_steps);
-  if (split_obstacle_map_enabled_) {
-    // Split obstacle map: obstacles active at every step with a bitwise-identical pose at every
-    // step are evaluated once per texel (see generateObstacleDistanceMapSplitKernel).
-    const auto & data = this->runtimeData();
-    unsigned long long invariant_mask = 0ULL;
-    for (int obstacle = 0; obstacle < data.num_obstacles_ && obstacle < 64; ++obstacle) {
-      bool invariant = true;
-      for (int timestep = 0; timestep < NUM_TIMESTEPS && invariant; ++timestep) {
-        invariant =
-          data.obstacleActiveAtStep(obstacle, timestep) &&
-          std::memcmp(&data.obs_x_[obstacle][timestep], &data.obs_x_[obstacle][0], sizeof(float)) ==
-            0 &&
-          std::memcmp(&data.obs_y_[obstacle][timestep], &data.obs_y_[obstacle][0], sizeof(float)) ==
-            0 &&
-          std::memcmp(
-            &data.obs_yaw_[obstacle][timestep], &data.obs_yaw_[obstacle][0], sizeof(float)) == 0;
-      }
-      if (invariant) invariant_mask |= 1ULL << obstacle;
-    }
-    const dim3 split_grid(grid.x, grid.y, 1);
-    generateObstacleDistanceMapSplitKernel<<<split_grid, block, 0, this->stream_>>>(
-      this->cost_d_, this->texture_state_.obstacle_distance_surface_,
-      this->texture_state_.obstacle_distance_map_grid_, invariant_mask);
-  } else {
-    generateObstacleDistanceMapKernel<<<grid, block, 0, this->stream_>>>(
-      this->cost_d_, this->texture_state_.obstacle_distance_surface_,
-      this->texture_state_.obstacle_distance_map_grid_);
-  }
-  HANDLE_ERROR(cudaGetLastError());
-  obstacle_texture_filled_build_ = obstacle_texture_build_count_;
-}
-
-template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
-__host__ void FirstOrderDubinsBicycleCostImpl<
   CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::rebuildObstacleDistanceTexture()
 {
   if (!this->GPUMemStatus_) {
@@ -1072,7 +863,6 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
     "MPPI/distance_map_obstacle", mppi::instrumentation::NvtxColor::MAP_GENERATION, this->stream_);
   ensureDistanceMapResources();
   this->texture_state_.obstacle_texture_valid_ = true;
-  ++obstacle_texture_build_count_;
   if (obstacle_mask_enabled_) {
     constexpr int kDiv = DistanceMapTextureState::kObstacleMaskDiv;
     const auto & grid_m = this->texture_state_.obstacle_distance_map_grid_;
@@ -1143,22 +933,6 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
 }
 
 template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
-__host__ void FirstOrderDubinsBicycleCostImpl<
-  CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::ensureObstacleCostmapResources()
-{
-  const std::size_t cell_count =
-    static_cast<std::size_t>(this->texture_state_.kObstacleDistanceMapWidth) *
-    static_cast<std::size_t>(this->texture_state_.kObstacleDistanceMapHeight);
-  if (obstacle_costmap_host_.size() != cell_count) {
-    obstacle_costmap_host_.resize(cell_count);
-    obstacle_costmap_cached_ = false;
-  }
-  if (obstacle_costmap_done_ == nullptr) {
-    HANDLE_ERROR(cudaEventCreateWithFlags(&obstacle_costmap_done_, cudaEventDisableTiming));
-  }
-}
-
-template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
 __host__ bool FirstOrderDubinsBicycleCostImpl<
   CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::enqueueObstacleCostmap(const int time_step)
 {
@@ -1166,52 +940,11 @@ __host__ bool FirstOrderDubinsBicycleCostImpl<
   if (!this->GPUMemStatus_ || !this->texture_state_.obstacle_texture_valid_) {
     return false;
   }
-  const auto & texture_grid = this->texture_state_.obstacle_distance_map_grid_;
-  const bool has_obstacles = this->texture_state_.obstacle_texture_has_obstacles_;
-  if (
-    has_obstacles &&
-    (this->texture_state_.obstacle_distance_array_ == nullptr || texture_grid.width <= 0 ||
-     texture_grid.height <= 0 || texture_grid.time_steps <= 0)) {
-    return false;
-  }
-  const int step = std::clamp(time_step, 0, std::max(texture_grid.time_steps, 1) - 1);
-  obstacle_costmap_empty_ = !has_obstacles;
-  obstacle_costmap_time_step_ = step;
-  obstacle_costmap_grid_ = texture_grid;
+  const auto & grid = this->texture_state_.obstacle_distance_map_grid_;
+  obstacle_costmap_empty_ = !this->texture_state_.obstacle_texture_has_obstacles_;
+  obstacle_costmap_time_step_ = std::clamp(time_step, 0, std::max(grid.time_steps, 1) - 1);
+  obstacle_costmap_grid_ = grid;
   obstacle_costmap_pending_ = true;
-  if (!has_obstacles) {
-    // The texture is not rebuilt without obstacles and holds stale data; nothing to copy.
-    return true;
-  }
-
-  ensureObstacleCostmapResources();
-  fillObstacleDistanceTexture();
-  // The texture only changes when the obstacles or its grid change. Re-copy it only then;
-  // otherwise the previous pinned copy is still exact.
-  if (
-    obstacle_costmap_cached_ && obstacle_costmap_cached_build_ == obstacle_texture_build_count_ &&
-    obstacle_costmap_cached_step_ == step) {
-    return true;
-  }
-  mppi::instrumentation::ScopedNvtxRange range(
-    "MPPI/obstacle_costmap_copy", mppi::instrumentation::NvtxColor::DATA_TRANSFER);
-  cudaMemcpy3DParms copy{};
-  copy.srcArray = this->texture_state_.obstacle_distance_array_;
-  copy.srcPos = make_cudaPos(0, 0, static_cast<std::size_t>(step));
-  copy.dstPtr = make_cudaPitchedPtr(
-    obstacle_costmap_host_.data(), static_cast<std::size_t>(texture_grid.width) * sizeof(float),
-    static_cast<std::size_t>(texture_grid.width), static_cast<std::size_t>(texture_grid.height));
-  copy.extent = make_cudaExtent(
-    static_cast<std::size_t>(texture_grid.width), static_cast<std::size_t>(texture_grid.height), 1);
-  copy.kind = cudaMemcpyDeviceToHost;
-  // Pinned destination on the rollout stream: ordered after the texture build, asynchronous, and
-  // completed by the synchronization the controller performs anyway.
-  HANDLE_ERROR(cudaMemcpy3DAsync(&copy, this->stream_));
-  HANDLE_ERROR(cudaEventRecord(obstacle_costmap_done_, this->stream_));
-  obstacle_costmap_cached_ = true;
-  obstacle_costmap_cached_build_ = obstacle_texture_build_count_;
-  obstacle_costmap_cached_step_ = step;
-  ++obstacle_costmap_copy_count_;
   return true;
 }
 
@@ -1539,32 +1272,22 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
 {
   if (
     this->texture_state_.static_distance_texture_ == 0 &&
-    this->texture_state_.obstacle_distance_texture_ == 0 &&
     this->texture_state_.preferred_lane_center_texture_ == 0 &&
     this->texture_state_.nearest_segment_texture_ == 0 &&
     this->texture_state_.static_distance_surface_ == 0 &&
-    this->texture_state_.obstacle_distance_surface_ == 0 &&
     this->texture_state_.preferred_lane_center_surface_ == 0 &&
     this->texture_state_.nearest_segment_surface_ == 0 &&
     this->texture_state_.static_distance_array_ == nullptr &&
     vegetation_distance_device_ == nullptr && vegetation_collision_device_ == nullptr &&
     vegetation_collision_upload_done_ == nullptr &&
-    this->texture_state_.obstacle_distance_array_ == nullptr &&
     this->texture_state_.preferred_lane_center_array_ == nullptr &&
-    this->texture_state_.nearest_segment_array_ == nullptr && obstacle_costmap_done_ == nullptr &&
-    obstacle_costmap_host_.size() == 0U && static_costmap_done_ == nullptr &&
+    this->texture_state_.nearest_segment_array_ == nullptr && static_costmap_done_ == nullptr &&
     static_costmap_host_.size() == 0U) {
     return;
   }
 
   gpuAssert(cudaStreamSynchronize(this->stream_), __FILE__, __LINE__, false);
-  if (obstacle_costmap_done_ != nullptr) {
-    gpuAssert(cudaEventDestroy(obstacle_costmap_done_), __FILE__, __LINE__, false);
-    obstacle_costmap_done_ = nullptr;
-  }
-  obstacle_costmap_host_.resetNoThrow();
   obstacle_costmap_pending_ = false;
-  obstacle_costmap_cached_ = false;
   if (static_costmap_done_ != nullptr) {
     gpuAssert(cudaEventDestroy(static_costmap_done_), __FILE__, __LINE__, false);
     static_costmap_done_ = nullptr;
@@ -1577,12 +1300,6 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
       cudaDestroySurfaceObject(this->texture_state_.static_distance_surface_), __FILE__, __LINE__,
       false);
     this->texture_state_.static_distance_surface_ = 0;
-  }
-  if (this->texture_state_.obstacle_distance_surface_ != 0) {
-    gpuAssert(
-      cudaDestroySurfaceObject(this->texture_state_.obstacle_distance_surface_), __FILE__, __LINE__,
-      false);
-    this->texture_state_.obstacle_distance_surface_ = 0;
   }
   if (this->texture_state_.preferred_lane_center_surface_ != 0) {
     gpuAssert(
@@ -1601,12 +1318,6 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
       cudaDestroyTextureObject(this->texture_state_.static_distance_texture_), __FILE__, __LINE__,
       false);
     this->texture_state_.static_distance_texture_ = 0;
-  }
-  if (this->texture_state_.obstacle_distance_texture_ != 0) {
-    gpuAssert(
-      cudaDestroyTextureObject(this->texture_state_.obstacle_distance_texture_), __FILE__, __LINE__,
-      false);
-    this->texture_state_.obstacle_distance_texture_ = 0;
   }
   if (this->texture_state_.preferred_lane_center_texture_ != 0) {
     gpuAssert(
@@ -1664,11 +1375,6 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
   vegetation_collision_upload_.resetNoThrow();
   this->runtimeData().vegetation_collision_points_ = nullptr;
   this->runtimeData().num_vegetation_collision_points_ = 0;
-  if (this->texture_state_.obstacle_distance_array_ != nullptr) {
-    gpuAssert(
-      cudaFreeArray(this->texture_state_.obstacle_distance_array_), __FILE__, __LINE__, false);
-    this->texture_state_.obstacle_distance_array_ = nullptr;
-  }
   if (this->texture_state_.preferred_lane_center_array_ != nullptr) {
     gpuAssert(
       cudaFreeArray(this->texture_state_.preferred_lane_center_array_), __FILE__, __LINE__, false);

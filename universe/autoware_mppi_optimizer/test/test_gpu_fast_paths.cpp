@@ -186,7 +186,6 @@ struct Outputs
 struct FastPaths
 {
   unsigned vendor = mppi::kernels::kAllGpuOptimizations;
-  bool split_obstacle_map = true;
   bool road_border_broadphase = true;
   bool obstacle_mask = true;
   bool projection_range = true;
@@ -197,7 +196,6 @@ FastPaths referencePaths()
 {
   FastPaths paths;
   paths.vendor = 0U;
-  paths.split_obstacle_map = false;
   paths.road_border_broadphase = false;
   paths.obstacle_mask = false;
   paths.projection_range = false;
@@ -209,7 +207,6 @@ std::vector<Outputs> run(const Scene & scene, const FastPaths & paths, const int
 {
   mppi::kernels::setGpuOptimizations(paths.vendor);
   FirstOrderDubinsMppiInterface interface;
-  interface.setSplitObstacleMapEnabled(paths.split_obstacle_map);
   interface.setRoadBorderBroadphaseEnabled(paths.road_border_broadphase);
   interface.setObstacleMaskEnabled(paths.obstacle_mask);
   interface.setProjectionRangeEnabled(paths.projection_range);
@@ -359,7 +356,6 @@ TEST_F(GpuFastPaths, EachPathAloneMatchesReferenceKernels)
     {"fused noise and controls", vendorOnly(opt::kFusedNoiseControls)},
     {"wide min/max weight", vendorOnly(opt::kWideMinMaxWeight)},
     {"dense terminal cost", vendorOnly(opt::kFlatCost | opt::kDenseTerminalCost)},
-    {"split obstacle map", only(&FastPaths::split_obstacle_map)},
     {"road-border broad phase", only(&FastPaths::road_border_broadphase)},
     {"obstacle masks", only(&FastPaths::obstacle_mask)},
     {"projection ranges", only(&FastPaths::projection_range)},

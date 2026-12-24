@@ -667,7 +667,6 @@ public:
 
   /** Exact GPU fast paths, all on by default. Tests switch them off to compare against the
    * reference kernels. Configure before initialize/optimizeTrajectory. */
-  void setSplitObstacleMapEnabled(bool enabled);
   void setRoadBorderBroadphaseEnabled(bool enabled);
   void setObstacleMaskEnabled(bool enabled);
   void setProjectionRangeEnabled(bool enabled);

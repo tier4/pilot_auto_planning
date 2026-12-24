@@ -99,15 +99,15 @@ a **Map** display on that topic, set its **Color Scheme** to `costmap` (0 is tra
 to red) and lower **Alpha** for a translucent overlay. The heatmap is produced when MPPI optimizes;
 otherwise a single transparent cell is published.
 
-- **Frame.** The grid covers the obstacle texture's 512 x 512 cells at 0.30 m resolution (about
+- **Frame.** The grid covers the obstacle grid's 512 x 512 cells at 0.30 m resolution (about
   153 m square). It is axis-aligned in the
   odometry (map) frame and centered on the reference path, not on `base_link`; the origin comes
-  from the texture grid and is converted from the persistent local frame. The ego pose is in
+  from the obstacle grid and is converted from the persistent local frame. The ego pose is in
   `FirstOrderDubinsMppiCostmapSnapshot::ego_x/ego_y/ego_yaw`.
 - **Value.** For each cell, the host evaluates the anisotropic obstacle soft violation for an ego
   footprint circle centered there. The snapshot stores `1 - violation`; published heat is 100 at
   the collision boundary and 0 beyond each axis's safe margin.
-- **Time slice.** `obstacle_costmap_time_step` selects the texture slice (post-step index, 0 is
+- **Time step.** `obstacle_costmap_time_step` selects the prediction step (post-step index, 0 is
   `dt` ahead; moving objects advance with it).
 - **Static layers.** Set `enable_static_costmap_debug: true` to also publish the road-border
   (`~/debug/mppi/road_border_costmap`) and drivable-area (`~/debug/mppi/drivable_area_costmap`)
@@ -116,13 +116,12 @@ otherwise a single transparent cell is published.
   is the barrier intrusion normalized so that 100 means the ego footprint center is on the line,
   because the drivable-area safe margin can be zero. The three grids sit 2 cm apart in height so
   they never z-fight. There is no OpenGL or display requirement.
-- **Cost.** One texture slice (about 1 MB) is copied asynchronously into pinned host memory on the
-  rollout stream before `computeControl()`, whose synchronization completes it. The copy is skipped
-  while the texture is unchanged, but enabled debug still incurs host snapshot generation. Conversion
-  to an occupancy grid is skipped while nobody subscribes. The snapshot is returned in
-  `FirstOrderDubinsMppiDebug::obstacle_costmap` with the result. The obstacle texture is filled
-  only while this is enabled, once per obstacle change. Disabled (the default), this feature
-  incurs no cost.
+- **Cost.** The obstacle costmap is evaluated on the host from the obstacle geometry, one 512 x 512
+  grid per optimization, and returned in `FirstOrderDubinsMppiDebug::obstacle_costmap` with the
+  result; it needs no GPU work. The static layers are copied asynchronously into pinned host memory
+  on the rollout stream before `computeControl()`, whose synchronization completes the copy; the
+  copy is skipped while the static texture is unchanged. Conversion to an occupancy grid is skipped
+  while nobody subscribes. Disabled (the default), this feature incurs no cost.
 
 ## Offline debug logging + retune
 
