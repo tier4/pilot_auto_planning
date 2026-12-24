@@ -273,8 +273,8 @@ TEST(BuildLaneletChains, NewChainAfterTurnOrLaneChange)
 TEST(BuildLaneletChains, BranchPointBranchesTheChain)
 {
   // The end of lanelet 1 is a branch point. Its branches are lanelet 2 (straight) and lanelet 3
-  // (bends to the left). The route holds both, so the chain {1} stays and a branched chain starts
-  // per branch.
+  // (bends to the left). The route holds both, so a branched chain starts per branch. The chain {1}
+  // is a sub chain of both branched chains, so it is removed.
   TestMap branch_map;
   branch_map.add_straight_lanelet(1, 0.0, 10.0);
   branch_map.add_straight_lanelet(2, 10.0, 20.0);
@@ -283,10 +283,10 @@ TEST(BuildLaneletChains, BranchPointBranchesTheChain)
     {{10.0, -k_half_width}, {20.0, k_half_width}});
   const auto branch_chains = road_following::build_lanelet_chains(
     make_route({{1}, {2, 3}}), branch_map.map(), branch_map.routing_graph());
-  EXPECT_EQ(chain_ids(branch_chains), (IdLists{{1}, {1, 2}, {1, 3}})) << error_of(branch_chains);
+  EXPECT_EQ(chain_ids(branch_chains), (IdLists{{1, 2}, {1, 3}})) << error_of(branch_chains);
 
   // In the lane shift map, lanelets side by side share a bound. The route takes lanelet 2 at the
-  // branch point, not lanelet 3, so the chains are {1} and {1, 2, 4}.
+  // branch point, not lanelet 3, so the only chain is {1, 2, 4}.
   const auto shift_map = make_lane_shift_map();
   const auto & layer = shift_map.map().laneletLayer;
   for (const auto & [left_id, right_id] :
@@ -296,7 +296,7 @@ TEST(BuildLaneletChains, BranchPointBranchesTheChain)
   }
   const auto shift_chains = road_following::build_lanelet_chains(
     make_route({{1}, {2}, {4}}), shift_map.map(), shift_map.routing_graph());
-  EXPECT_EQ(chain_ids(shift_chains), (IdLists{{1}, {1, 2, 4}})) << error_of(shift_chains);
+  EXPECT_EQ(chain_ids(shift_chains), (IdLists{{1, 2, 4}})) << error_of(shift_chains);
 
   // update makes one lane chain for each chain.
   road_following::RoadFollowingChecker checker;
@@ -308,7 +308,7 @@ TEST(BuildLaneletChains, BranchPointBranchesTheChain)
   for (const auto & chain : checker.chains()) {
     chain_lanelets.push_back(chain.lanelets);
   }
-  EXPECT_EQ(to_sorted_ids(chain_lanelets), (IdLists{{1}, {1, 2, 4}}));
+  EXPECT_EQ(to_sorted_ids(chain_lanelets), (IdLists{{1, 2, 4}}));
 }
 
 TEST(BuildLaneletChains, GraphOfMapCopyGivesSameChains)
@@ -319,7 +319,7 @@ TEST(BuildLaneletChains, GraphOfMapCopyGivesSameChains)
   const auto shift_map_copy = make_lane_shift_map();
   const auto chains = road_following::build_lanelet_chains(
     make_route({{1}, {2}, {4}}), shift_map.map(), shift_map_copy.routing_graph());
-  EXPECT_EQ(chain_ids(chains), (IdLists{{1}, {1, 2, 4}})) << error_of(chains);
+  EXPECT_EQ(chain_ids(chains), (IdLists{{1, 2, 4}})) << error_of(chains);
 }
 
 TEST(BuildLaneletChains, TurnLaneletOutsideIntersectionAreaJoinsChain)
@@ -795,8 +795,7 @@ TEST(IsRoadFollowing, TurnLaneletBreaksTheChain)
 TEST(IsRoadFollowing, FollowsOneBranchGivesTrue)
 {
   // Lanelet 1 ends at a branch point with the next lanelets 2 (straight) and 3 (bends to the left
-  // by 4 m in 40 m). The route takes lanelet 2, so the chains are {1} and {1, 2}. Ego goes
-  // straight. The chain {1} fails past its end, but the chain {1, 2} passes.
+  // by 4 m in 40 m). The route takes lanelet 2, so the only chain is {1, 2}. Ego goes straight.
   TestMap test_map;
   test_map.add_straight_lanelet(1, 0.0, 20.0);
   test_map.add_straight_lanelet(2, 20.0, 60.0);
@@ -828,7 +827,7 @@ TEST(CheckerUpdate, BuildsOnlyForNewRouteOrMap)
     error_of(same_inputs_checker.update(route, test_map.map_ptr(), test_map.routing_graph())),
     "no error");
   EXPECT_EQ(error_of(same_inputs_checker.update(route, test_map.map_ptr(), nullptr)), "no error");
-  EXPECT_EQ(same_inputs_checker.chains().size(), 2U);
+  EXPECT_EQ(same_inputs_checker.chains().size(), 1U);
 
   // A new route message is a new route, also with the same lanelets.
   road_following::RoadFollowingChecker new_route_checker;
@@ -870,11 +869,11 @@ TEST(CheckerUpdate, FailedBuildKeepsNoChain)
     error_of(no_graph_checker.update(route, lanelet_map, nullptr)), "the routing graph is missing");
 
   // build_lanelet_chains fails for a route lanelet that is not in the map. update returns that
-  // reason as it is, and the failed build drops the 2 chains of the route before.
+  // reason as it is, and the failed build drops the chain of the route before.
   const auto bad_route = make_route_ptr({{1}, {99}});
   road_following::RoadFollowingChecker checker;
   EXPECT_EQ(error_of(checker.update(route, lanelet_map, routing_graph)), "no error");
-  EXPECT_EQ(checker.chains().size(), 2U);
+  EXPECT_EQ(checker.chains().size(), 1U);
   EXPECT_EQ(
     error_of(checker.update(bad_route, lanelet_map, routing_graph)),
     "route lanelet 99 is not in the map");
