@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// cspell:ignore Ngon
+
 #ifndef FILTERS__SAFETY__COLLISION_CHECK_FILTER__TRAJECTORY_UTILS_HPP_
 #define FILTERS__SAFETY__COLLISION_CHECK_FILTER__TRAJECTORY_UTILS_HPP_
 
@@ -216,12 +218,6 @@ public:
 
 namespace autoware::trajectory_validator::plugin::safety::trajectory::time_distance
 {
-// Returns only the start sample when the twist is zero.
-std::pair<TimeTrajectory, TravelDistanceTrajectory> compute_motion_profile_1d(
-  const geometry_msgs::msg::Twist & initial_twist, double braking_lag, double assumed_acceleration,
-  double start_time, double end_time, double time_resolution);
-
-// Covers the whole time range even when the initial velocity is zero (the object stays in place).
 std::pair<TimeTrajectory, TravelDistanceTrajectory> compute_motion_profile_1d(
   double initial_velocity, double braking_lag, double assumed_acceleration, double start_time,
   double end_time, double time_resolution);

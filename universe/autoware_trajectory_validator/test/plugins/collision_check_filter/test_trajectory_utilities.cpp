@@ -345,12 +345,29 @@ TEST(TrajectoryUtilitiesTest, PredictedPathTrajectoryOfConstantSpeedVehicleFollo
       object, path, 0.0, acceleration, 8.0, rclcpp::Time{}, kDefaultTimeResolution);
     // Profile computed from the current twist, as before the speed was taken from the path.
     const auto [times, distances] = trajectory::time_distance::compute_motion_profile_1d(
-      create_twist(speed), 0.0, acceleration, 0.0, 8.0, kDefaultTimeResolution);
+      speed, 0.0, acceleration, 0.0, 8.0, kDefaultTimeResolution);
     ASSERT_EQ(actual.size(), times.size()) << acceleration;
     for (size_t i = 0; i < times.size(); ++i) {
       EXPECT_NEAR(actual.getTimes().at(i), times.at(i), 1e-6);
       EXPECT_NEAR(actual.getPoses().at(i).position.x, distances.at(i), 1e-6);
     }
+  }
+}
+
+TEST(TrajectoryUtilitiesTest, PredictedPathTrajectoryFollowsReversingPath)
+{
+  // Heading is +x while the path goes to -x.
+  auto path = create_constant_speed_path(create_pose(0.0, 0.0), -2.0, 17);
+  const auto object = create_predicted_object(
+    create_pose(0.0, 0.0), create_twist(-2.0), create_bounding_box_shape(), {path});
+
+  EXPECT_NEAR(trajectory::estimate_initial_speed(path), 2.0, 1e-6);
+  const auto actual = trajectory::generate_predicted_path_trajectory(
+    object, path, 0.0, 0.0, 8.0, rclcpp::Time{}, kDefaultTimeResolution);
+  EXPECT_NEAR(actual.getTimes().back(), 8.0, 1e-6);
+  for (size_t i = 0; i < actual.size(); ++i) {
+    EXPECT_NEAR(actual.getPoses().at(i).position.x, -2.0 * actual.getTimes().at(i), 1e-6);
+    EXPECT_NEAR(tf2::getYaw(actual.getPoses().at(i).orientation), 0.0, 1e-6);
   }
 }
 
@@ -811,7 +828,8 @@ TEST(TrajectoryUtilitiesTest, GenerateConstantCurvaturePathTrajectoryMatchesPred
     object, 0.0, 0.0, 0.25, builtin_interfaces::msg::Time{}, kDefaultTimeResolution);
   const auto [expected_times, expected_distances] =
     trajectory::time_distance::compute_motion_profile_1d(
-      initial_twist, 0.0, 0.0, 0.0, 0.25, kDefaultTimeResolution);
+      std::hypot(initial_twist.linear.x, initial_twist.linear.y), 0.0, 0.0, 0.0, 0.25,
+      kDefaultTimeResolution);
   const auto expected_poses = trajectory::pose::constant_curvature_predictor::compute(
     initial_pose, initial_twist, expected_distances);
 

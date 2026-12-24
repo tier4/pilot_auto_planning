@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// cspell:ignore Ngon
+
 #include "trajectory_utils.hpp"
 
 #include <Eigen/Geometry>
@@ -36,18 +38,6 @@
 
 namespace autoware::trajectory_validator::plugin::safety::trajectory::time_distance
 {
-std::pair<TimeTrajectory, TravelDistanceTrajectory> compute_motion_profile_1d(
-  const geometry_msgs::msg::Twist & initial_twist, double braking_lag, double assumed_acceleration,
-  double start_time, double end_time, double time_resolution)
-{
-  const double initial_velocity = std::hypot(initial_twist.linear.x, initial_twist.linear.y);
-  if (initial_velocity <= 0.0) {
-    return {{start_time}, {0.0}};
-  }
-  return compute_motion_profile_1d(
-    initial_velocity, braking_lag, assumed_acceleration, start_time, end_time, time_resolution);
-}
-
 std::pair<TimeTrajectory, TravelDistanceTrajectory> compute_motion_profile_1d(
   const double initial_velocity, double braking_lag, double assumed_acceleration, double start_time,
   double end_time, double time_resolution)
@@ -652,8 +642,13 @@ double estimate_initial_speed(const autoware_perception_msgs::msg::PredictedPath
   const auto step_count = std::clamp<size_t>(
     static_cast<size_t>(std::lround(estimation_duration / time_step)), 1U,
     predicted_path.path.size() - 1U);
-  return autoware::motion_utils::calcSignedArcLength(predicted_path.path, 0, step_count) /
-         (static_cast<double>(step_count) * time_step);
+  // Sum of the point intervals, so the speed is positive for a reversing object as well.
+  double travel_distance = 0.0;
+  for (size_t i = 0; i < step_count; ++i) {
+    travel_distance += autoware_utils_geometry::calc_distance3d(
+      predicted_path.path.at(i), predicted_path.path.at(i + 1));
+  }
+  return travel_distance / (static_cast<double>(step_count) * time_step);
 }
 
 TrajectoryData generate_predicted_path_trajectory(
@@ -681,9 +676,11 @@ TrajectoryData generate_constant_curvature_trajectory(
   const autoware_perception_msgs::msg::PredictedObject & predicted_object, double braking_lag,
   double assumed_acceleration, double max_time, const rclcpp::Time & stamp, double time_resolution)
 {
+  const auto & linear_velocity =
+    predicted_object.kinematics.initial_twist_with_covariance.twist.linear;
   auto [times, distances] = time_distance::compute_motion_profile_1d(
-    predicted_object.kinematics.initial_twist_with_covariance.twist, braking_lag,
-    assumed_acceleration, 0.0, max_time, time_resolution);
+    std::hypot(linear_velocity.x, linear_velocity.y), braking_lag, assumed_acceleration, 0.0,
+    max_time, time_resolution);
 
   auto poses = pose::constant_curvature_predictor::compute(
     predicted_object.kinematics.initial_pose_with_covariance.pose,
