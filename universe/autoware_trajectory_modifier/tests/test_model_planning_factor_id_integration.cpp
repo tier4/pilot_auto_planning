@@ -108,7 +108,8 @@ protected:
     params_.model_planning_factor_id.stop_velocity_threshold = 0.1;
     params_.model_planning_factor_id.stop_keep_duration_threshold = 1.0;
     params_.model_planning_factor_id.slowdown_accel_threshold = -0.3;
-    params_.model_planning_factor_id.stop_line_search_distance = 5.0;
+    params_.model_planning_factor_id.inference_mode.enable = true;
+    params_.model_planning_factor_id.inference_mode.stop_line_search_distance = 5.0;
 
     context_ = std::make_shared<TrajectoryModifierContext>(node_.get());
     plugin_ = std::make_unique<ModelPlanningFactorID>();
@@ -202,8 +203,16 @@ TEST_F(ModelPlanningFactorIDIntegrationTest, LabelsStopWithRegulatoryElementSubt
 
 TEST_F(ModelPlanningFactorIDIntegrationTest, LabelsStopFarFromStopLineAsUnknown)
 {
-  const double search_distance = params_.model_planning_factor_id.stop_line_search_distance;
+  const double search_distance =
+    params_.model_planning_factor_id.inference_mode.stop_line_search_distance;
   EXPECT_EQ(stop_reason_with_stop_line_at(search_distance + 1.0), "unknown");
+}
+
+TEST_F(ModelPlanningFactorIDIntegrationTest, InferenceModeDisabledLeavesDetailEmpty)
+{
+  params_.model_planning_factor_id.inference_mode.enable = false;
+  plugin_->update_params(params_);
+  EXPECT_TRUE(stop_reason_with_stop_line_at(2.0, "traffic_light").empty());
 }
 
 TEST_F(ModelPlanningFactorIDIntegrationTest, PublishesSlowdownFactorWhenEnabled)
