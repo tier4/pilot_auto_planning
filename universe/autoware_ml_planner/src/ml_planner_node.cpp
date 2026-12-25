@@ -584,6 +584,9 @@ SetParametersResult MLPlanner::on_parameter(const std::vector<rclcpp::Parameter>
   if (!(opt.max_solve_time_ms >= 0.0)) {
     return failure("trajectory_optimization.max_solve_time_ms must be non-negative (0 disables)");
   }
+  if (!(opt.max_solve_time_ms >= 0.0)) {
+    return failure("trajectory_optimization.max_solve_time_ms must be non-negative (0 disables)");
+  }
   {
     const auto & temporal = opt.temporal_consistency;
     if (
