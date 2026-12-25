@@ -288,10 +288,14 @@ MarkerArray make_lateral_room_markers(
 //! profile starts at engage_mps with the acceleration left to the QP: the first grid interval runs
 //! at a0 (b' = 2a), so from (0, 0) it takes tens of seconds to leave it. Otherwise a0 is the one
 //! planned at the ego in previous_trajectory rather than a_ego, which carries the response of the
-//! controller back into the plan, unless the velocity planned there is off v_ego by over 3 m/s
+//! controller back into the plan, unless the velocity planned there is off v_ego by over 3 m/s, or
+//! the plan left [a_min, a_max] faster than j_max since its start: a violation of the soft bounds
+//! (a brake for a kink in the path), not a decision, which compounds when pinned as the start.
+//! Being out of the range alone does not count: a_ego would compound the controller response
 InitialMotion calc_initial_motion(
   const double v_ego, const double a_ego, const std::optional<Trajectory> & previous_trajectory,
-  const geometry_msgs::msg::Point & ego_position, const double engage_mps)
+  const geometry_msgs::msg::Point & ego_position, const double engage_mps,
+  const VelocityOptimizerParams & params)
 {
   if (v_ego < engage_mps) {
     return {engage_mps, std::nullopt};
@@ -305,8 +309,18 @@ InitialMotion calc_initial_motion(
                autoware_utils_geometry::calc_squared_distance2d(y, ego_position);
       });
     constexpr double MAX_VELOCITY_DEVIATION_MPS = 3.0;
-    if (std::abs(nearest->longitudinal_velocity_mps - v_ego) <= MAX_VELOCITY_DEVIATION_MPS) {
-      initial.a = nearest->acceleration_mps2;
+    const double a_start = points.front().acceleration_mps2;
+    const double a_now = nearest->acceleration_mps2;
+    const double dt = (rclcpp::Duration(nearest->time_from_start) -
+                       rclcpp::Duration(points.front().time_from_start))
+                        .seconds();
+    const bool leaves_nominal_range =
+      (a_now < params.a_min && a_start - a_now > params.j_max * dt) ||
+      (a_now > params.a_max && a_now - a_start > params.j_max * dt);
+    if (
+      std::abs(nearest->longitudinal_velocity_mps - v_ego) <= MAX_VELOCITY_DEVIATION_MPS &&
+      !leaves_nominal_range) {
+      initial.a = a_now;
     }
   }
   return initial;
@@ -438,14 +452,10 @@ std::pair<PlannedTrajectory, PlanningFactorData> ReferencePathFollowingPlanner::
   vp_params.optimizer.over_a_weight = vo.weights.over_acceleration;
   vp_params.optimizer.over_j_weight = vo.weights.over_jerk;
   const double a_ego = context.acceleration.accel.accel.linear.x;
-  auto initial = calc_initial_motion(
+  const auto initial = calc_initial_motion(
     v_ego, a_ego, previous_trajectory, context.odometry.pose.pose.position,
-    s_stop - s0 < vo.resolution_m ? 0.0 : params_.engage_velocity.velocity_hard_mps);
-  // Beyond the nominal range the planned acceleration is a violation of the soft bound (a brake
-  // for a kink in the path), not a decision; pinned as the start it compounds from cycle to cycle
-  if (initial.a && (*initial.a < limits.a_nom_min || *initial.a > limits.a_nom_max)) {
-    initial.a = a_ego;
-  }
+    s_stop - s0 < vo.resolution_m ? 0.0 : params_.engage_velocity.velocity_hard_mps,
+    vp_params.optimizer);
   const auto num_points =
     static_cast<std::size_t>(std::round(params_.trajectory_horizon_s / p.time_step_s)) + 1;
   std::optional<TrajectoryPoints> points;
