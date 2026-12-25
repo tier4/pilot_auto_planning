@@ -99,6 +99,11 @@
         safety_buffer: 0.1       # safety buffer to expand object shape [m]
         pointcloud_height_buffer: 0.5
         pointcloud_min_height: 0.2
+        lateral_exit:
+          near_margin: 0.5 # [s] lateral-exit margin at or below near reach time
+          far_margin: 0.2 # [s] lateral-exit margin at or above far reach time
+          near_reach_time: 2.0 # [s]
+          far_reach_time: 5.0 # [s]
         lateral_margin:
           car: 0.2
           truck: 0.2

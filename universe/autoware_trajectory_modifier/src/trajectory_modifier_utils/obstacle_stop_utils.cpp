@@ -766,7 +766,6 @@ void ObjectFilter::filter_by_target_area(
   const TrajectoryShape & trajectory_shape, const LateralMarginMap & lateral_margin_map,
   const ObjectDecelMap & object_decel_map)
 {
-  constexpr double time_margin = 0.5;
   constexpr double kinematic_horizon = 10.0;
   constexpr double kinematic_time_step = 0.5;
 
@@ -852,7 +851,19 @@ void ObjectFilter::filter_by_target_area(
     if (std::any_of(intervals.begin(), intervals.end(), leaves_longitudinally)) return false;
 
     const auto combined = trajectory_time_overlap::combine_time_overlap_intervals(intervals, 0.0);
-    return trajectory_time_overlap::cleared_before_ego(combined, time_margin);
+    if (combined.empty()) return false;
+    const auto reach_span = lateral_exit_far_reach_time_ - lateral_exit_near_reach_time_;
+    return std::all_of(combined.begin(), combined.end(), [&](const auto & interval) {
+      const double ratio =
+        reach_span > 1e-6
+          ? std::clamp(
+              (interval.ego.from - lateral_exit_near_reach_time_) / reach_span, 0.0, 1.0)
+          : 0.0;
+      const double margin =
+        lateral_exit_near_margin_ +
+        ratio * (lateral_exit_far_margin_ - lateral_exit_near_margin_);
+      return interval.exited && interval.object.to + margin < interval.ego.from;
+    });
   };
 
   target_objects.erase(

@@ -72,7 +72,8 @@ void ObstacleStop::on_initialize(const TrajectoryModifierParams & params)
     const auto & p = params_.objects;
     object_filter_ = std::make_unique<utils::obstacle_stop::ObjectFilter>(
       p.target_objects.bbox, p.target_objects.polygon, p.stopped_velocity_th, p.safety_buffer,
-      p.low_velocity_th);
+      p.low_velocity_th, p.lateral_exit.near_margin, p.lateral_exit.far_margin,
+      p.lateral_exit.near_reach_time, p.lateral_exit.far_reach_time);
     pointcloud_filter_ =
       std::make_unique<utils::obstacle_stop::PointCloudFilter>(p.target_objects.pointcloud);
 
@@ -137,7 +138,8 @@ void ObstacleStop::update_params(const TrajectoryModifierParams & params)
     const auto & p = params_.objects;
     object_filter_->set_params(
       p.target_objects.bbox, p.target_objects.polygon, p.stopped_velocity_th, p.safety_buffer,
-      p.low_velocity_th);
+      p.low_velocity_th, p.lateral_exit.near_margin, p.lateral_exit.far_margin,
+      p.lateral_exit.near_reach_time, p.lateral_exit.far_reach_time);
     pointcloud_filter_->set_params(p.target_objects.pointcloud);
 
     lateral_margin_map_ = {
@@ -208,6 +210,28 @@ void ObstacleStop::verify_params()
       "[TM ObstacleStop] cruise.min_distance (%.2f) is below stop_margin (%.2f), clamping",
       cruise.min_distance, params_.stop_margin);
     cruise.min_distance = params_.stop_margin;
+  }
+
+  auto & lateral_exit = params_.objects.lateral_exit;
+  if (lateral_exit.near_margin < 0.0) {
+    RCLCPP_WARN(
+      get_logger(), "[TM ObstacleStop] lateral_exit.near_margin (%.2f) is negative, clamping to 0",
+      lateral_exit.near_margin);
+    lateral_exit.near_margin = 0.0;
+  }
+  if (lateral_exit.far_margin < 0.0) {
+    RCLCPP_WARN(
+      get_logger(), "[TM ObstacleStop] lateral_exit.far_margin (%.2f) is negative, clamping to 0",
+      lateral_exit.far_margin);
+    lateral_exit.far_margin = 0.0;
+  }
+  if (lateral_exit.far_reach_time <= lateral_exit.near_reach_time) {
+    RCLCPP_WARN(
+      get_logger(),
+      "[TM ObstacleStop] lateral_exit.far_reach_time (%.2f) must be greater than "
+      "lateral_exit.near_reach_time (%.2f), clamping",
+      lateral_exit.far_reach_time, lateral_exit.near_reach_time);
+    lateral_exit.far_reach_time = lateral_exit.near_reach_time + 1e-3;
   }
 }
 

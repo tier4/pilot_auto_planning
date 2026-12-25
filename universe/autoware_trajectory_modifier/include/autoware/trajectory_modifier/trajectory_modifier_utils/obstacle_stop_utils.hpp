@@ -447,10 +447,16 @@ struct ObjectFilter
   ObjectFilter(
     const std::vector<std::string> & bbox_object_type_strings,
     const std::vector<std::string> & polygon_object_type_strings, const double stopped_velocity_th,
-    const double safety_buffer, const double traj_low_velocity_th)
+    const double safety_buffer, const double traj_low_velocity_th,
+    const double lateral_exit_near_margin, const double lateral_exit_far_margin,
+    const double lateral_exit_near_reach_time, const double lateral_exit_far_reach_time)
   : stopped_velocity_th_(stopped_velocity_th),
     safety_buffer_(safety_buffer),
-    traj_low_velocity_th_(traj_low_velocity_th)
+    traj_low_velocity_th_(traj_low_velocity_th),
+    lateral_exit_near_margin_(lateral_exit_near_margin),
+    lateral_exit_far_margin_(lateral_exit_far_margin),
+    lateral_exit_near_reach_time_(lateral_exit_near_reach_time),
+    lateral_exit_far_reach_time_(lateral_exit_far_reach_time)
   {
     for (const auto & object_type_string : bbox_object_type_strings) {
       if (string_to_object_type.count(object_type_string) == 0) continue;
@@ -492,7 +498,8 @@ struct ObjectFilter
    * object is also removed when its highest-confidence predicted path leaves through a side of the
    * ego corridor before ego's time_from_start reaches that overlap. A path that leaves through the
    * front or rear of the corridor is kept. Geometric overlap uses the cropped detection footprints;
-   * the leave check uses `full_trajectory`.
+   * the leave check uses `full_trajectory`. The required exit margin shrinks from the near value to
+   * the far value as ego reach time increases.
    * @param[in,out] target_objects Target objects to filter in place.
    * @param vehicle_info Vehicle information used to calculate the ego footprint.
    * @param trajectory_shape Ego footprint index used for overlap queries.
@@ -509,7 +516,9 @@ struct ObjectFilter
   void set_params(
     const std::vector<std::string> & bbox_object_type_strings,
     const std::vector<std::string> & polygon_object_type_strings, const double stopped_velocity_th,
-    const double safety_buffer, const double traj_low_velocity_th)
+    const double safety_buffer, const double traj_low_velocity_th,
+    const double lateral_exit_near_margin, const double lateral_exit_far_margin,
+    const double lateral_exit_near_reach_time, const double lateral_exit_far_reach_time)
   {
     bbox_object_types_.clear();
     polygon_object_types_.clear();
@@ -524,6 +533,10 @@ struct ObjectFilter
     stopped_velocity_th_ = stopped_velocity_th;
     safety_buffer_ = safety_buffer;
     traj_low_velocity_th_ = traj_low_velocity_th;
+    lateral_exit_near_margin_ = lateral_exit_near_margin;
+    lateral_exit_far_margin_ = lateral_exit_far_margin;
+    lateral_exit_near_reach_time_ = lateral_exit_near_reach_time;
+    lateral_exit_far_reach_time_ = lateral_exit_far_reach_time;
   }
 
 private:
@@ -532,6 +545,10 @@ private:
   double stopped_velocity_th_;
   double safety_buffer_;
   double traj_low_velocity_th_;
+  double lateral_exit_near_margin_;
+  double lateral_exit_far_margin_;
+  double lateral_exit_near_reach_time_;
+  double lateral_exit_far_reach_time_;
 };
 
 /// Range and semantic-label filtering plus object masking for obstacle point clouds.
