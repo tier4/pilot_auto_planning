@@ -521,9 +521,11 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
   // at the ego is otherwise planned, and plan_velocity then brakes to a crawl for it
   const double wheel_base = context.vehicle_info.wheel_base_m;
   // The previous output measured on this cycle's reference_path, so that the shift does not
-  // jump between cycles where the bounds leave it a choice
+  // jump between cycles where the bounds leave it a choice. All NaN without one, for the QP to be
+  // linearized at the centerline
   const auto previous =
-    previous_path ? project_onto_normals(path, ss, *previous_path, ego.l) : std::vector<double>{};
+    previous_path ? project_onto_normals(path, ss, *previous_path, ego.l)
+                  : std::vector<double>(ss.size(), std::numeric_limits<double>::quiet_NaN());
   const double ego_curvature = [&]() {
     //! [m] beyond this from the ego the previous output is not being followed (a new route or pose)
     constexpr double MAX_PREVIOUS_GAP_M = 1.0;
@@ -619,6 +621,14 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
       max_curvature_rates.push_back(
         steer_rate / (std::max(v, MIN_SPEED_FOR_STEER_RATE_MPS) * wheel_base));
     }
+    // The squared lateral jerk (v^3 k')^2 at the assumed speeds, not at the ego speed: that one
+    // weighs a turn ahead (v_ego / v_turn)^6 too much, and the path cuts it
+    std::vector<double> curvature_rate_weights;
+    if (p.lateral_jerk_weight > 0.0) {
+      for (const double v : speeds) {
+        curvature_rate_weights.push_back(p.lateral_jerk_weight * std::pow(v, 6));
+      }
+    }
     // A centerline beyond the steering (a kink between lanelets in a rotary) is shifted to within
     // it where the bounds leave the room. Where they do not, the whole QP is infeasible, and it is
     // solved again no tighter than the centerline already is, so the shift off the bounds
@@ -641,7 +651,7 @@ std::optional<PathPointTrajectory> ReferencePathFollowingPlanner::shift_path_wit
         p.deviation_weight, hold_end, previous, p.stability_weight,
         continuous_steer ? std::make_optional(ego_curvature) : std::nullopt,
         continuous_steer ? max_curvature_rates : std::vector<double>{}, &diagnostics,
-        reference_poses);
+        reference_poses, curvature_rate_weights);
       report.attempts[static_cast<std::size_t>(attempt)] = {true, diagnostics};
       if (solved) {
         adopt(attempt);

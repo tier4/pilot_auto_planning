@@ -1075,6 +1075,17 @@ safety_planner:
           samples; the smaller, the longer the stretch a shift is spread over
         validation:
           gt<>: [0.0]
+      lateral_jerk_weight:
+        type: double
+        default_value: 0.0
+        read_only: true
+        description: >
+          weight on the squared lateral jerk v^3 k' of the shifted path against a smoothing term of
+          1 over 1 m samples. At speed a return to the centerline then takes about
+          3.6 s * (lateral_jerk_weight / deviation_weight)^(1/6); without it, and at low speed, it
+          takes the same stretch at any speed. 0: off
+        validation:
+          gt_eq<>: [0.0]
       curvature_margin:
         type: double
         default_value: 0.9
