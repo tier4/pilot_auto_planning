@@ -289,17 +289,18 @@ Place it immediately after `TrajectoryTimeSequenceRawOptimizer` and before `Exte
 
 Disable the learning-based planner node's own `planning_factor.enable_stop` in launch to avoid two publishers on the same topic.
 
-STOP factors carry the stop reason in `detail`, so RViz shows `diffusion_planner (stop_line)` when a map stop line lies within `stop_line_search_distance` ahead of or behind the vehicle front at the stop, and `diffusion_planner (unknown)` otherwise.
+`detail` is empty by default, so RViz shows only `diffusion_planner`. When `inference_mode.enable` is `true`, STOP factors carry the inferred stop reason in `detail`, so RViz shows e.g. `diffusion_planner (traffic_light)`: the subtypes of the regulatory elements referring to a map stop line within `inference_mode.stop_line_search_distance` ahead of or behind the vehicle front at the stop, `stop_line` if none refers to it, or `unknown` if no stop line is found. The reason is a heuristic guess, not the planner's actual intent.
 
-| Parameter                                               | Default | Description                                             |
-| ------------------------------------------------------- | ------- | ------------------------------------------------------- |
-| `use_model_planning_factor_id`                          | `true`  | Enable the plugin when included in `plugin_names`.      |
-| `model_planning_factor_id.enable_stop`                  | `true`  | Publish STOP factors inferred from the trajectory.      |
-| `model_planning_factor_id.enable_slowdown`              | `false` | Publish SLOW_DOWN factors inferred from the trajectory. |
-| `model_planning_factor_id.stop_velocity_threshold`      | `0.1`   | Stop detection velocity [m/s].                          |
-| `model_planning_factor_id.stop_keep_duration_threshold` | `1.0`   | Required stop duration [s].                             |
-| `model_planning_factor_id.slowdown_accel_threshold`     | `-0.3`  | Slowdown detection acceleration [m/s²].                 |
-| `model_planning_factor_id.stop_line_search_distance`    | `5.0`   | Stop line search distance around the stop [m].          |
+| Parameter                                                           | Default | Description                                             |
+| ------------------------------------------------------------------- | ------- | ------------------------------------------------------- |
+| `use_model_planning_factor_id`                                      | `true`  | Enable the plugin when included in `plugin_names`.      |
+| `model_planning_factor_id.enable_stop`                              | `true`  | Publish STOP factors inferred from the trajectory.      |
+| `model_planning_factor_id.enable_slowdown`                          | `false` | Publish SLOW_DOWN factors inferred from the trajectory. |
+| `model_planning_factor_id.stop_velocity_threshold`                  | `0.1`   | Stop detection velocity [m/s].                          |
+| `model_planning_factor_id.stop_keep_duration_threshold`             | `1.0`   | Required stop duration [s].                             |
+| `model_planning_factor_id.slowdown_accel_threshold`                 | `-0.3`  | Slowdown detection acceleration [m/s²].                 |
+| `model_planning_factor_id.inference_mode.enable`                    | `false` | Publish the inferred stop reason in `detail`.           |
+| `model_planning_factor_id.inference_mode.stop_line_search_distance` | `5.0`   | Stop line search distance around the stop [m].          |
 
 ##### Stop Point Fixer
 
