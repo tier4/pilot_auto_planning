@@ -19,6 +19,8 @@ The `MetricReport.risk.level` field carries a `RiskLevel` value:
 | `DANGER`                  | trajectory at risk           |
 | `FATAL`                   | critical failure             |
 
+A candidate is feasible when its worst active-filter risk is `HIGH_CAUTION` or lower. `HIGH_CAUTION` therefore remains usable, and a frame rated `HIGH_CAUTION` still fires the matching comfortable statuses.
+
 ### Action enum
 
 Internally, `TrajectoryValidatorDiagnostic` works with a four-step `Action` enum.
@@ -32,7 +34,7 @@ Internally, `TrajectoryValidatorDiagnostic` works with a four-step `Action` enum
 | `DANGER`                  | `MODERATE`    |
 | `FATAL`                   | `EMERGENCY`   |
 
-**`LOW_CAUTION` maps to `NONE`, the same as `SAFE`.** A candidate whose worst filter level is `LOW_CAUTION` is treated identically to a fully-clean candidate: it beats any candidate that has a `DANGER` or higher level.
+**`SAFE` and `LOW_CAUTION` both map to `NONE`.** A candidate whose worst active-filter level is `SAFE` or `LOW_CAUTION` is treated as usable. If any such candidate is present, the frame rating is `NONE` and no filter status fires.
 
 `convert_risk_level_to_action()` in `risk_action.hpp` is the **only** place these constants are named, so updating the scale means editing one function.
 
@@ -51,42 +53,53 @@ Each `Action` maps to a `DiagnosticStatus` level:
 
 ## How a cycle works
 
-The class is **stateless across cycles** — every cycle it recomputes from scratch and re-publishes everything.
+The class is **stateless across cycles**. Every cycle it recomputes from scratch and re-publishes every tracked status.
 
 ```text
 ValidationReport[]  (one entry per candidate trajectory)
         │
         ▼
-1. For each active filter, find its best (minimum) Action across all candidates
+1. If the report list is empty:
+   publish no_candidates_diag_status_name at ERROR, unless that name is empty
         │
         ▼
-2. For each filter whose best Action > NONE:
-   fire the configured_action whose threshold exactly matches the filter's best Action
-   (a filter with both MODERATE and EMERGENCY configured_actions fires only MODERATE at MODERATE,
-   and only EMERGENCY at EMERGENCY — each level triggers an independent diagnostic response)
+2. Otherwise, for each candidate, the candidate rating is the worst Action among its active filters
         │
         ▼
-3. Publish ALL preset statuses every cycle:
+3. The frame rating is the best (minimum) candidate rating
+        │
+        ▼
+4. If the frame rating is NONE:
+   every filter status stays OK
+   Otherwise, a filter fires only when its Action equals the frame rating
+   on a candidate whose own rating also equals the frame rating.
+   Tied best candidates all count.
+   The configured_action whose threshold exactly matches that Action is the one that fires.
+        │
+        ▼
+5. Publish ALL preset statuses every cycle:
    - active ones at ERROR
    - inactive and shadow-mode ones at OK
 ```
 
 **Why publish everything every cycle?** A `DiagnosticStatus` that stops being sent goes stale and the diagnostic graph may interpret the silence as a hardware fault. Sending inactive statuses at `OK` prevents false alarms.
 
-**Why per-filter minimum?** Each filter is evaluated independently. If a filter passes on at least one candidate, it does not fire — there is a safe trajectory available for that check. Only filters that fail on every candidate raise a diagnostic.
+**Why the frame rating?** The diagnostic follows the best candidate the selector can still use. A filter status fires only for filters that sit at that best rating. Mixed rejection is covered by this rule: if every candidate has some active filter at `DANGER` or `FATAL`, the frame rating is at least `MODERATE`, and the filters that match that rating fire. `HIGH_CAUTION` does not reject a candidate, and a frame of `COMFORTABLE` still fires the matching comfortable statuses. There is no separate no-valid-trajectory status.
 
-**LOW_CAUTION vs DANGER example.** Two candidates — A has one filter at `LOW_CAUTION`, B has one filter at `DANGER`:
+**`SAFE` / `LOW_CAUTION` vs `DANGER` example.** Two candidates — A has one filter at `LOW_CAUTION`, B has one filter at `DANGER`:
 
-| Candidate | filter_x level | Action                            |
-| --------- | -------------- | --------------------------------- |
-| A         | `LOW_CAUTION`  | `NONE` (LOW_CAUTION maps to NONE) |
-| B         | `DANGER`       | `MODERATE`                        |
+| Candidate | filter_x level | Candidate rating                      |
+| --------- | -------------- | ------------------------------------- |
+| A         | `LOW_CAUTION`  | `NONE` (`LOW_CAUTION` maps to `NONE`) |
+| B         | `DANGER`       | `MODERATE`                            |
 
-filter_x best action = `NONE` (minimum of `NONE` and `MODERATE`). No status fires — the filter passes on at least one candidate.
+The frame rating is `NONE`, the minimum of `NONE` and `MODERATE`. No filter status fires, because candidate A is still usable.
 
-### Pattern reference
+### Candidate rating and frame rating
 
-**Within one candidate — `std::max` (harshest metric governs)**
+**Within one candidate — `std::max` (harshest active filter governs)**
+
+The candidate rating is the worst Action among that candidate's active filters. Shadow-filter metrics are skipped. A filter that produces several metrics on the same candidate contributes its worst Action.
 
 | Pattern      | Sequence                                               | Result    |
 | ------------ | ------------------------------------------------------ | --------- |
@@ -97,36 +110,37 @@ filter_x best action = `NONE` (minimum of `NONE` and `MODERATE`). No status fire
 
 Order does not matter — `std::max` is commutative.
 
-**Across candidates — `std::min` (safest outcome governs)**
+#### Across candidates
 
-| Pattern              | Sequence                                          | Result    |
-| -------------------- | ------------------------------------------------- | --------- |
-| min only             | NONE                                              | NONE      |
-| max only             | EMERGENCY                                         | EMERGENCY |
-| min first, max later | emplace NONE → `min(NONE, EMERGENCY)` = NONE      | NONE      |
-| max first, min later | emplace EMERGENCY → `min(EMERGENCY, NONE)` = NONE | NONE      |
+The frame rating is the minimum candidate rating.
 
-Order does not matter — `std::min` is commutative.
+### Which filter statuses fire
 
-#### Combined two-stage example
+A filter fires when, on some candidate, (1) the candidate's rating equals the frame rating and (2) the filter's own Action on that candidate equals the frame rating.
 
-```text
-Candidate A: metric at DANGER       →  candidate_action = MODERATE  (max within A)
-Candidate B: metric at LOW_CAUTION  →  candidate_action = NONE      (max within B, LOW_CAUTION maps to NONE)
+Tied best candidates all count, so the published set is the union of matching filters across those candidates.
 
-filter_current_action after A: MODERATE
-filter_current_action after B: min(MODERATE, NONE) = NONE
-```
+`get_active_statuses` then fires only the configured status whose Action matches exactly. A filter configured for both `MODERATE` and `EMERGENCY` fires only the `MODERATE` status at `MODERATE`, and only the `EMERGENCY` status at `EMERGENCY`.
 
-No configured_action fires — there is a safe candidate available (B).
+**Mixed rejection.** Candidate A fails `filter_1` at `DANGER` and passes `filter_2`. Candidate B passes `filter_1` and fails `filter_2` at `DANGER`. Both candidates rate `MODERATE`, so the frame is `MODERATE`. `filter_1` matches on A and `filter_2` matches on B, so both moderate statuses fire.
+
+**Tied best candidates.** Candidate A fails both filters at `DANGER`. Candidate B fails `filter_1` at `DANGER` and passes `filter_2`. Both candidates rate `MODERATE`. `filter_2` is at `MODERATE` on tied candidate A, so its moderate status fires even though candidate B passes `filter_2`.
+
+**Frame action only.** Two candidates both rate `MODERATE`. One of them also has a second filter at `HIGH_CAUTION`. The frame is `MODERATE`, so only the `MODERATE` filter status fires. The `COMFORTABLE` filter stays silent because its Action is below the frame rating.
+
+**`HIGH_CAUTION` best candidate.** The best candidate is `HIGH_CAUTION` on `filter_1`. A worse candidate is `FATAL` on `filter_2`. The frame is `COMFORTABLE`, so only `filter_1`'s comfortable status fires. `filter_2` stays silent.
+
+**All candidates `FATAL` on different filters.** Each candidate is `FATAL` on a different filter. The frame is `EMERGENCY`, and each filter is at `EMERGENCY` on its tied best candidate, so both emergency statuses fire.
 
 ### No candidate trajectories
 
-When the `ValidationReport` array is empty (the generator produced no candidates), the class publishes the `no_candidates_diag_status_name` status at `ERROR`. This name is fixed as `"trajectory_validator_no_candidate_trajectory"` in `TrajectoryValidatorWrapper`.
+When the `ValidationReport` array is empty, the generator produced no candidates. The class publishes `no_candidates_diag_status_name` at `ERROR`. The default name is `trajectory_validator_no_candidate_trajectory`. An empty name is not registered, and that cycle publishes nothing for this path.
+
+This is the only status besides the per-filter statuses. A non-empty report list never uses `no_candidates_diag_status_name`. If every candidate has some active filter at `DANGER` or `FATAL`, the frame-rating rule fires the matching filter statuses instead.
 
 ### Shadow-mode filters
 
-Filters loaded via `shadow_mode_filter_names` are excluded from the Action aggregation entirely. Their `MetricReport` entries still appear in the published `ValidationReportArray` topic (for debug), but they do not influence which trajectory is chosen as best. Their configured_action status names are published at `OK` every cycle.
+Filters loaded via `shadow_mode_filter_names` are excluded from the Action aggregation entirely. Their `MetricReport` entries still appear in the published `ValidationReportArray` topic (for debug), but they do not influence the candidate rating or the frame rating. Their configured_action status names are published at `OK` every cycle.
 
 The wrapper identifies shadow filters by calling `plugin->get_name()` on plugins with `is_shadow_mode() == true` and passing the resulting names as `active_filter_names` to the class. Any filter name **not** in `active_filter_names` is treated as shadow.
 
@@ -141,12 +155,14 @@ config/trajectory_validator_diagnostic.param.yaml
 ```
 
 ```yaml
-trajectory_validator_diagnostic:
-  configured_actions:
-    - uncrossable_boundary_departure_filter:moderate:trajectory_validator_uncrossable_boundary_departure_danger
+/**:
+  ros__parameters:
+    configured_actions:
+      - uncrossable_boundary_departure_filter:moderate:trajectory_validator_uncrossable_boundary_departure_danger
+    no_candidates_diag_status_name: trajectory_validator_no_candidate_trajectory
 ```
 
-Each entry is a colon-separated triple:
+Each configured_actions entry is a colon-separated triple:
 
 ```text
 <filter_name>:<action>:<diagnostic_status_name>
@@ -158,7 +174,7 @@ Each entry is a colon-separated triple:
 | `action`                 | one of `none`, `comfortable`, `moderate`, `emergency`                                                        |
 | `diagnostic_status_name` | the name published in `DiagnosticStatus.name` (without the node-name prefix added by `DiagnosticsInterface`) |
 
-The class creates one `DiagnosticsInterface` publisher for each distinct `diagnostic_status_name` found in the configured_actions, plus one for `no_candidates_diag_status_name`. This preset is built once at startup and never changes at runtime.
+The class creates one `DiagnosticsInterface` publisher for each distinct `diagnostic_status_name` found in the configured_actions, plus one for `no_candidates_diag_status_name` when that name is non-empty. This preset is built once at startup and never changes at runtime.
 
 ### Finding the filter name
 
@@ -176,7 +192,7 @@ To find the filter name for any plugin, either check its `get_name()` implementa
 
 **Step 1 — identify the filter name and the action level.**
 
-Run the node (or check the plugin source) to find the filter name. Decide which `Action` level should fire the new status. Today only `moderate` is in use.
+Run the node (or check the plugin source) to find the filter name. Decide which `Action` level should fire the new status.
 
 **Step 2 — choose a diagnostic status name.**
 
@@ -185,10 +201,11 @@ Pick a descriptive name that the diagnostic graph will reference. Convention: `t
 **Step 3 — add a line to `trajectory_validator_diagnostic.param.yaml`.**
 
 ```yaml
-trajectory_validator_diagnostic:
-  configured_actions:
-    - uncrossable_boundary_departure_filter:moderate:trajectory_validator_uncrossable_boundary_departure_danger
-    - collision_check_filter:moderate:trajectory_validator_collision_check_danger
+/**:
+  ros__parameters:
+    configured_actions:
+      - uncrossable_boundary_departure_filter:moderate:trajectory_validator_uncrossable_boundary_departure_danger
+      - collision_check_filter:moderate:trajectory_validator_collision_check_danger
 ```
 
 No code change is needed. The class reads `configured_actions` at startup and creates the publisher automatically.
@@ -209,12 +226,15 @@ ValidationReport[]  ────────────────────
     │                                                              │
     │  TrajectoryValidatorDiagnostic.update_and_publish()          │  (published as
     │                                                              │   ValidationReportArray
-    │  1. compute per-candidate worst Action per filter            │   topic — unaffected
-    │     (skip shadow filters)                                    │   by this class)
-    │  2. accumulate per-filter minimum Action across candidates   │
-    │  3. for each filter with Action != NONE,                     │
-    │     fire the configured_action that exactly matches          │
-    │  4. publish all statuses (triggered at ERROR, rest at OK)    │
+    │  1. if the report list is empty, fire                        │   topic — unaffected
+    │     no_candidates_diag_status_name                           │   by this class)
+    │  2. compute each candidate rating: worst Action per          │
+    │     active filter (skip shadow filters)                      │
+    │  3. frame rating = best candidate rating                     │
+    │  4. if the frame rating is not NONE, fire each filter        │
+    │     whose Action equals the frame rating on a best           │
+    │     candidate                                                │
+    │  5. publish all statuses (triggered at ERROR, rest at OK)    │
     │                                                              │
     ▼                                                              │
 /diagnostics  ◄────────────────────────────────────────────────────┘

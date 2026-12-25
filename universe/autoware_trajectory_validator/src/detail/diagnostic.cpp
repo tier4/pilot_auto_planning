@@ -17,6 +17,7 @@
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -114,19 +115,6 @@ void TrajectoryValidatorDiagnostic::update_and_publish(
     return candidate_traj_action;
   };
 
-  // Across candidates: keep the best (min) action per filter.
-  // If a filter passes on any candidate, its action stays NONE and no configured_action fires —
-  // the car can always choose that safer trajectory.
-  const auto accumulate_best_action_across_all_candidates =
-    [](auto & filter_current_action, const auto & candidate_traj_action) {
-      for (const auto & [name, action] : candidate_traj_action) {
-        auto [filter_entry, is_new_entry] = filter_current_action.emplace(name, action);
-        if (!is_new_entry) {
-          filter_entry->second = std::min(filter_entry->second, action);
-        }
-      }
-    };
-
   // Pre-fill every tracked status at OK. Active filters that trigger will override their
   // status_name to ERROR below. Shadow filters are skipped during aggregation so their status_name
   // stays at OK.
@@ -141,12 +129,42 @@ void TrajectoryValidatorDiagnostic::update_and_publish(
         diagnostic_msgs::msg::DiagnosticStatus::ERROR;
     }
   } else {
-    std::unordered_map<std::string, Action> filter_current_action;
+    // A candidate rating is the worst active-filter action on that candidate. The frame rating
+    // is the best candidate rating. SAFE and LOW_CAUTION map to NONE, so a frame of NONE means
+    // some candidate is still usable and no filter status fires.
+    std::vector<std::unordered_map<std::string, Action>> candidate_filter_actions;
+    std::vector<Action> candidate_actions;
+    candidate_filter_actions.reserve(reports.size());
+    candidate_actions.reserve(reports.size());
+
+    Action frame_action = Action::EMERGENCY;
     for (const auto & report : reports) {
-      accumulate_best_action_across_all_candidates(
-        filter_current_action, compute_candidate_traj_action(report));
+      auto filter_actions = compute_candidate_traj_action(report);
+      Action candidate_action = Action::NONE;
+      for (const auto & [filter_name, action] : filter_actions) {
+        candidate_action = std::max(candidate_action, action);
+      }
+      frame_action = std::min(frame_action, candidate_action);
+      candidate_actions.push_back(candidate_action);
+      candidate_filter_actions.push_back(std::move(filter_actions));
     }
-    get_active_statuses(filter_current_action, diag_level_by_status_name);
+
+    // A filter fires only when it is at the frame action on a candidate whose own rating is
+    // also the frame action. Tied best candidates all count.
+    if (frame_action != Action::NONE) {
+      std::unordered_map<std::string, Action> filter_current_action;
+      for (std::size_t i = 0; i < reports.size(); ++i) {
+        if (candidate_actions[i] != frame_action) {
+          continue;
+        }
+        for (const auto & [filter_name, action] : candidate_filter_actions[i]) {
+          if (action == frame_action) {
+            filter_current_action[filter_name] = frame_action;
+          }
+        }
+      }
+      get_active_statuses(filter_current_action, diag_level_by_status_name);
+    }
   }
 
   publish_all(diag_level_by_status_name, stamp);

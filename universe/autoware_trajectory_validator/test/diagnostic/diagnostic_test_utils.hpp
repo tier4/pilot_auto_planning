@@ -114,15 +114,29 @@ struct DiagHarness
       [this](const DiagnosticArray::SharedPtr msg) { received.push_back(*msg); });
   }
 
-  void run(TrajectoryValidatorDiagnostic & diag, const std::vector<ValidationReport> & reports)
+  void run(
+    TrajectoryValidatorDiagnostic & diag, const std::vector<ValidationReport> & reports,
+    const std::optional<rclcpp::Time> & stamp = std::nullopt)
   {
     spin_until(node, [this]() { return sub->get_publisher_count() > 0; });
     received.clear();
-    const auto stamp = node->get_clock()->now();
-    diag.update_and_publish(reports, stamp);
+    const auto publish_stamp = stamp ? *stamp : node->get_clock()->now();
+    diag.update_and_publish(reports, publish_stamp);
     spin_until(node, [this]() { return !received.empty(); });
-    rclcpp::spin_some(node->get_node_base_interface());
-    rclcpp::spin_some(node->get_node_base_interface());
+    // Each status is its own message. Keep spinning until a short quiet gap so a cycle with
+    // several publishers is fully collected.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    auto quiet_since = std::chrono::steady_clock::now();
+    auto last_count = received.size();
+    while (std::chrono::steady_clock::now() < deadline) {
+      rclcpp::spin_some(node->get_node_base_interface());
+      if (received.size() != last_count) {
+        last_count = received.size();
+        quiet_since = std::chrono::steady_clock::now();
+      } else if (std::chrono::steady_clock::now() - quiet_since > std::chrono::milliseconds(30)) {
+        break;
+      }
+    }
   }
 
   [[nodiscard]] std::vector<DiagnosticStatus> all_statuses() const

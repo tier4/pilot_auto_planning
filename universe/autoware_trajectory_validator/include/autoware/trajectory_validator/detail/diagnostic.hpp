@@ -92,11 +92,12 @@ inline FilterConfiguredActionsMap make_filter_configured_actions_map(
 
 /**
  * @brief Creates one DiagnosticsInterface per distinct non-empty status name found in
- *        filter_configured_actions_map, plus one for no_candidates_diag_status_name if non-empty.
+ *        filter_configured_actions_map, plus one for no_candidates_diag_status_name when it is
+ *        non-empty.
  * @param node ROS 2 node used for publisher creation.
  * @param filter_configured_actions_map Mapping from filter_name to its configured_actions.
- * @param no_candidates_diag_status_name Status name published when no candidate trajectory is
- *        available.
+ * @param no_candidates_diag_status_name Status published when the report list is empty. Empty
+ *        disables it.
  */
 DiagnosticInterfaceMap build_diagnostic_interface_map(
   autoware::agnocast_wrapper::Node & node,
@@ -115,7 +116,7 @@ public:
   /**
    * @brief Constructs the diagnostic handler with pre-built DiagnosticsInterface objects.
    * @param filter_configured_actions_map Mapping from filter_name to its configured_actions.
-   * @param diagnostic_params Diagnostic parameters; no_candidates_diag_status_name is read from
+   * @param diagnostic_params Diagnostic parameters. no_candidates_diag_status_name is read from
    *        here.
    * @param active_filter_names Filter names (from plugin->get_name()) of active (non-shadow)
    *        filters. Only metrics from these filters contribute to action aggregation.
@@ -130,7 +131,7 @@ public:
     DiagnosticInterfaceMap diag_by_name);
 
   /**
-   * @brief Aggregates reports into a best-available action and publishes all tracked statuses.
+   * @brief Aggregates reports by the best candidate rating and publishes all tracked statuses.
    * @param reports One ValidationReport per candidate trajectory.
    * @param stamp Timestamp forwarded to each DiagnosticsInterface::publish call.
    */
@@ -146,9 +147,8 @@ private:
    * A filter with both a MODERATE and EMERGENCY configured_action fires only the MODERATE one
    * when its current action is MODERATE, and only the EMERGENCY one when its current action is
    * EMERGENCY — each level triggers an independent diagnostic response.
-   * @param filter_current_action Current action level reached by each filter (minimum across all
-   *        candidates: NONE if the filter passed on at least one candidate, otherwise the worst
-   *        level seen).
+   * @param filter_current_action Action to publish for each filter. A filter is present only
+   *        when it matches the frame rating on a best candidate.
    * @param diag_level_by_status_name Output map of status name to DiagnosticStatus level.
    */
   void get_active_statuses(

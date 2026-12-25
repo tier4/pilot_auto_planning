@@ -28,8 +28,10 @@ enum class Action : uint8_t { NONE = 0, COMFORTABLE = 1, MODERATE = 2, EMERGENCY
 
 /**
  * @brief Translates a MetricReport.level into an Action.
- * @note This is the ONLY place MetricReport level values (OK/WARN/ERROR) are named.
- * @param risk_level Level value from MetricReport (OK/WARN/ERROR).
+ * @note This is the ONLY place MetricReport risk levels are named.
+ *       SAFE and LOW_CAUTION map to NONE. HIGH_CAUTION, DANGER, and FATAL map to
+ *       COMFORTABLE, MODERATE, and EMERGENCY.
+ * @param risk_level Level value from MetricReport.
  */
 inline Action convert_risk_level_to_action(uint8_t risk_level)
 {
