@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <iterator>
 #include <limits>
 #include <string>
@@ -84,10 +85,92 @@ NearestPoint nearest_point_on_border(const RoadBorder & border, const Point2d & 
   return nearest;
 }
 
-// The box checks and R-tree queries below only skip a boost::geometry call whose result is
-// certain: boxes farther apart than this cannot intersect, and a box farther than radius + this is
-// beyond the radius. The margin is far above boost's floating-point tolerance at map coordinates
-// (~1e-9 m), so touching and at-radius cases always go to the exact test.
+/// Twice the signed area of the triangle (o, a, b): positive when b is left of o -> a.
+double cross_product(const Point2d & o, const Point2d & a, const Point2d & b)
+{
+  return (a.x() - o.x()) * (b.y() - o.y()) - (a.y() - o.y()) * (b.x() - o.x());
+}
+
+/// Whether p, already known to be collinear with a and b, lies on the segment a-b.
+bool within_box(const Point2d & p, const Point2d & a, const Point2d & b)
+{
+  return std::min(a.x(), b.x()) <= p.x() && p.x() <= std::max(a.x(), b.x()) &&
+         std::min(a.y(), b.y()) <= p.y() && p.y() <= std::max(a.y(), b.y());
+}
+
+/// Whether the segments a-b and c-d share a point, endpoints and collinear overlap included.
+bool segments_touch(const Point2d & a, const Point2d & b, const Point2d & c, const Point2d & d)
+{
+  const double d1 = cross_product(c, d, a);
+  const double d2 = cross_product(c, d, b);
+  const double d3 = cross_product(a, b, c);
+  const double d4 = cross_product(a, b, d);
+  if (
+    ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) &&
+    ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))) {
+    return true;
+  }
+  return (d1 == 0.0 && within_box(a, c, d)) || (d2 == 0.0 && within_box(b, c, d)) ||
+         (d3 == 0.0 && within_box(c, a, b)) || (d4 == 0.0 && within_box(d, a, b));
+}
+
+/// Whether p is inside the closed ring by the crossing number; p is never on its boundary here.
+bool inside_ring(const Point2d & p, const LinearRing2d & ring)
+{
+  bool inside = false;
+  for (size_t i = 0; i + 1 < ring.size(); ++i) {
+    const Point2d & a = ring[i];
+    const Point2d & b = ring[i + 1];
+    if (
+      (a.y() > p.y()) != (b.y() > p.y()) &&
+      p.x() < a.x() + (b.x() - a.x()) * (p.y() - a.y()) / (b.y() - a.y())) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/// footprint_intersects with a box `box` that contains the footprint given, so that a footprint
+/// tested against many lines computes it once.
+bool intersects_in_box(const LinearRing2d & footprint, const Box2d & box, const LineString2d & line)
+{
+  // A closed ring has at least three corners plus the repeated first one; a shorter ring has no
+  // area, and an empty line no point, so neither can share a point with the other.
+  if (footprint.size() < 4 || line.empty()) {
+    return false;
+  }
+  const double min_x = box.min_corner().x();
+  const double min_y = box.min_corner().y();
+  const double max_x = box.max_corner().x();
+  const double max_y = box.max_corner().y();
+  // A line that meets no edge of the ring is wholly inside or wholly outside it. A line of one
+  // point is a segment of zero length.
+  const size_t segments = std::max<size_t>(line.size() - 1, 1);
+  for (size_t i = 0; i < segments; ++i) {
+    const Point2d & a = line[i];
+    const Point2d & b = line[std::min(i + 1, line.size() - 1)];
+    if (
+      std::max(a.x(), b.x()) < min_x || std::min(a.x(), b.x()) > max_x ||
+      std::max(a.y(), b.y()) < min_y || std::min(a.y(), b.y()) > max_y) {
+      continue;
+    }
+    for (size_t j = 0; j + 1 < footprint.size(); ++j) {
+      if (segments_touch(a, b, footprint[j], footprint[j + 1])) {
+        return true;
+      }
+    }
+  }
+  const Point2d & first = line.front();
+  if (first.x() < min_x || first.x() > max_x || first.y() < min_y || first.y() > max_y) {
+    return false;
+  }
+  return inside_ring(first, footprint);
+}
+
+// The box checks and R-tree queries below only skip an exact test whose result is certain: boxes
+// farther apart than this cannot intersect, and a box farther than radius + this is beyond the
+// radius. The margin is far above the floating-point rounding at map coordinates (~1e-9 m), so
+// touching and at-radius cases always go to the exact test.
 constexpr double k_prefilter_margin_m = 1e-3;
 
 Box2d get_square_box(const Point2d & center, const double half_width)
@@ -115,10 +198,10 @@ const RoadBorder * find_nearest_overlapping_border(
   double min_sq_dist = std::numeric_limits<double>::max();
   const Box2d footprint_box = get_footprint_box(footprint);
   for (const RoadBorder * border : borders) {
-    // Boxes disjoint: the exact bg::intersects test would be false, so it is skipped.
+    // Boxes disjoint: the exact test would be false, so it is skipped.
     if (
       bg::disjoint(footprint_box, get_border_box(border)) ||
-      !bg::intersects(footprint, border->line)) {
+      !intersects_in_box(footprint, footprint_box, border->line)) {
       continue;
     }
     const double sq_dist = bg::comparable_distance(position, border->line);
@@ -187,6 +270,11 @@ bool find_clear_offset(
   return true;
 }
 }  // namespace
+
+bool footprint_intersects(const LinearRing2d & footprint, const LineString2d & line)
+{
+  return intersects_in_box(footprint, bg::return_envelope<Box2d>(footprint), line);
+}
 
 RoadBorderAvoidance::RoadBorderAvoidance(
   const RoadBorderAvoidanceParams & params,
@@ -307,7 +395,7 @@ RoadBorderAvoidanceResult RoadBorderAvoidance::adjust(
       [&footprint, &footprint_box, &get_border_box](const RoadBorder * border) {
         // Same skip as in find_nearest_overlapping_border().
         return !bg::disjoint(footprint_box, get_border_box(border)) &&
-               bg::intersects(footprint, border->line);
+               intersects_in_box(footprint, footprint_box, border->line);
       });
   };
 
