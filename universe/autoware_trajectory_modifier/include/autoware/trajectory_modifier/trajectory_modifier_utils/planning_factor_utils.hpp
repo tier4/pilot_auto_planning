@@ -18,6 +18,8 @@
 #include <autoware_planning_msgs/msg/trajectory_point.hpp>
 #include <geometry_msgs/msg/pose.hpp>
 
+#include <lanelet2_core/Forward.h>
+
 #include <optional>
 #include <vector>
 
@@ -70,6 +72,14 @@ struct PlanningFactorDetectionResult
 PlanningFactorDetectionResult detect_planning_factors(
   const std::vector<autoware_planning_msgs::msg::TrajectoryPoint> & points,
   const PlanningFactorDetectionConfig & config);
+
+/**
+ * @brief Check whether a `stop_line` lies within @p search_distance ahead of or behind
+ * @p front_pose along its heading.
+ */
+bool is_stop_line_nearby(
+  const lanelet::LaneletMap & lanelet_map, const geometry_msgs::msg::Pose & front_pose,
+  double search_distance);
 
 }  // namespace autoware::trajectory_modifier::utils
 

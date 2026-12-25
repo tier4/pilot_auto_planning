@@ -289,6 +289,8 @@ Place it immediately after `TrajectoryTimeSequenceRawOptimizer` and before `Exte
 
 Disable the learning-based planner node's own `planning_factor.enable_stop` in launch to avoid two publishers on the same topic.
 
+STOP factors carry the stop reason in `detail`, so RViz shows `diffusion_planner (stop_line)` when a map stop line lies within `stop_line_search_distance` ahead of or behind the vehicle front at the stop, and `diffusion_planner (unknown)` otherwise.
+
 | Parameter                                               | Default | Description                                             |
 | ------------------------------------------------------- | ------- | ------------------------------------------------------- |
 | `use_model_planning_factor_id`                          | `true`  | Enable the plugin when included in `plugin_names`.      |
@@ -297,6 +299,7 @@ Disable the learning-based planner node's own `planning_factor.enable_stop` in l
 | `model_planning_factor_id.stop_velocity_threshold`      | `0.1`   | Stop detection velocity [m/s].                          |
 | `model_planning_factor_id.stop_keep_duration_threshold` | `1.0`   | Required stop duration [s].                             |
 | `model_planning_factor_id.slowdown_accel_threshold`     | `-0.3`  | Slowdown detection acceleration [m/s²].                 |
+| `model_planning_factor_id.stop_line_search_distance`    | `5.0`   | Stop line search distance around the stop [m].          |
 
 ##### Stop Point Fixer
 

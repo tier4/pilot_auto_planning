@@ -14,8 +14,16 @@
 
 #include "autoware/trajectory_modifier/trajectory_modifier_utils/planning_factor_utils.hpp"
 
+#include <autoware_utils_geometry/boost_geometry.hpp>
+#include <autoware_utils_geometry/geometry.hpp>
 #include <rclcpp/duration.hpp>
 
+#include <boost/geometry/algorithms/intersects.hpp>
+
+#include <lanelet2_core/Attribute.h>
+#include <lanelet2_core/LaneletMap.h>
+
+#include <string>
 #include <vector>
 
 namespace autoware::trajectory_modifier::utils
@@ -97,6 +105,36 @@ PlanningFactorDetectionResult detect_planning_factors(
   result.stop = detect_stop_factor(points, config);
   result.slowdown = detect_slowdown_factor(points, config);
   return result;
+}
+
+bool is_stop_line_nearby(
+  const lanelet::LaneletMap & lanelet_map, const geometry_msgs::msg::Pose & front_pose,
+  const double search_distance)
+{
+  const auto behind =
+    autoware_utils_geometry::calc_offset_pose(front_pose, -search_distance, 0.0, 0.0).position;
+  const auto ahead =
+    autoware_utils_geometry::calc_offset_pose(front_pose, search_distance, 0.0, 0.0).position;
+  const autoware_utils_geometry::LineString2d search_segment{
+    {behind.x, behind.y}, {ahead.x, ahead.y}};
+
+  lanelet::BoundingBox2d search_area(lanelet::BasicPoint2d(behind.x, behind.y));
+  search_area.extend(lanelet::BasicPoint2d(ahead.x, ahead.y));
+
+  for (const auto & line : lanelet_map.lineStringLayer.search(search_area)) {
+    const std::string line_type = line.attributeOr(lanelet::AttributeName::Type, "");
+    if (line_type != lanelet::AttributeValueString::StopLine) {
+      continue;
+    }
+    autoware_utils_geometry::LineString2d stop_line;
+    for (const auto & point : line) {
+      stop_line.emplace_back(point.x(), point.y());
+    }
+    if (boost::geometry::intersects(search_segment, stop_line)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 }  // namespace autoware::trajectory_modifier::utils

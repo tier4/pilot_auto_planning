@@ -20,8 +20,10 @@
 #include <rclcpp/rclcpp.hpp>
 
 #include <gtest/gtest.h>
+#include <lanelet2_core/LaneletMap.h>
 
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace
@@ -51,6 +53,30 @@ TrajectoryPoint make_point(
   return p;
 }
 
+TrajectoryPoints make_stop_trajectory()
+{
+  TrajectoryPoints trajectory;
+  trajectory.push_back(make_point(0.0, 0.0, 3.0f, 0.0f));
+  trajectory.push_back(make_point(0.5, 1.0, 2.0f, -0.2f));
+  trajectory.push_back(make_point(1.0, 2.0, 1.0f, -0.2f));
+  trajectory.push_back(make_point(1.5, 3.0, 0.05f, -0.1f));
+  trajectory.push_back(make_point(2.0, 4.0, 0.0f, 0.0f));
+  trajectory.push_back(make_point(2.5, 5.0, 0.0f, 0.0f));
+  trajectory.push_back(make_point(3.0, 6.0, 0.0f, 0.0f));
+  return trajectory;
+}
+
+std::shared_ptr<lanelet::LaneletMap> make_map_with_stop_line(const double x)
+{
+  lanelet::LineString3d stop_line(
+    lanelet::utils::getId(), {lanelet::Point3d(lanelet::utils::getId(), x, -2.0, 0.0),
+                              lanelet::Point3d(lanelet::utils::getId(), x, 2.0, 0.0)});
+  stop_line.attributes()[lanelet::AttributeName::Type] = lanelet::AttributeValueString::StopLine;
+  auto map = std::make_shared<lanelet::LaneletMap>();
+  map->add(stop_line);
+  return map;
+}
+
 }  // namespace
 
 class ModelPlanningFactorIDIntegrationTest : public ::testing::Test
@@ -75,6 +101,7 @@ protected:
     params_.model_planning_factor_id.stop_velocity_threshold = 0.1;
     params_.model_planning_factor_id.stop_keep_duration_threshold = 1.0;
     params_.model_planning_factor_id.slowdown_accel_threshold = -0.3;
+    params_.model_planning_factor_id.stop_line_search_distance = 5.0;
 
     context_ = std::make_shared<TrajectoryModifierContext>(node_.get());
     plugin_ = std::make_unique<ModelPlanningFactorID>();
@@ -88,6 +115,20 @@ protected:
     plugin_.reset();
     context_.reset();
     node_.reset();
+  }
+
+  std::string stop_reason_with_stop_line_at(const double offset_from_front)
+  {
+    constexpr double stop_x = 3.0;
+    const double front_x = stop_x + context_->vehicle_info.max_longitudinal_offset_m;
+    auto trajectory = make_stop_trajectory();
+    TrajectoryModifierData data;
+    data.lanelet_map = make_map_with_stop_line(front_x + offset_from_front);
+    plugin_->process(trajectory, data);
+
+    const auto factors = plugin_->get_planning_factors();
+    EXPECT_EQ(factors.size(), 1u);
+    return factors.empty() ? "" : factors.front().detail;
   }
 
   std::shared_ptr<rclcpp::Node> node_;
@@ -131,8 +172,25 @@ TEST_F(ModelPlanningFactorIDIntegrationTest, PublishesStopFactorFromInputTraject
   ASSERT_EQ(factors.size(), 1u);
   EXPECT_EQ(factors.front().behavior, PlanningFactor::STOP);
   EXPECT_EQ(factors.front().module, "diffusion_planner");
+  EXPECT_EQ(factors.front().detail, "unknown");
   ASSERT_FALSE(factors.front().control_points.empty());
   EXPECT_DOUBLE_EQ(factors.front().control_points.front().pose.position.x, 3.0);
+}
+
+TEST_F(ModelPlanningFactorIDIntegrationTest, LabelsStopBeforeStopLine)
+{
+  EXPECT_EQ(stop_reason_with_stop_line_at(2.0), "stop_line");
+}
+
+TEST_F(ModelPlanningFactorIDIntegrationTest, LabelsStopPastStopLine)
+{
+  EXPECT_EQ(stop_reason_with_stop_line_at(-2.0), "stop_line");
+}
+
+TEST_F(ModelPlanningFactorIDIntegrationTest, LabelsStopFarFromStopLineAsUnknown)
+{
+  const double search_distance = params_.model_planning_factor_id.stop_line_search_distance;
+  EXPECT_EQ(stop_reason_with_stop_line_at(search_distance + 1.0), "unknown");
 }
 
 TEST_F(ModelPlanningFactorIDIntegrationTest, PublishesSlowdownFactorWhenEnabled)
@@ -151,6 +209,7 @@ TEST_F(ModelPlanningFactorIDIntegrationTest, PublishesSlowdownFactorWhenEnabled)
   const auto factors = plugin_->get_planning_factors();
   ASSERT_EQ(factors.size(), 1u);
   EXPECT_EQ(factors.front().behavior, PlanningFactor::SLOW_DOWN);
+  EXPECT_TRUE(factors.front().detail.empty());
   ASSERT_EQ(factors.front().control_points.size(), 2u);
   EXPECT_DOUBLE_EQ(factors.front().control_points.front().pose.position.x, 2.0);
   EXPECT_DOUBLE_EQ(factors.front().control_points.back().pose.position.x, 4.0);
