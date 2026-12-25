@@ -172,8 +172,9 @@ TrajectoryShape build_trajectory_footprint_index(
   const auto detection_length = get_detection_length(
     forward_traj_length, ego_vel, ego_accel, decel, jerk, stop_margin, time_delay);
 
+  const bool crop_detection = detection_length < forward_traj_length;
   shape.detection_traj = std::invoke([&]() -> TrajectoryPoints {
-    if (detection_length < forward_traj_length) {
+    if (crop_detection) {
       auto cropped = motion_utils::cropForwardPoints(
         trajectory_points, ego_pose.position, start_idx, detection_length);
       if (cropped.size() < 2) return trajectory_points;
@@ -181,6 +182,8 @@ TrajectoryShape build_trajectory_footprint_index(
     }
     return extend_trajectory(trajectory_points, stop_margin);
   });
+
+  shape.full_trajectory = crop_detection ? trajectory_points : shape.detection_traj;
 
   if (shape.detection_traj.empty()) return shape;
 
@@ -767,17 +770,17 @@ void ObjectFilter::filter_by_target_area(
   constexpr double kinematic_horizon = 10.0;
   constexpr double kinematic_time_step = 0.5;
 
-  const auto & detection_traj = trajectory_shape.detection_traj;
+  const auto & full_trajectory = trajectory_shape.full_trajectory;
 
   std::map<double, trajectory_time_overlap::TrajectoryCornerFootprint> ego_footprints;
   auto ego_footprint_for =
     [&](const double lateral_margin) -> const trajectory_time_overlap::TrajectoryCornerFootprint * {
-    if (detection_traj.size() < 2) return nullptr;
+    if (full_trajectory.size() < 2) return nullptr;
     const auto it = ego_footprints.find(lateral_margin);
     if (it != ego_footprints.end()) return &it->second;
     const auto inserted = ego_footprints.emplace(
       lateral_margin, trajectory_time_overlap::calculate_trajectory_corner_footprint(
-                        detection_traj, vehicle_info, lateral_margin, 0.0));
+                        full_trajectory, vehicle_info, lateral_margin, 0.0));
     return &inserted.first->second;
   };
 
