@@ -248,6 +248,28 @@ TEST(OptimizeGoalShift, ReportsAnInfeasibleBound)
   EXPECT_FALSE(optimize_goal_shift(nominal, straight, ds, 0.05, lo, hi).has_value());
 }
 
+TEST(OptimizeGoalShift, ReportsAnInfeasibleProblemWithFreeBounds)
+{
+  const auto nominal = quintic_ramp(10, 3.0);
+  const std::vector<double> straight(nominal.size(), 0.0);
+  const std::vector<double> hi(nominal.size(), INF);
+  // The shift of ReportsAnInfeasibleBound with no border on either side: demanded by the held end,
+  // then by the bound of the last sample with the end left free
+  for (const bool hold_end : {true, false}) {
+    std::vector<double> lo(nominal.size(), -INF);
+    if (!hold_end) {
+      lo.back() = nominal.back();
+    }
+    LateralOptimizationDiagnostics diagnostics;
+    const auto shifted = optimize_goal_shift(
+      nominal, straight, 1.0, 0.04, lo, hi, 1.0e-6, hold_end, {}, 0.0, std::nullopt, {},
+      &diagnostics);
+    EXPECT_FALSE(shifted.has_value()) << "hold_end: " << hold_end;
+    // OSQP primal infeasible
+    EXPECT_EQ(diagnostics.osqp_status, -3) << "hold_end: " << hold_end;
+  }
+}
+
 TEST(OptimizeGoalShift, ReportsCrossedBoundsWithoutSolving)
 {
   const auto nominal = quintic_ramp(10, 3.0);

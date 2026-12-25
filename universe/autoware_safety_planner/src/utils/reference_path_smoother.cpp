@@ -519,6 +519,10 @@ std::optional<std::vector<double>> optimize_goal_shift(
     }
 
     for (std::size_t row = 0; row < lower.size(); ++row) {
+      // OSQP takes 1e30 as "no bound". With inf its test for an infeasible problem multiplies
+      // inf * 0, never holds, and the problem runs to the iteration limit
+      lower[row] = std::max(lower[row], -osqp_interface::INF);
+      upper[row] = std::min(upper[row], osqp_interface::INF);
       if (!(lower[row] <= upper[row])) {
         return fail(LateralOptimizationStatus::BOUNDS_INVERTED);
       }
