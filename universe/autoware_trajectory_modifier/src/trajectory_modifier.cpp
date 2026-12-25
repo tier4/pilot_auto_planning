@@ -22,15 +22,37 @@
 
 #include <autoware_internal_debug_msgs/msg/float64_stamped.hpp>
 
+#include <cctype>
 #include <chrono>
 #include <exception>
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 namespace autoware::trajectory_modifier
 {
+namespace
+{
+std::string processing_time_topic(const std::string & name)
+{
+  // Convert plugin class names to snake_case, keeping acronyms such as MPT together.
+  std::string topic = "modifier_";
+  for (std::size_t i = 0; i < name.size(); ++i) {
+    const auto ch = static_cast<unsigned char>(name[i]);
+    if (i > 0 && std::isupper(ch)) {
+      const bool starts_word =
+        i + 1 < name.size() && std::islower(static_cast<unsigned char>(name[i + 1]));
+      if (!std::isupper(static_cast<unsigned char>(name[i - 1])) || starts_word) {
+        topic += '_';
+      }
+    }
+    topic += static_cast<char>(std::tolower(ch));
+  }
+  return topic + "/processing_time_ms";
+}
+}  // namespace
 
 TrajectoryModifier::TrajectoryModifier(const rclcpp::NodeOptions & options)
 : Node{"trajectory_modifier", options},
@@ -209,6 +231,8 @@ void TrajectoryModifier::on_trajectories(AUTOWARE_MESSAGE_CONST_SHARED_PTR(Candi
 
   CandidateTrajectories output = *msg;
   std::string modified_instances;
+  // Sum each plugin's calls across candidates and repeated pipeline entries.
+  std::unordered_map<std::string, double> plugin_processing_time_ms;
   for (std::size_t candidate_index = 0; candidate_index < output.candidate_trajectories.size();
        ++candidate_index) {
     auto & candidate = output.candidate_trajectories.at(candidate_index);
@@ -217,7 +241,10 @@ void TrajectoryModifier::on_trajectories(AUTOWARE_MESSAGE_CONST_SHARED_PTR(Candi
     data.candidate_index = candidate_index;
     data.candidate_count = output.candidate_trajectories.size();
     for (auto & modifier_plugin : plugins_) {
+      const auto & plugin_name = modifier_plugin->get_short_name();
+      stop_watch.tic(plugin_name);
       const auto result = modifier_plugin->process(candidate.points, data);
+      plugin_processing_time_ms[plugin_name] += stop_watch.toc(plugin_name);
       modifier_plugin->publish_debug_data("trajectory_" + std::to_string(candidate_index));
       // Always publish so inspection-only plugins (ModelPlanningFactorID) can emit factors
       // without mutating the trajectory. An empty publish also clears stale factors.
@@ -228,7 +255,7 @@ void TrajectoryModifier::on_trajectories(AUTOWARE_MESSAGE_CONST_SHARED_PTR(Candi
       if (!modified_instances.empty()) {
         modified_instances += ", ";
       }
-      modified_instances += modifier_plugin->get_short_name();
+      modified_instances += plugin_name;
     }
     if (candidate.points.size() < 3) {
       candidate.points =
@@ -257,6 +284,10 @@ void TrajectoryModifier::on_trajectories(AUTOWARE_MESSAGE_CONST_SHARED_PTR(Candi
   selected.points = output.candidate_trajectories.front().points;
   trajectory_pub_->publish(selected);
   publish_processing_time(stop_watch.toc(__func__));
+  for (const auto & [plugin_name, elapsed_ms] : plugin_processing_time_ms) {
+    debug_publisher_->publish<autoware_internal_debug_msgs::msg::Float64Stamped>(
+      processing_time_topic(plugin_name), elapsed_ms);
+  }
 }
 
 }  // namespace autoware::trajectory_modifier
