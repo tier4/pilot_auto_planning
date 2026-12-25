@@ -15,6 +15,7 @@
         enable: false
         clearance_m: 0.2 # [m] clearance between the footprint and the road_borders
         deviation_weight: 0.001 # [-] weight on the offset from the centerline, against a smoothing term of 1
+        lateral_jerk_weight: 0.0 # [-] weight on the lateral jerk v^3 k', against a smoothing term of 1; 0: off
         curvature_margin: 0.9 # [-] fraction of the curvature at full steer the shifted path is held within
         stability_weight: 0.0 # [-] weight on the offset from the previous cycle's shifted path, against a smoothing term of 1
         max_length_m: 150.0 # [m] arc length from the ego the shift is solved over

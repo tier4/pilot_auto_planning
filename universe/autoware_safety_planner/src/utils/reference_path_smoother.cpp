@@ -330,7 +330,8 @@ std::optional<std::vector<double>> optimize_goal_shift(
   const std::vector<double> & upper_bound, const double deviation_weight, const bool hold_end,
   const std::vector<double> & previous, const double previous_weight,
   const std::optional<double> start_curvature, const std::vector<double> & max_curvature_rates,
-  LateralOptimizationDiagnostics * diagnostics, const std::vector<Pose2d> & reference_poses)
+  LateralOptimizationDiagnostics * diagnostics, const std::vector<Pose2d> & reference_poses,
+  const std::vector<double> & curvature_rate_weights)
 {
   LateralOptimizationDiagnostics unused;
   LateralOptimizationDiagnostics & report = diagnostics ? *diagnostics : unused;
@@ -363,10 +364,18 @@ std::optional<std::vector<double>> optimize_goal_shift(
   const bool use_curvature_in_map = !reference_poses.empty();
   if (
     (use_curvature_in_map && reference_poses.size() != n) ||
-    (!max_curvature_rates.empty() && max_curvature_rates.size() != n)) {
+    (!previous.empty() && previous.size() != n) ||
+    (!max_curvature_rates.empty() && max_curvature_rates.size() != n) ||
+    (!curvature_rate_weights.empty() &&
+     (!use_curvature_in_map || curvature_rate_weights.size() != n))) {
     return fail(LateralOptimizationStatus::INVALID_INPUT);
   }
   const int ni = static_cast<int>(n);
+  // Each weighted curvature rate z_i = sqrt(weight_i) (k_{i+1} - k_i) / ds is a variable behind the
+  // offsets. Multiplied out into P the weights (v^6 for a lateral jerk) are the largest numbers
+  // there, and OSQP, whose tolerance is relative to those, stops far from the optimum
+  const int num_weighted_rates = curvature_rate_weights.empty() ? 0 : ni - 3;
+  const int num_variables = ni + num_weighted_rates;
 
   Eigen::MatrixXd d2 = Eigen::MatrixXd::Zero(ni - 2, ni);
   for (int i = 0; i + 2 < ni; ++i) {
@@ -376,9 +385,10 @@ std::optional<std::vector<double>> optimize_goal_shift(
   }
   // deviation_weight also keeps P positive definite; the second difference alone is singular on
   // constants and ramps
-  Eigen::MatrixXd p_matrix =
+  Eigen::MatrixXd p_matrix = 2.0 * Eigen::MatrixXd::Identity(num_variables, num_variables);
+  p_matrix.topLeftCorner(ni, ni) =
     2.0 * (d2.transpose() * d2 + deviation_weight * Eigen::MatrixXd::Identity(ni, ni));
-  std::vector<double> q_vector(n, 0.0);
+  std::vector<double> q_vector(static_cast<std::size_t>(num_variables), 0.0);
   for (std::size_t i = 0; i < previous.size(); ++i) {
     if (std::isfinite(previous[i])) {
       p_matrix(static_cast<int>(i), static_cast<int>(i)) += 2.0 * previous_weight;
@@ -388,14 +398,15 @@ std::optional<std::vector<double>> optimize_goal_shift(
 
   // Rows: the value and the slope at each end, the offset of every point, the curvature of every
   // interior point, then the change of the curvature between consecutive interior points when it
-  // is limited. The second difference at the ends is left free on purpose: pinning it at the start
-  // of the ramp takes away the freedom the tight lanelets need
+  // is limited, and the z_i. The second difference at the ends is left free on purpose: pinning it
+  // at the start of the ramp takes away the freedom the tight lanelets need
   constexpr int NUM_END_CONDITIONS = 4;
   const bool limit_rate = !max_curvature_rates.empty();
-  const int num_rows = NUM_END_CONDITIONS + ni + ni - 2 + (limit_rate ? ni - 3 : 0);
   const int curvature_row = NUM_END_CONDITIONS + ni;
   const int rate_row = curvature_row + ni - 2;
-  Eigen::MatrixXd a_matrix = Eigen::MatrixXd::Zero(num_rows, ni);
+  const int weighted_rate_row = rate_row + (limit_rate ? ni - 3 : 0);
+  const int num_rows = weighted_rate_row + num_weighted_rates;
+  Eigen::MatrixXd a_matrix = Eigen::MatrixXd::Zero(num_rows, num_variables);
   a_matrix(0, 0) = 1.0;
   a_matrix(1, 0) = -1.0;
   a_matrix(1, 1) = 1.0;
@@ -432,14 +443,25 @@ std::optional<std::vector<double>> optimize_goal_shift(
   // The default 1e-4 takes thousands of iterations when the curvature rate is tight (the steer
   // rate at speed), past the iteration limit; 1e-3 is well under a millimeter on the offsets
   solver.updateEpsRel(OSQP_EPS_REL);
+  if (num_weighted_rates > 0) {
+    // OSQP's scaling evens out the rows of the z_i, which grow with v^3, at the cost of the
+    // offsets: ten times the iterations, past their limit at speed
+    solver.updateScaling(0);
+  }
   std::vector<double> profile = nominal;
-  // The previous output is the linearization point where it is known: the nominal falls off the
-  // ego to the centerline in one step, and the curvature rows linearized on that step are
-  // infeasible with the ego meters off a tight centerline
-  for (std::size_t i = 2; i < previous.size() && i + 2 < n; ++i) {
-    if (std::isfinite(previous[i])) {
-      profile[i] = previous[i];
+  // The previous output is the linearization point, a missing sample held at the one before it (in
+  // front at the first there is, 0 without any): the nominal falls off the ego to the centerline in
+  // one step, and the curvature rows linearized on a step are infeasible. The last two samples can
+  // lie on another leg of it, past its end
+  const auto end = previous.empty() ? previous.end() : previous.end() - 2;
+  const auto first =
+    std::find_if(previous.begin(), end, [](const double l) { return std::isfinite(l); });
+  double held = first == end ? 0.0 : *first;
+  for (std::size_t i = 0; i < previous.size(); ++i) {
+    if (i + 2 < n && std::isfinite(previous[i])) {
+      held = previous[i];
     }
+    profile[i] = held;
   }
   std::vector<double> dual;
   for (int pass = 0; pass < NUM_PASSES; ++pass) {
@@ -486,6 +508,18 @@ std::optional<std::vector<double>> optimize_goal_shift(
       lower[static_cast<std::size_t>(row)] = -max_curvature_rates[idx] * ds - constant;
       upper[static_cast<std::size_t>(row)] = max_curvature_rates[idx] * ds - constant;
     }
+    for (int i = 1; i <= num_weighted_rates; ++i) {
+      const auto idx = static_cast<std::size_t>(i);
+      const int row = weighted_rate_row + i - 1;
+      const double scale = std::sqrt(curvature_rate_weights[idx]) / ds;
+      a_matrix(row, i - 1) = -scale * gradient[idx][0];
+      a_matrix(row, i) = scale * (gradient[idx + 1][0] - gradient[idx][1]);
+      a_matrix(row, i + 1) = scale * (gradient[idx + 1][1] - gradient[idx][2]);
+      a_matrix(row, i + 2) = scale * gradient[idx + 1][2];
+      a_matrix(row, ni + i - 1) = -1.0;
+      lower[static_cast<std::size_t>(row)] = -scale * (offset[idx + 1] - offset[idx]);
+      upper[static_cast<std::size_t>(row)] = lower[static_cast<std::size_t>(row)];
+    }
     for (int i = 1; !use_curvature_in_map && i + 1 < ni; ++i) {
       const auto idx = static_cast<std::size_t>(i);
       const double k_ref = centerline_curvature[idx];
@@ -519,6 +553,10 @@ std::optional<std::vector<double>> optimize_goal_shift(
     }
 
     for (std::size_t row = 0; row < lower.size(); ++row) {
+      // OSQP takes 1e30 as "no bound". With inf its test for an infeasible problem multiplies
+      // inf * 0, never holds, and the problem runs to the iteration limit
+      lower[row] = std::max(lower[row], -osqp_interface::INF);
+      upper[row] = std::min(upper[row], osqp_interface::INF);
       if (!(lower[row] <= upper[row])) {
         return fail(LateralOptimizationStatus::BOUNDS_INVERTED);
       }
@@ -534,7 +572,7 @@ std::optional<std::vector<double>> optimize_goal_shift(
     report.osqp_status = static_cast<std::int32_t>(result.solution_status);
     if (
       result.solution_status != OSQP_SOLVED ||
-      static_cast<int>(result.primal_solution.size()) != ni) {
+      static_cast<int>(result.primal_solution.size()) != num_variables) {
       return fail(LateralOptimizationStatus::OSQP_FAILED);
     }
     double change = 0.0;
@@ -550,6 +588,7 @@ std::optional<std::vector<double>> optimize_goal_shift(
       break;
     }
   }
+  profile.resize(n);  // without the z_i
   return profile;
 }
 

@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <vector>
 
 namespace autoware::safety_planner
@@ -248,6 +249,28 @@ TEST(OptimizeGoalShift, ReportsAnInfeasibleBound)
   EXPECT_FALSE(optimize_goal_shift(nominal, straight, ds, 0.05, lo, hi).has_value());
 }
 
+TEST(OptimizeGoalShift, ReportsAnInfeasibleProblemWithFreeBounds)
+{
+  const auto nominal = quintic_ramp(10, 3.0);
+  const std::vector<double> straight(nominal.size(), 0.0);
+  const std::vector<double> hi(nominal.size(), INF);
+  // The shift of ReportsAnInfeasibleBound with no border on either side: demanded by the held end,
+  // then by the bound of the last sample with the end left free
+  for (const bool hold_end : {true, false}) {
+    std::vector<double> lo(nominal.size(), -INF);
+    if (!hold_end) {
+      lo.back() = nominal.back();
+    }
+    LateralOptimizationDiagnostics diagnostics;
+    const auto shifted = optimize_goal_shift(
+      nominal, straight, 1.0, 0.04, lo, hi, 1.0e-6, hold_end, {}, 0.0, std::nullopt, {},
+      &diagnostics);
+    EXPECT_FALSE(shifted.has_value()) << "hold_end: " << hold_end;
+    // OSQP primal infeasible
+    EXPECT_EQ(diagnostics.osqp_status, -3) << "hold_end: " << hold_end;
+  }
+}
+
 TEST(OptimizeGoalShift, ReportsCrossedBoundsWithoutSolving)
 {
   const auto nominal = quintic_ramp(10, 3.0);
@@ -273,9 +296,10 @@ TEST(OptimizeGoalShift, ReportsHowItEnded)
     bool close_up;
     LateralOptimizationStatus status;
     std::int32_t osqp_status;
+    std::size_t num_rate_weights{0};
   };
   // A ramp the bound admits, one it does not (OSQP primal infeasible), crossed bounds, two frames
-  // on the same point, too few samples and frames not one per sample
+  // on the same point, too few samples, frames not one per sample and rate weights without frames
   const std::vector<Case> cases{
     {"solved", 10, 0.13, false, 0, false, LateralOptimizationStatus::SOLVED, 1},
     {"infeasible", 10, 0.05, false, 0, false, LateralOptimizationStatus::OSQP_FAILED, -3},
@@ -283,6 +307,7 @@ TEST(OptimizeGoalShift, ReportsHowItEnded)
     {"close up", 10, 0.5, false, 11, true, LateralOptimizationStatus::DEGENERATE_SAMPLES, 0},
     {"too short", 2, 0.13, false, 0, false, LateralOptimizationStatus::TOO_SHORT, 0},
     {"frames", 10, 0.13, false, 5, false, LateralOptimizationStatus::INVALID_INPUT, 0},
+    {"rate weights", 10, 0.13, false, 0, false, LateralOptimizationStatus::INVALID_INPUT, 0, 11},
   };
   for (const auto & c : cases) {
     const auto nominal = quintic_ramp(c.n, c.close_up ? 0.0 : 3.0);
@@ -300,10 +325,94 @@ TEST(OptimizeGoalShift, ReportsHowItEnded)
     LateralOptimizationDiagnostics diagnostics;
     const auto shifted = optimize_goal_shift(
       nominal, straight, ds, c.max_curvature, lo, hi, 1.0e-6, true, {}, 0.0, std::nullopt, {},
-      &diagnostics, frames);
+      &diagnostics, frames, std::vector<double>(c.num_rate_weights, 1.0));
     EXPECT_EQ(shifted.has_value(), c.status == LateralOptimizationStatus::SOLVED) << c.name;
     EXPECT_EQ(diagnostics.status, c.status) << c.name;
     EXPECT_EQ(diagnostics.osqp_status, c.osqp_status) << c.name;
+  }
+}
+
+namespace
+{
+constexpr double MAX_CURVATURE = 0.15;
+
+//! The ego beside a straight centerline of 150 m, parallel to it, the wheels straight
+struct EgoBesideTheCenterline
+{
+  double offset_m;
+  double previous_offset_m{0.0};      //!< of the previous output, along the path
+  double previous_end_offset_m{0.0};  //!< of its last sample
+  double speed_mps{6.0};
+  double lateral_jerk_weight{0.0};
+  bool first_sample_missing{false};  //!< of the previous output, which began at the ego
+};
+
+std::optional<std::vector<double>> optimize_return(const EgoBesideTheCenterline & ego)
+{
+  constexpr std::size_t n = 151;
+  std::vector<double> nominal(n, 0.0);
+  nominal[0] = ego.offset_m;
+  nominal[1] = ego.offset_m;
+  const std::vector<double> straight(n, 0.0);
+  const std::vector<double> lo(n, -4.0);
+  const std::vector<double> hi(n, 4.0);
+  std::vector<double> previous(n, ego.previous_offset_m);
+  previous.back() = ego.previous_end_offset_m;
+  if (ego.first_sample_missing) {
+    previous.front() = std::numeric_limits<double>::quiet_NaN();
+  }
+  const std::vector<double> max_curvature_rates(n, 0.06 / ego.speed_mps);
+  std::vector<double> curvature_rate_weights;
+  if (ego.lateral_jerk_weight > 0.0) {
+    curvature_rate_weights.assign(n, ego.lateral_jerk_weight * std::pow(ego.speed_mps, 6));
+  }
+  return optimize_goal_shift(
+    nominal, straight, 1.0, MAX_CURVATURE, lo, hi, 1.0e-3, true, previous, 0.0, 0.0,
+    max_curvature_rates, nullptr, frames_along([](double) { return 0.0; }, n, 1.0),
+    curvature_rate_weights);
+}
+}  // namespace
+
+// The curvature rate weighted by v^6 is the lateral jerk v^3 k': the ego comes back in the same
+// time at any speed, with about the same lateral jerk. The QP has to be solved to its optimum for
+// it, whose weights grow with v^6, next to bounds and steer rate limits that are not active
+TEST(OptimizeGoalShift, ReturnsInTheSameTimeAtAnySpeedWithTheLateralJerkWeighted)
+{
+  constexpr double return_time_s = 4.3;
+  for (const double v : {7.0, 11.0, 16.0, 20.0}) {
+    const auto l = optimize_return({1.0, 0.0, 0.0, v, 3.0e-3});
+    ASSERT_TRUE(l.has_value()) << v;
+    const auto frames = frames_along([](double) { return 0.0; }, l->size(), 1.0);
+    double max_lateral_jerk = 0.0;
+    for (std::size_t i = 1; i + 2 < l->size(); ++i) {
+      const double curvature_rate = offset_polyline_curvature_at(*l, frames, i + 1, 0.0) -
+                                    offset_polyline_curvature_at(*l, frames, i, 0.0);
+      max_lateral_jerk = std::max(max_lateral_jerk, std::abs(v * v * v * curvature_rate));
+    }
+    EXPECT_LT(max_lateral_jerk, 0.6) << v;
+    EXPECT_GT(max_lateral_jerk, 0.4) << v;
+    EXPECT_NEAR((*l)[static_cast<std::size_t>(std::lround(v * return_time_s))], 0.0, 0.1) << v;
+  }
+}
+
+// The first linearization point has no step in it: on a step the curvature rows exclude each other
+TEST(OptimizeGoalShift, SolvesWithTheEgoOrTheEndOffThePreviousOutput)
+{
+  // The ego beside the centerline the previous output follows, one lane beside it, on the previous
+  // output one lane beside it, the same without its first sample, and with the end of the previous
+  // output read behind a turn
+  for (const auto & ego :
+       {EgoBesideTheCenterline{1.5}, EgoBesideTheCenterline{3.5},
+        EgoBesideTheCenterline{3.5, 3.5, 3.5},
+        EgoBesideTheCenterline{3.5, 3.5, 3.5, 6.0, 0.0, true},
+        EgoBesideTheCenterline{0.0, 0.0, -25.0}}) {
+    const auto l = optimize_return(ego);
+    ASSERT_TRUE(l.has_value()) << ego.offset_m << " " << ego.previous_end_offset_m;
+    EXPECT_NEAR((*l)[60], 0.0, 0.05) << ego.offset_m << " " << ego.previous_end_offset_m;
+    EXPECT_LT(
+      max_polyline_curvature_of(*l, frames_along([](double) { return 0.0; }, l->size(), 1.0)),
+      MAX_CURVATURE + 1.0e-3)
+      << ego.offset_m << " " << ego.previous_end_offset_m;
   }
 }
 

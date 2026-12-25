@@ -71,7 +71,7 @@ enum class LateralOptimizationStatus : std::int32_t {
   NON_FINITE = 3,          //!< OSQP reported solved with a non-finite offset
   TOO_SHORT = 4,           //!< fewer samples than the end conditions take
   DEGENERATE_SAMPLES = 5,  //!< three samples closed up at the linearization point
-  INVALID_INPUT = 6,       //!< reference_poses or max_curvature_rates not one per sample
+  INVALID_INPUT = 6,       //!< an optional input not one per sample, or rate weights without poses
 };
 
 struct LateralOptimizationDiagnostics
@@ -86,16 +86,19 @@ struct LateralOptimizationDiagnostics
 //! it reaches is unchanged), holds the curvature of the resulting path within max_curvature and
 //! every offset inside [lower_bound, upper_bound]. Unless hold_end, the end of the profile is left
 //! free. previous_weight times the squared offset from previous is added at every finite entry of
-//! previous (empty: none). With start_curvature the curvature of the resulting path at the second
-//! sample is held at it (clamped to max_curvature), and the change of the curvature between
-//! consecutive samples within max_curvature_rates [1/m per m]. Returns nullopt when the QP does not
-//! solve, which is also how an infeasible problem reports itself.
-//! With reference_poses (the reference_path pose at each sample), the curvature is that of the
-//! circle through three consecutive samples placed at their offsets (offset_polyline_curvature_at)
-//! instead of the one from centerline_curvature and the differences of the offsets, and the samples
-//! from the third on are kept off the center of curvature of the centerline (1 - k l >= 0.2). The
-//! problem is reported as not solved when three consecutive samples close up there. How it ended is
-//! written to diagnostics unless null
+//! previous. The curvature is linearized first at previous, a missing entry (NaN) taken from the
+//! one before it, at the centerline when all are missing; at nominal when previous is empty. With
+//! start_curvature the curvature of the resulting path at the second sample is held at it (clamped
+//! to max_curvature), and the change of the curvature between consecutive samples within
+//! max_curvature_rates [1/m per m]. curvature_rate_weights[i] times the squared change of the
+//! curvature per meter from sample i to i + 1 is added to the objective; it needs reference_poses.
+//! Returns nullopt when the QP does not solve, which is also how an infeasible problem reports
+//! itself. With reference_poses (the reference_path pose at each sample), the curvature is that of
+//! the circle through three consecutive samples placed at their offsets
+//! (offset_polyline_curvature_at) instead of the one from centerline_curvature and the differences
+//! of the offsets, and the samples from the third on are kept off the center of curvature of the
+//! centerline (1 - k l >= 0.2). The problem is reported as not solved when three consecutive
+//! samples close up there. How it ended is written to diagnostics unless null
 std::optional<std::vector<double>> optimize_goal_shift(
   const std::vector<double> & nominal, const std::vector<double> & centerline_curvature, double ds,
   double max_curvature, const std::vector<double> & lower_bound,
@@ -104,7 +107,8 @@ std::optional<std::vector<double>> optimize_goal_shift(
   std::optional<double> start_curvature = std::nullopt,
   const std::vector<double> & max_curvature_rates = {},
   LateralOptimizationDiagnostics * diagnostics = nullptr,
-  const std::vector<Pose2d> & reference_poses = {});
+  const std::vector<Pose2d> & reference_poses = {},
+  const std::vector<double> & curvature_rate_weights = {});
 
 //! Signed curvature (left turn positive) of the circle through samples i - 1, i and i + 1, each at
 //! its reference_path pose moved by its lateral offset along the left normal. NaN when two of the
