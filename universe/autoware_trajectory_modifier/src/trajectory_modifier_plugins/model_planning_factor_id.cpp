@@ -47,13 +47,16 @@ void ModelPlanningFactorID::update_params(const TrajectoryModifierParams & param
 std::string ModelPlanningFactorID::infer_stop_reason(
   const geometry_msgs::msg::Pose & stop_pose, const TrajectoryModifierData & input) const
 {
+  if (!params_.inference_mode.enable) {
+    return "";
+  }
   if (!input.lanelet_map) {
     return "unknown";
   }
   const auto front_pose = autoware_utils_geometry::calc_offset_pose(
     stop_pose, context_->vehicle_info.max_longitudinal_offset_m, 0.0, 0.0);
-  const auto reason =
-    utils::find_stop_line_reason(*input.lanelet_map, front_pose, params_.stop_line_search_distance);
+  const auto reason = utils::find_stop_line_reason(
+    *input.lanelet_map, front_pose, params_.inference_mode.stop_line_search_distance);
   return reason.value_or("unknown");
 }
 
