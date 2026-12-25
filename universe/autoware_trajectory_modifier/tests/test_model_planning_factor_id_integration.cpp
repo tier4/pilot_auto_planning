@@ -66,7 +66,8 @@ TrajectoryPoints make_stop_trajectory()
   return trajectory;
 }
 
-std::shared_ptr<lanelet::LaneletMap> make_map_with_stop_line(const double x)
+std::shared_ptr<lanelet::LaneletMap> make_map_with_stop_line(
+  const double x, const std::string & reg_elem_subtype)
 {
   lanelet::LineString3d stop_line(
     lanelet::utils::getId(), {lanelet::Point3d(lanelet::utils::getId(), x, -2.0, 0.0),
@@ -74,6 +75,12 @@ std::shared_ptr<lanelet::LaneletMap> make_map_with_stop_line(const double x)
   stop_line.attributes()[lanelet::AttributeName::Type] = lanelet::AttributeValueString::StopLine;
   auto map = std::make_shared<lanelet::LaneletMap>();
   map->add(stop_line);
+  if (!reg_elem_subtype.empty()) {
+    auto reg_elem = std::make_shared<lanelet::GenericRegulatoryElement>(lanelet::utils::getId());
+    reg_elem->addParameter(lanelet::RoleName::RefLine, stop_line);
+    reg_elem->attributes()[lanelet::AttributeName::Subtype] = reg_elem_subtype;
+    map->add(reg_elem);
+  }
   return map;
 }
 
@@ -117,13 +124,14 @@ protected:
     node_.reset();
   }
 
-  std::string stop_reason_with_stop_line_at(const double offset_from_front)
+  std::string stop_reason_with_stop_line_at(
+    const double offset_from_front, const std::string & reg_elem_subtype = "")
   {
     constexpr double stop_x = 3.0;
     const double front_x = stop_x + context_->vehicle_info.max_longitudinal_offset_m;
     auto trajectory = make_stop_trajectory();
     TrajectoryModifierData data;
-    data.lanelet_map = make_map_with_stop_line(front_x + offset_from_front);
+    data.lanelet_map = make_map_with_stop_line(front_x + offset_from_front, reg_elem_subtype);
     plugin_->process(trajectory, data);
 
     const auto factors = plugin_->get_planning_factors();
@@ -185,6 +193,11 @@ TEST_F(ModelPlanningFactorIDIntegrationTest, LabelsStopBeforeStopLine)
 TEST_F(ModelPlanningFactorIDIntegrationTest, LabelsStopPastStopLine)
 {
   EXPECT_EQ(stop_reason_with_stop_line_at(-2.0), "stop_line");
+}
+
+TEST_F(ModelPlanningFactorIDIntegrationTest, LabelsStopWithRegulatoryElementSubtype)
+{
+  EXPECT_EQ(stop_reason_with_stop_line_at(2.0, "traffic_light"), "traffic_light");
 }
 
 TEST_F(ModelPlanningFactorIDIntegrationTest, LabelsStopFarFromStopLineAsUnknown)

@@ -20,6 +20,7 @@
 #include <lanelet2_core/LaneletMap.h>
 
 #include <cmath>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -179,17 +180,13 @@ TEST_F(PlanningFactorUtilsTest, SingleStoppedPoint)
   EXPECT_DOUBLE_EQ(result.stop->stop_pose.position.x, 0.0);
 }
 
-class StopLineNearbyTest : public ::testing::Test
+class StopLineReasonTest : public ::testing::Test
 {
 protected:
   static constexpr double stop_line_x = 10.0;
   static constexpr double search_distance = 5.0;
 
-  void SetUp() override
-  {
-    map_.add(
-      make_line(stop_line_x, -2.0, stop_line_x, 2.0, lanelet::AttributeValueString::StopLine));
-  }
+  void SetUp() override { map_.add(stop_line_); }
 
   static lanelet::LineString3d make_line(
     const double x0, const double y0, const double x1, const double y1, const std::string & type)
@@ -210,52 +207,82 @@ protected:
     return pose;
   }
 
+  void add_regulatory_element(const std::string & subtype)
+  {
+    auto reg_elem = std::make_shared<lanelet::GenericRegulatoryElement>(lanelet::utils::getId());
+    reg_elem->addParameter(lanelet::RoleName::RefLine, stop_line_);
+    reg_elem->attributes()[lanelet::AttributeName::Subtype] = subtype;
+    map_.add(reg_elem);
+  }
+
+  lanelet::LineString3d stop_line_{
+    make_line(stop_line_x, -2.0, stop_line_x, 2.0, lanelet::AttributeValueString::StopLine)};
   lanelet::LaneletMap map_;
 };
 
-TEST_F(StopLineNearbyTest, StopLineAheadWithinDistance)
+TEST_F(StopLineReasonTest, StopLineAheadWithinDistance)
 {
-  EXPECT_TRUE(is_stop_line_nearby(map_, make_pose(stop_line_x - 4.0, 0.0), search_distance));
+  EXPECT_EQ(
+    find_stop_line_reason(map_, make_pose(stop_line_x - 4.0, 0.0), search_distance), "stop_line");
 }
 
-TEST_F(StopLineNearbyTest, StopLineAheadBeyondDistance)
+TEST_F(StopLineReasonTest, StopLineAheadBeyondDistance)
 {
-  EXPECT_FALSE(is_stop_line_nearby(map_, make_pose(stop_line_x - 6.0, 0.0), search_distance));
+  EXPECT_FALSE(find_stop_line_reason(map_, make_pose(stop_line_x - 6.0, 0.0), search_distance));
 }
 
-TEST_F(StopLineNearbyTest, StopLineBehindWithinDistance)
+TEST_F(StopLineReasonTest, StopLineBehindWithinDistance)
 {
-  EXPECT_TRUE(is_stop_line_nearby(map_, make_pose(stop_line_x + 2.0, 0.0), search_distance));
+  EXPECT_EQ(
+    find_stop_line_reason(map_, make_pose(stop_line_x + 2.0, 0.0), search_distance), "stop_line");
 }
 
-TEST_F(StopLineNearbyTest, StopLineBehindBeyondDistance)
+TEST_F(StopLineReasonTest, StopLineBehindBeyondDistance)
 {
-  EXPECT_FALSE(is_stop_line_nearby(map_, make_pose(stop_line_x + 6.0, 0.0), search_distance));
+  EXPECT_FALSE(find_stop_line_reason(map_, make_pose(stop_line_x + 6.0, 0.0), search_distance));
 }
 
-TEST_F(StopLineNearbyTest, StopLineOfAnotherLane)
+TEST_F(StopLineReasonTest, StopLineOfAnotherLane)
 {
-  EXPECT_FALSE(is_stop_line_nearby(map_, make_pose(stop_line_x - 2.0, 4.0), search_distance));
+  EXPECT_FALSE(find_stop_line_reason(map_, make_pose(stop_line_x - 2.0, 4.0), search_distance));
 }
 
-TEST_F(StopLineNearbyTest, SearchFollowsHeading)
+TEST_F(StopLineReasonTest, SearchFollowsHeading)
 {
   const double x = stop_line_x - 4.0;
-  EXPECT_TRUE(is_stop_line_nearby(map_, make_pose(x, -4.0, M_PI_4), 6.0));
-  EXPECT_FALSE(is_stop_line_nearby(map_, make_pose(x, -4.0, 0.0), 6.0));
+  EXPECT_TRUE(find_stop_line_reason(map_, make_pose(x, -4.0, M_PI_4), 6.0));
+  EXPECT_FALSE(find_stop_line_reason(map_, make_pose(x, -4.0, 0.0), 6.0));
 }
 
-TEST_F(StopLineNearbyTest, IgnoresOtherLineTypes)
+TEST_F(StopLineReasonTest, IgnoresOtherLineTypes)
 {
   lanelet::LaneletMap map;
   map.add(make_line(stop_line_x, -2.0, stop_line_x, 2.0, "line_thin"));
-  EXPECT_FALSE(is_stop_line_nearby(map, make_pose(stop_line_x - 2.0, 0.0), search_distance));
+  EXPECT_FALSE(find_stop_line_reason(map, make_pose(stop_line_x - 2.0, 0.0), search_distance));
 }
 
-TEST_F(StopLineNearbyTest, EmptyMap)
+TEST_F(StopLineReasonTest, EmptyMap)
 {
   const lanelet::LaneletMap map;
-  EXPECT_FALSE(is_stop_line_nearby(map, make_pose(stop_line_x - 2.0, 0.0), search_distance));
+  EXPECT_FALSE(find_stop_line_reason(map, make_pose(stop_line_x - 2.0, 0.0), search_distance));
+}
+
+TEST_F(StopLineReasonTest, UsesRegulatoryElementSubtype)
+{
+  add_regulatory_element("traffic_light");
+  EXPECT_EQ(
+    find_stop_line_reason(map_, make_pose(stop_line_x - 2.0, 0.0), search_distance),
+    "traffic_light");
+}
+
+TEST_F(StopLineReasonTest, JoinsMultipleSubtypes)
+{
+  add_regulatory_element("traffic_light");
+  add_regulatory_element("crosswalk");
+  add_regulatory_element("traffic_light");
+  EXPECT_EQ(
+    find_stop_line_reason(map_, make_pose(stop_line_x - 2.0, 0.0), search_distance),
+    "crosswalk, traffic_light");
 }
 
 }  // namespace autoware::trajectory_modifier::utils::test
