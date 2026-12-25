@@ -21,6 +21,7 @@
 #include <lanelet2_core/Forward.h>
 
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace autoware::trajectory_modifier::utils
@@ -74,10 +75,12 @@ PlanningFactorDetectionResult detect_planning_factors(
   const PlanningFactorDetectionConfig & config);
 
 /**
- * @brief Check whether a `stop_line` lies within @p search_distance ahead of or behind
+ * @brief Find the stop reason from `stop_line`s within @p search_distance ahead of or behind
  * @p front_pose along its heading.
+ * @return the subtypes of the regulatory elements referring to them joined by ", ",
+ * "stop_line" if none refers to them, or std::nullopt if no stop line is found
  */
-bool is_stop_line_nearby(
+std::optional<std::string> find_stop_line_reason(
   const lanelet::LaneletMap & lanelet_map, const geometry_msgs::msg::Pose & front_pose,
   double search_distance);
 

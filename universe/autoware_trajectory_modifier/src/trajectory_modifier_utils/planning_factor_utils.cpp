@@ -23,6 +23,7 @@
 #include <lanelet2_core/Attribute.h>
 #include <lanelet2_core/LaneletMap.h>
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -107,7 +108,7 @@ PlanningFactorDetectionResult detect_planning_factors(
   return result;
 }
 
-bool is_stop_line_nearby(
+std::optional<std::string> find_stop_line_reason(
   const lanelet::LaneletMap & lanelet_map, const geometry_msgs::msg::Pose & front_pose,
   const double search_distance)
 {
@@ -121,6 +122,8 @@ bool is_stop_line_nearby(
   lanelet::BoundingBox2d search_area(lanelet::BasicPoint2d(behind.x, behind.y));
   search_area.extend(lanelet::BasicPoint2d(ahead.x, ahead.y));
 
+  bool is_stop_line_found = false;
+  std::set<std::string> subtypes;
   for (const auto & line : lanelet_map.lineStringLayer.search(search_area)) {
     const std::string line_type = line.attributeOr(lanelet::AttributeName::Type, "");
     if (line_type != lanelet::AttributeValueString::StopLine) {
@@ -130,11 +133,29 @@ bool is_stop_line_nearby(
     for (const auto & point : line) {
       stop_line.emplace_back(point.x(), point.y());
     }
-    if (boost::geometry::intersects(search_segment, stop_line)) {
-      return true;
+    if (!boost::geometry::intersects(search_segment, stop_line)) {
+      continue;
+    }
+    is_stop_line_found = true;
+    for (const auto & reg_elem : lanelet_map.regulatoryElementLayer.findUsages(line)) {
+      const std::string subtype = reg_elem->attributeOr(lanelet::AttributeName::Subtype, "");
+      if (!subtype.empty()) {
+        subtypes.insert(subtype);
+      }
     }
   }
-  return false;
+
+  if (!is_stop_line_found) {
+    return std::nullopt;
+  }
+  if (subtypes.empty()) {
+    return "stop_line";
+  }
+  std::string reason;
+  for (const auto & subtype : subtypes) {
+    reason += (reason.empty() ? "" : ", ") + subtype;
+  }
+  return reason;
 }
 
 }  // namespace autoware::trajectory_modifier::utils

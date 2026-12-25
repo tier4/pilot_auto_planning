@@ -52,10 +52,9 @@ std::string ModelPlanningFactorID::infer_stop_reason(
   }
   const auto front_pose = autoware_utils_geometry::calc_offset_pose(
     stop_pose, context_->vehicle_info.max_longitudinal_offset_m, 0.0, 0.0);
-  return utils::is_stop_line_nearby(
-           *input.lanelet_map, front_pose, params_.stop_line_search_distance)
-           ? "stop_line"
-           : "unknown";
+  const auto reason =
+    utils::find_stop_line_reason(*input.lanelet_map, front_pose, params_.stop_line_search_distance);
+  return reason.value_or("unknown");
 }
 
 void ModelPlanningFactorID::add_detected_factors(
