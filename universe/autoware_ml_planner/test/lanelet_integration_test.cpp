@@ -12,29 +12,34 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "autoware/ml_planner/dimensions.hpp"
-#include "autoware/ml_planner/preprocessing/items/map.hpp"
+#include "autoware/ml_planner/ml_planner_core.hpp"
+#include "autoware/ml_planner/utils/utils.hpp"
 
 #include <autoware/lanelet2_utils/conversion.hpp>
 #include <autoware_test_utils/autoware_test_utils.hpp>
+#include <diffusion_planner_adapter/map.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <t4scene_generation/generator.hpp>
 
 #include <autoware_map_msgs/msg/lanelet_map_bin.hpp>
+#include <autoware_perception_msgs/msg/traffic_light_group_array.hpp>
 
 #include <gtest/gtest.h>
 #include <lanelet2_core/LaneletMap.h>
+#include <lanelet2_core/primitives/BasicRegulatoryElements.h>
 #include <lanelet2_routing/RoutingGraph.h>
 #include <lanelet2_traffic_rules/TrafficRulesFactory.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <string>
 #include <vector>
 
-using autoware::ml_planner::convert_to_internal_lanelet_map;
 using autoware_map_msgs::msg::LaneletMapBin;
+using ::diffusion_planner::adapter::convert_to_internal_lanelet_map;
 
 class LaneletIntegrationTest : public ::testing::Test
 {
@@ -62,7 +67,7 @@ protected:
 
 TEST_F(LaneletIntegrationTest, ConvertToLaneSegmentsBasic)
 {
-  using autoware::ml_planner::POINTS_PER_SEGMENT;
+  using ::diffusion_planner::adapter::POINTS_PER_SEGMENT;
   auto lane_segments = convert_to_internal_lanelet_map(lanelet_map_ptr_);
 
   // Basic assertions
@@ -279,15 +284,15 @@ TEST_F(LaneletIntegrationTest, CheckReasonableCoordinateRanges)
 
 TEST_F(LaneletIntegrationTest, LaneTensorHoldsBoundaryPoints)
 {
-  using autoware::ml_planner::LB_X;
-  using autoware::ml_planner::LB_Y;
-  using autoware::ml_planner::NUM_SEGMENTS_IN_LANE;
-  using autoware::ml_planner::POINTS_PER_SEGMENT;
-  using autoware::ml_planner::RB_X;
-  using autoware::ml_planner::RB_Y;
-  using autoware::ml_planner::SEGMENT_POINT_DIM;
+  using ::diffusion_planner::adapter::LB_X;
+  using ::diffusion_planner::adapter::LB_Y;
+  using ::diffusion_planner::adapter::NUM_SEGMENTS_IN_LANE;
+  using ::diffusion_planner::adapter::POINTS_PER_SEGMENT;
+  using ::diffusion_planner::adapter::RB_X;
+  using ::diffusion_planner::adapter::RB_Y;
+  using ::diffusion_planner::adapter::SEGMENT_POINT_DIM;
 
-  const autoware::ml_planner::preprocess::LaneSegmentContext context(lanelet_map_ptr_);
+  const ::diffusion_planner::adapter::LaneSegmentContext context(lanelet_map_ptr_);
   const auto lane_segments = convert_to_internal_lanelet_map(lanelet_map_ptr_);
   ASSERT_FALSE(lane_segments.lane_segments.empty());
 
@@ -324,4 +329,117 @@ int main(int argc, char ** argv)
   int result = RUN_ALL_TESTS();
   rclcpp::shutdown();
   return result;
+}
+
+TEST(LaneletRouteTrafficLightIntegration, UsesTheOnlinePerGroupSelection)
+{
+  using autoware::ml_planner::LaneletRoute;
+  using autoware::ml_planner::MLPlannerCore;
+  using autoware::ml_planner::MLPlannerParams;
+  using autoware::ml_planner::Odometry;
+  using autoware::ml_planner::TrackedObjects;
+  using autoware_perception_msgs::msg::TrafficLightElement;
+  using autoware_perception_msgs::msg::TrafficLightGroupArray;
+
+  const auto line = [](double x0, double y0, double x1, double y1) {
+    return lanelet::LineString3d(
+      lanelet::utils::getId(), {lanelet::Point3d(lanelet::utils::getId(), x0, y0, 0.0),
+                                lanelet::Point3d(lanelet::utils::getId(), x1, y1, 0.0)});
+  };
+  lanelet::Lanelet lane(lanelet::utils::getId(), line(0, 2, 30, 2), line(0, -2, 30, -2));
+  lane.setAttribute(lanelet::AttributeName::Subtype, lanelet::AttributeValueString::Road);
+  const auto light_id = lanelet::utils::getId();
+  lane.addRegulatoryElement(lanelet::TrafficLight::make(light_id, {}, {line(15, 2, 15, -2)}));
+  auto map = std::make_shared<lanelet::LaneletMap>();
+  map->add(lane);
+
+  MLPlannerParams params{};
+  params.batch_size = 1;
+  params.noise_scale_list = {0.0};
+  MLPlannerCore core(params, {});
+  core.set_map(map);
+
+  auto route = std::make_shared<LaneletRoute>();
+  route->header.frame_id = "map";
+  route->header.stamp.sec = 1;
+  route->goal_pose.orientation.w = 1.0;
+  auto & segment = route->segments.emplace_back();
+  segment.preferred_primitive.id = lane.id();
+  segment.primitives = {segment.preferred_primitive};
+  auto odometry = std::make_shared<Odometry>();
+  odometry->header.frame_id = "map";
+  odometry->child_frame_id = "base_link";
+  odometry->header.stamp.sec = 1;
+  odometry->header.stamp.nanosec = 300'000'000;
+  odometry->pose.pose.orientation.w = 1.0;
+  const auto report = [](int64_t id, uint32_t nanosec, uint8_t color) {
+    TrafficLightGroupArray msg;
+    msg.stamp.sec = 1;
+    msg.stamp.nanosec = nanosec;
+    auto & group = msg.traffic_light_groups.emplace_back();
+    group.traffic_light_group_id = id;
+    auto & element = group.elements.emplace_back();
+    element.color = color;
+    element.shape = TrafficLightElement::CIRCLE;
+    element.status = TrafficLightElement::SOLID_ON;
+    element.confidence = 0.9F;
+    return msg;
+  };
+  const auto other = report(lanelet::utils::getId(), 100'000'000, TrafficLightElement::RED);
+  const auto on_route = report(light_id, 0, TrafficLightElement::GREEN);
+  const auto future = report(light_id, 350'000'000, TrafficLightElement::RED);
+  t4scene::ros2::generation::SceneBuilder builder(autoware::ml_planner::utils::scene_config_path());
+  const auto anchor = rclcpp::Time(odometry->header.stamp).nanoseconds();
+  // The route group arrives after another group's newer-stamped report.
+  ASSERT_TRUE(builder.ingest(other, anchor));
+  ASSERT_TRUE(builder.ingest(on_route, anchor));
+  ASSERT_TRUE(builder.ingest(future, anchor));
+  ASSERT_TRUE(builder.ingest(*route, anchor));
+  ASSERT_TRUE(builder.ingest(*odometry, anchor));
+  autoware_vehicle_msgs::msg::SteeringReport steering;
+  steering.stamp = odometry->header.stamp;
+  ASSERT_TRUE(builder.ingest(steering, anchor));
+  autoware_vehicle_msgs::msg::TurnIndicatorsReport indicator;
+  indicator.stamp = odometry->header.stamp;
+  indicator.report = autoware_vehicle_msgs::msg::TurnIndicatorsReport::DISABLE;
+  ASSERT_TRUE(builder.ingest(indicator, anchor));
+  const auto signals =
+    builder.build_window(anchor, {"online"}, anchor).current_frame().traffic_lights;
+  ASSERT_TRUE(signals && signals->group_ids && signals->element_timestamps_ns);
+  ASSERT_EQ(signals->group_ids->size(), 2U);
+  EXPECT_EQ(signals->element_timestamps_ns->at(0), 1'100'000'000);
+  EXPECT_EQ(signals->element_timestamps_ns->at(1), 1'000'000'000);
+  constexpr t4scene::Transform3D identity{1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+                                          0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0};
+  const auto compute = [&](const Odometry::ConstSharedPtr & current) {
+    const auto time = rclcpp::Time(current->header.stamp).nanoseconds();
+    builder.discard_before(time - builder.window_retention_ns());
+    auto scene = builder.build_window(time, {"route-traffic-light"}, time);
+    scene.global_origin_3d = identity;
+    scene.ego->shape.emplace();
+    scene.ego->shape->length = 4.5;
+    scene.ego->shape->width = 2.0;
+    scene.ego->shape->wheel_base = 2.8;
+    scene.ego->shape->base_link_to_front = 3.5;
+    scene.map.emplace();
+    scene.map->global_origin_3d = identity;
+    scene.map->lanelet_map = map;
+    scene.map->has_elevation = true;
+    return core.create_input_data(scene, current, TrackedObjects{}, route);
+  };
+  const auto first = compute(odometry);
+  ASSERT_TRUE(first.has_value()) << first.error();
+  EXPECT_FLOAT_EQ(first->at("lane_traffic_light_past")(0, 0, 30, 0), 1.0F);  // GREEN
+  EXPECT_EQ(core.get_first_traffic_light_on_route(), on_route.traffic_light_groups.front());
+
+  auto later = std::make_shared<Odometry>(*odometry);
+  ++later->header.stamp.nanosec;
+  ASSERT_TRUE(builder.ingest(*later, anchor + 1));
+  const auto result = compute(later);
+  ASSERT_TRUE(result.has_value()) << result.error();
+  EXPECT_FLOAT_EQ(result->at("lane_traffic_light_past")(0, 0, 30, 3), 1.0F);  // UNKNOWN
+  const auto expired = core.get_first_traffic_light_on_route();
+  EXPECT_EQ(expired.traffic_light_group_id, light_id);
+  ASSERT_EQ(expired.elements.size(), 1U);
+  EXPECT_EQ(expired.elements.front().color, TrafficLightElement::UNKNOWN);
 }

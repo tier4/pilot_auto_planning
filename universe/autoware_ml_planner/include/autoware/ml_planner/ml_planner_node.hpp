@@ -32,12 +32,14 @@
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp/subscription.hpp>
 #include <rclcpp/timer.hpp>
+#include <t4scene_generation/generator.hpp>
 
 #include <autoware_internal_debug_msgs/msg/float64_stamped.hpp>
 #include <autoware_internal_planning_msgs/msg/candidate_trajectories.hpp>
 #include <autoware_map_msgs/msg/lanelet_map_bin.hpp>
 #include <autoware_perception_msgs/msg/predicted_objects.hpp>
 #include <autoware_perception_msgs/msg/traffic_light_group.hpp>
+#include <autoware_perception_msgs/msg/traffic_light_group_array.hpp>
 #include <autoware_planning_msgs/msg/trajectory.hpp>
 #include <autoware_vehicle_msgs/msg/steering_report.hpp>
 #include <autoware_vehicle_msgs/msg/turn_indicators_command.hpp>
@@ -47,6 +49,8 @@
 #include <std_srvs/srv/set_bool.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 
+#include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -127,6 +131,8 @@ public:
   explicit MLPlanner(const rclcpp::NodeOptions & options);
 
 private:
+  friend class OnlineObservationTest;
+
   /**
    * @brief Initialize and declare node parameters.
    */
@@ -143,6 +149,10 @@ private:
    * @brief Timer callback for periodic processing and publishing.
    */
   void on_timer();
+
+  void poll_scene_inputs(int64_t decision_ns);
+
+  tl::expected<TensorMap, std::string> build_scene_input(int64_t decision_ns);
 
   /**
    * @brief Callback for receiving and processing map data.
@@ -230,6 +240,13 @@ private:
   bool remap_unsupported_objects_to_pedestrian_{false};
   mutable std::shared_ptr<autoware_utils::TimeKeeper> time_keeper_{nullptr};
 
+  std::unique_ptr<t4scene::ros2::generation::SceneBuilder> scene_builder_;
+  int64_t scene_retention_ns_{};
+  Odometry::ConstSharedPtr odometry_;
+  std::map<int64_t, TrackedObjects::ConstSharedPtr> tracked_batches_;
+  double current_steering_angle_rad_{};
+  t4scene::EgoShape ego_shape_;
+
   template <typename MessageT>
   using BufferingPollingSubscriber = autoware::agnocast_wrapper::polling::PollingSubscriber<
     MessageT, autoware_utils::polling_policy::All>;
@@ -240,20 +257,23 @@ private:
 
   BufferingPollingSubscriber<Odometry>::SharedPtr sub_current_odometry_ =
     autoware::agnocast_wrapper::polling::create_polling_subscriber<
-      Odometry, autoware_utils::polling_policy::All>(this, "~/input/odometry");
+      Odometry, autoware_utils::polling_policy::All>(this, "~/input/odometry", rclcpp::QoS{5});
   BufferingPollingSubscriber<TrackedObjects>::SharedPtr sub_tracked_objects_ =
     autoware::agnocast_wrapper::polling::create_polling_subscriber<
-      TrackedObjects, autoware_utils::polling_policy::All>(this, "~/input/tracked_objects");
+      TrackedObjects, autoware_utils::polling_policy::All>(
+      this, "~/input/tracked_objects", rclcpp::QoS{2});
   BufferingPollingSubscriber<autoware_perception_msgs::msg::TrafficLightGroupArray>::SharedPtr
     sub_traffic_signals_ = autoware::agnocast_wrapper::polling::create_polling_subscriber<
       autoware_perception_msgs::msg::TrafficLightGroupArray, autoware_utils::polling_policy::All>(
       this, "~/input/traffic_signals", rclcpp::QoS{10});
   BufferingPollingSubscriber<TurnIndicatorsReport>::SharedPtr sub_turn_indicators_ =
     autoware::agnocast_wrapper::polling::create_polling_subscriber<
-      TurnIndicatorsReport, autoware_utils::polling_policy::All>(this, "~/input/turn_indicators");
+      TurnIndicatorsReport, autoware_utils::polling_policy::All>(
+      this, "~/input/turn_indicators", rclcpp::QoS{5});
   BufferingPollingSubscriber<SteeringReport>::SharedPtr sub_steering_ =
     autoware::agnocast_wrapper::polling::create_polling_subscriber<
-      SteeringReport, autoware_utils::polling_policy::All>(this, "~/input/steering_status");
+      SteeringReport, autoware_utils::polling_policy::All>(
+      this, "~/input/steering_status", rclcpp::QoS{5});
   NewestPollingSubscriber<geometry_msgs::msg::AccelWithCovarianceStamped>::SharedPtr
     sub_acceleration_ = autoware::agnocast_wrapper::polling::create_polling_subscriber<
       geometry_msgs::msg::AccelWithCovarianceStamped, autoware_utils::polling_policy::Newest>(

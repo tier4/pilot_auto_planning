@@ -61,15 +61,9 @@
           "default": false,
           "description": "Treat UNKNOWN and HAZARD tracked objects as PEDESTRIAN, the most conservative supported class, so the planner reacts to them instead of dropping them. Non-BOX shapes are replaced with a 0.5 m bounding box. ANIMAL, OVER_DRIVABLE and UNDER_DRIVABLE remain ignored."
         },
-        "traffic_light_group_msg_timeout_seconds": {
-          "type": "number",
-          "default": 0.2,
-          "exclusiveMinimum": 0,
-          "description": "Timeout for traffic light group messages (seconds)"
-        },
         "route_type": {
           "type": "string",
-          "default": "ego_start",
+          "default": "segment_start",
           "enum": ["ego_start", "segment_start"],
           "description": "Start of route_waypoints: the ego projection on the route (ego_start) or the start of the ego's route segment (segment_start). Must match the model."
         },
@@ -436,7 +430,6 @@
       "required": [
         "model",
         "planning_frequency_hz",
-        "traffic_light_group_msg_timeout_seconds",
         "route_type",
         "batch_size",
         "noise_scale",

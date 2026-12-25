@@ -145,7 +145,8 @@ void SingleStepInference::bind_buffers()
   network_trt_ptr_->setTensorAddress("turn_indicator_logits", turn_indicator_logits_d_.get());
 }
 
-void SingleStepInference::transfer_inputs_to_device(const preprocess::TensorMap & input_data_map)
+void SingleStepInference::transfer_inputs_to_device(
+  const ::diffusion_planner::adapter::TensorMap & input_data_map)
 {
   const auto transfer = [&](const std::string & name, auto & destination) {
     transfer_float_input(input_data_map.at(name), destination, stream_);
@@ -169,7 +170,8 @@ void SingleStepInference::transfer_inputs_to_device(const preprocess::TensorMap 
   transfer("turn_indicators", turn_indicators_d_);
 }
 
-InferenceResult SingleStepInference::infer(const preprocess::TensorMap & input_data_map)
+InferenceResult SingleStepInference::infer(
+  const ::diffusion_planner::adapter::TensorMap & input_data_map)
 {
   const auto start = std::chrono::steady_clock::now();
   transfer_inputs_to_device(input_data_map);
