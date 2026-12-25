@@ -74,15 +74,6 @@ struct TrajectoryOptimizationParams
   double max_lateral_acceleration_mps2{3.0};
 
   int max_sqp_iterations{50};
-  /// Maximum QP solver (HPIPM) iterations per SQP iteration. Reaching it does not fail the solve by
-  /// itself (SQP continues with the inexact QP step), but a too-low value keeps SQP from
-  /// converging.
-  int max_qp_iterations{50};
-  /// Wall-time budget per solve [ms]; 0 disables it (the node parameter defaults to 150). acados
-  /// stops before an SQP iteration that, judging by the slowest iteration so far in this solve,
-  /// would exceed the budget, and reports ACADOS_TIMEOUT (a failed solve). A single QP is not
-  /// interrupted, so a solve can overrun the budget by up to one SQP iteration.
-  double max_solve_time_ms{0.0};
 
   /**
    * @brief Temporal consistency: weakly track the previous cycle's own plan.
