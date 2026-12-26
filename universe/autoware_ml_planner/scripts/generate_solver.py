@@ -140,7 +140,10 @@ def build_ocp(N=HORIZON_N, Tf=HORIZON_TF_S):
     ocp.parameter_values = np.array([DEFAULT_WHEELBASE_M])
 
     ocp.solver_options.tf = Tf
-    ocp.solver_options.qp_solver = "FULL_CONDENSING_HPIPM"
+    # HPIPM solves each QP in blocks of 4 stages. Condensing the whole horizon into one dense QP
+    # solves the same problem but takes several times longer.
+    ocp.solver_options.qp_solver = "PARTIAL_CONDENSING_HPIPM"
+    ocp.solver_options.qp_solver_cond_N = N // 4
     ocp.solver_options.nlp_solver_type = "SQP"
     ocp.solver_options.hessian_approx = "GAUSS_NEWTON"
     ocp.solver_options.integrator_type = "ERK"
