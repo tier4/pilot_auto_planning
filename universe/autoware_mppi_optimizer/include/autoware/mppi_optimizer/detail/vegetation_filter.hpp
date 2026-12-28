@@ -19,6 +19,8 @@
 
 #include <Eigen/Geometry>
 #include <autoware/point_types/types.hpp>
+#include <builtin_interfaces/msg/time.hpp>
+#include <rclcpp/time.hpp>
 
 #include <sensor_msgs/msg/point_cloud2.hpp>
 
@@ -32,6 +34,34 @@
 
 namespace autoware::mppi_optimizer::detail
 {
+struct VegetationCloudTime
+{
+  enum class Status { valid, invalid, unstamped, stale, future };
+  Status status;
+  double age_ms;
+};
+
+inline VegetationCloudTime checkVegetationCloudTime(
+  const builtin_interfaces::msg::Time & stamp, const rclcpp::Time & now, const double max_age_s)
+{
+  using Status = VegetationCloudTime::Status;
+  // Check both fields before rclcpp can throw on negative seconds or normalize invalid nanoseconds.
+  if (stamp.sec < 0 || stamp.nanosec >= 1'000'000'000U) return {Status::invalid, 0.0};
+  if (stamp.sec == 0 && stamp.nanosec == 0) {
+    return {max_age_s > 0.0 ? Status::unstamped : Status::valid, 0.0};
+  }
+
+  const auto age = now - rclcpp::Time(stamp, now.get_clock_type());
+  const double age_ms = age.nanoseconds() * 1e-6;
+  if (max_age_s > 0.0) {
+    // Allow the same clock skew as MPC predictions, but reject cached clouds after a clock reset.
+    constexpr double kFutureToleranceMs = 100.0;
+    if (age_ms < -kFutureToleranceMs) return {Status::future, age_ms};
+    if (age_ms > max_age_s * 1000.0) return {Status::stale, age_ms};
+  }
+  return {Status::valid, age_ms};
+}
+
 inline const sensor_msgs::msg::PointField * vegetationField(
   const sensor_msgs::msg::PointCloud2 & cloud, const std::string & name, const std::uint8_t type,
   const std::uint32_t size)

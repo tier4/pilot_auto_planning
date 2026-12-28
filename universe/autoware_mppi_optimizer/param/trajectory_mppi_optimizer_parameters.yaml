@@ -410,7 +410,7 @@ trajectory_mppi_optimizer:
   vegetation_max_cloud_age_s:
     type: double
     default_value: 0.0
-    description: Skip older vegetation clouds in ROS time (zero disables the age limit)
+    description: Maximum cloud age in ROS time. A positive limit also rejects missing stamps and stamps over 0.1 s in the future.
     validation: { gt_eq<>: [0.0] }
     read_only: false
   vegetation_tf_timeout_s:

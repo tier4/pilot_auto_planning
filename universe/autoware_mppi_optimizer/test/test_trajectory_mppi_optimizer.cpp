@@ -24,6 +24,45 @@
 
 namespace autoware::mppi_optimizer::plugin
 {
+TEST(TrajectoryMppiOptimizer, InvalidVegetationTimestampsAreRejectedEvenWithoutAgeLimit)
+{
+  using Status = detail::VegetationCloudTime::Status;
+  const rclcpp::Time now(10, 0, RCL_ROS_TIME);
+  for (const double max_age_s : {0.0, 0.5}) {
+    builtin_interfaces::msg::Time stamp;
+    stamp.sec = -1;
+    EXPECT_EQ(detail::checkVegetationCloudTime(stamp, now, max_age_s).status, Status::invalid);
+    stamp.sec = 9;
+    stamp.nanosec = 1'000'000'000U;
+    EXPECT_EQ(detail::checkVegetationCloudTime(stamp, now, max_age_s).status, Status::invalid);
+  }
+}
+
+TEST(TrajectoryMppiOptimizer, VegetationFreshnessAllowsBoundedClockSkew)
+{
+  using Status = detail::VegetationCloudTime::Status;
+  const rclcpp::Time now(10, 0, RCL_ROS_TIME);
+  builtin_interfaces::msg::Time stamp;
+  EXPECT_EQ(detail::checkVegetationCloudTime(stamp, now, 0.0).status, Status::valid);
+  EXPECT_EQ(detail::checkVegetationCloudTime(stamp, now, 0.5).status, Status::unstamped);
+
+  stamp.sec = 9;
+  stamp.nanosec = 500'000'000U;
+  EXPECT_EQ(detail::checkVegetationCloudTime(stamp, now, 0.5).status, Status::valid);
+  --stamp.nanosec;
+  EXPECT_EQ(detail::checkVegetationCloudTime(stamp, now, 0.5).status, Status::stale);
+  EXPECT_EQ(detail::checkVegetationCloudTime(stamp, now, 0.0).status, Status::valid);
+
+  stamp.sec = 10;
+  stamp.nanosec = 100'000'000U;
+  const auto boundary = detail::checkVegetationCloudTime(stamp, now, 0.5);
+  EXPECT_EQ(boundary.status, Status::valid);
+  EXPECT_DOUBLE_EQ(boundary.age_ms, -100.0);
+  ++stamp.nanosec;
+  EXPECT_EQ(detail::checkVegetationCloudTime(stamp, now, 0.5).status, Status::future);
+  EXPECT_EQ(detail::checkVegetationCloudTime(stamp, now, 0.0).status, Status::valid);
+}
+
 TEST(TrajectoryMppiOptimizer, VegetationFiltering)
 {
   sensor_msgs::msg::PointCloud2 cloud;

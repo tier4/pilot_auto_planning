@@ -63,14 +63,23 @@ By default, activation uses the static/dynamic `obstacle_collision_margin_*` par
 
 The check covers the first 80 input points, which are the points MPPI can replace. It samples between points and uses the same inflated vehicle footprint, object boxes, vegetation points, and road-border segment intersection routines as MPPI's output validation. The static-object condition uses the stationary avoidance targets selected by `autoware_avoidance_target_detector` and, when enabled, nearby vegetation points; it does not include moving vehicles or stationary objects filtered out by that selector. A matched trigger or activation hold does not override `min_optimization_length` or the two-point minimum. Set `min_optimization_length: 0.0` to disable the length check; a reference with no planar extent still cannot be optimized. A reference that fails these prerequisites clears the activation hold. When the conditional collision check runs, a trigger enabled alongside its corresponding `ignore_obstacles` or `ignore_road_borders` option raises a configuration error. This check does not prohibit ignore flags in unconditional mode.
 
+### Vegetation pointclouds
+
 With `use_vegetation_pointcloud` enabled, the modifier reads contiguous little-endian PointCloud2
 records with float32 XYZ and uint8 `class_id`. It selects finite VEGETATION returns within the
-reference corridor and the configured ego-relative height window. The optional
-`vegetation_max_cloud_age_s` cutoff uses ROS time and defaults to zero (disabled).
+reference corridor and the configured ego-relative height window.
+
+`vegetation_max_cloud_age_s` defaults to zero (age filtering disabled). A positive limit
+rejects unstamped clouds, clouds older than the limit in ROS time, and clouds more than
+100 ms in the future. Negative seconds and nanoseconds outside the range 0–999,999,999
+always produce an `invalid_timestamp` diagnostic.
 `vegetation_tf_timeout_s` defaults to 0.1 s and accepts zero for a nonblocking transform lookup.
-Missing, stale, unsupported or untransformable clouds supply no points that cycle.
+Missing or rejected clouds supply no points that cycle. Other collision checks still run.
 Check the `vegetation/` diagnostics for status, age, raw and filtered counts and processing time.
-See [vegetation scenarios](SCENARIOS.md#vegetation-pointclouds) for activation and clearance checks.
+
+The [input collision gate tests](test/test_input_collision_gate.cpp) cover activation between
+trajectory points and beyond the dynamic prediction horizon. The [clearance tests](test/test_distance_map.cpp)
+cover the [vegetation barrier](MPPI_COSTS.md#95-vegetation-barrier) and hard footprint checks.
 
 ### Object prediction
 

@@ -612,18 +612,22 @@ ProcessingResult TrajectoryMppiOptimizer::process(
       const auto start = std::chrono::steady_clock::now();
       const auto & cloud = *data.obstacle_pointcloud;
       stats.raw = static_cast<std::size_t>(cloud.width) * cloud.height;
-      const auto & stamp = cloud.header.stamp;
-      const bool unstamped = stamp.sec == 0 && stamp.nanosec == 0;
-      stats.age_ms = 0.0;
-      if (!unstamped) {
-        const auto age = now() - rclcpp::Time(stamp, get_clock()->get_clock_type());
-        stats.age_ms = age.nanoseconds() * 1e-6;
-      }
-      if (
-        params_.vegetation_max_cloud_age_s > 0 &&
-        (unstamped || stats.age_ms > 1000 * params_.vegetation_max_cloud_age_s)) {
+      using TimeStatus = detail::VegetationCloudTime::Status;
+      const auto timing = detail::checkVegetationCloudTime(
+        cloud.header.stamp, now(), params_.vegetation_max_cloud_age_s);
+      stats.age_ms = timing.age_ms;
+      if (timing.status == TimeStatus::invalid) {
+        stats.status = "invalid_timestamp";
+        RCLCPP_WARN_THROTTLE(
+          get_logger(), *get_clock(), 5000, "MPPI vegetation cloud has an invalid timestamp");
+      } else if (timing.status == TimeStatus::future) {
+        stats.status = "future";
+        RCLCPP_WARN_THROTTLE(
+          get_logger(), *get_clock(), 5000, "MPPI vegetation cloud is %.1f ms in the future",
+          -stats.age_ms);
+      } else if (timing.status == TimeStatus::unstamped || timing.status == TimeStatus::stale) {
         stats.status = "stale";
-        if (unstamped) {
+        if (timing.status == TimeStatus::unstamped) {
           RCLCPP_WARN_THROTTLE(
             get_logger(), *get_clock(), 5000, "MPPI vegetation cloud has no timestamp");
         } else {
