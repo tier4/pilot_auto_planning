@@ -68,6 +68,10 @@
   ],
   "overrides": [
     {
+      "filename": "universe/autoware_ml_planner/scripts/generate_solver.py",
+      "words": ["expl", "idxbu", "idxbx", "idxsh", "xdot", "yref"]
+    },
+    {
       "filename": "universe/autoware_mppi_optimizer/**",
       "words": [
         "circumradius",
