@@ -267,3 +267,4 @@
       inference_mode:
         enable: false
         stop_line_search_distance: 5.0     # [m]
+        obstacle_search_distance: 10.0     # [m]
