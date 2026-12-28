@@ -696,6 +696,19 @@ trajectory_modifier_params:
       read_only: false
       validation:
         bounds<>: [-10.0, 0.0]
+    inference_mode:
+      enable:
+        type: bool
+        default_value: false
+        description: Publish the inferred stop reason in the detail of STOP planning factors
+        read_only: false
+      stop_line_search_distance:
+        type: double
+        default_value: 5.0
+        description: Distance ahead of and behind the vehicle front at the stop to search for a map stop line [m]
+        read_only: false
+        validation:
+          bounds<>: [0.0, 50.0]
   use_akima_spline_interpolation:
     type: bool
     default_value: false

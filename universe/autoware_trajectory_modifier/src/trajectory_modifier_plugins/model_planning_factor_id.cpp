@@ -14,9 +14,12 @@
 
 #include "autoware/trajectory_modifier/trajectory_modifier_plugins/model_planning_factor_id.hpp"
 
+#include <autoware_utils_geometry/geometry.hpp>
+
 #include <autoware_internal_planning_msgs/msg/safety_factor_array.hpp>
 
 #include <memory>
+#include <string>
 
 namespace autoware::trajectory_modifier::plugin
 {
@@ -41,7 +44,24 @@ void ModelPlanningFactorID::update_params(const TrajectoryModifierParams & param
   apply_params(params);
 }
 
-void ModelPlanningFactorID::add_detected_factors(const TrajectoryPoints & traj_points)
+std::string ModelPlanningFactorID::infer_stop_reason(
+  const geometry_msgs::msg::Pose & stop_pose, const TrajectoryModifierData & input) const
+{
+  if (!params_.inference_mode.enable) {
+    return "";
+  }
+  if (!input.lanelet_map) {
+    return "unknown";
+  }
+  const auto front_pose = autoware_utils_geometry::calc_offset_pose(
+    stop_pose, context_->vehicle_info.max_longitudinal_offset_m, 0.0, 0.0);
+  const auto reason = utils::find_stop_line_reason(
+    *input.lanelet_map, front_pose, params_.inference_mode.stop_line_search_distance);
+  return reason.value_or("unknown");
+}
+
+void ModelPlanningFactorID::add_detected_factors(
+  const TrajectoryPoints & traj_points, const TrajectoryModifierData & input)
 {
   const auto result = utils::detect_planning_factors(traj_points, detection_config_);
 
@@ -49,7 +69,8 @@ void ModelPlanningFactorID::add_detected_factors(const TrajectoryPoints & traj_p
     const auto & stop = *result.stop;
     planning_factor_interface_->add(
       traj_points, stop.ego_pose, stop.stop_pose, PlanningFactor::STOP,
-      autoware_internal_planning_msgs::msg::SafetyFactorArray{});
+      autoware_internal_planning_msgs::msg::SafetyFactorArray{}, true, 0.0, 0.0,
+      infer_stop_reason(stop.stop_pose, input));
   }
 
   if (params_.enable_slowdown && result.slowdown) {
@@ -62,12 +83,14 @@ void ModelPlanningFactorID::add_detected_factors(const TrajectoryPoints & traj_p
 }
 
 ProcessingResult ModelPlanningFactorID::process(
-  TrajectoryPoints & traj_points, [[maybe_unused]] TrajectoryModifierData & input)
+  TrajectoryPoints & traj_points, TrajectoryModifierData & input)
 {
+  autoware_utils_debug::ScopedTimeTrack st("ModelPlanningFactorID::process", *get_time_keeper());
+
   if (!enabled_ || (!params_.enable_stop && !params_.enable_slowdown) || traj_points.empty()) {
     return ProcessingResult::Unchanged;
   }
-  add_detected_factors(traj_points);
+  add_detected_factors(traj_points, input);
   return ProcessingResult::Unchanged;
 }
 
