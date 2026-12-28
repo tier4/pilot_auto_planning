@@ -851,17 +851,22 @@ void ObjectFilter::filter_by_target_area(
     if (std::any_of(intervals.begin(), intervals.end(), leaves_longitudinally)) return false;
 
     const auto combined = trajectory_time_overlap::combine_time_overlap_intervals(intervals, 0.0);
-    if (combined.empty()) return false;
+    // if no intervals, check if first future pose is out of trajectory shape
+    if (combined.empty()) {
+      auto pose = overlap_path.at(1);
+      const auto object_polygon = get_object_polygon(pose, object.shape, safety_buffer_);
+      const auto result = query_overlapping_footprint(
+        trajectory_shape, object_polygon, lat_margin, traj_low_velocity_th_);
+      return !result.has_value();
+    }
     const auto reach_span = lateral_exit_far_reach_time_ - lateral_exit_near_reach_time_;
     return std::all_of(combined.begin(), combined.end(), [&](const auto & interval) {
       const double ratio =
         reach_span > 1e-6
-          ? std::clamp(
-              (interval.ego.from - lateral_exit_near_reach_time_) / reach_span, 0.0, 1.0)
+          ? std::clamp((interval.ego.from - lateral_exit_near_reach_time_) / reach_span, 0.0, 1.0)
           : 0.0;
       const double margin =
-        lateral_exit_near_margin_ +
-        ratio * (lateral_exit_far_margin_ - lateral_exit_near_margin_);
+        lateral_exit_near_margin_ + ratio * (lateral_exit_far_margin_ - lateral_exit_near_margin_);
       return interval.exited && interval.object.to + margin < interval.ego.from;
     });
   };
