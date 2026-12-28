@@ -289,7 +289,10 @@ Place it immediately after `TrajectoryTimeSequenceRawOptimizer` and before `Exte
 
 Disable the learning-based planner node's own `planning_factor.enable_stop` in launch to avoid two publishers on the same topic.
 
-`detail` is empty by default, so RViz shows only `diffusion_planner`. When `inference_mode.enable` is `true`, STOP factors carry the inferred stop reason in `detail`, so RViz shows e.g. `diffusion_planner (traffic_light)`: the subtypes of the regulatory elements referring to a map stop line within `inference_mode.stop_line_search_distance` ahead of or behind the vehicle front at the stop, `stop_line` if none refers to it, or `unknown` if no stop line is found. The reason is a heuristic guess, not the planner's actual intent.
+`detail` is empty by default, so RViz shows only `diffusion_planner`. When `inference_mode.enable` is `true`, STOP factors carry the inferred stop reason in `detail`, so RViz shows e.g. `diffusion_planner (traffic_light)`. The reason is a heuristic guess, not the planner's actual intent. It lists everything found near the vehicle front at the stop, or `unknown` if nothing is found:
+
+- Subtypes of the regulatory elements referring to a map stop line within `inference_mode.stop_line_search_distance` ahead or behind, or `stop_line` if none refers to it.
+- `obstacle` if an object is within `inference_mode.obstacle_search_distance` ahead and overlaps the vehicle width.
 
 | Parameter                                                           | Default | Description                                             |
 | ------------------------------------------------------------------- | ------- | ------------------------------------------------------- |
@@ -301,6 +304,7 @@ Disable the learning-based planner node's own `planning_factor.enable_stop` in l
 | `model_planning_factor_id.slowdown_accel_threshold`                 | `-0.3`  | Slowdown detection acceleration [m/s²].                 |
 | `model_planning_factor_id.inference_mode.enable`                    | `false` | Publish the inferred stop reason in `detail`.           |
 | `model_planning_factor_id.inference_mode.stop_line_search_distance` | `5.0`   | Stop line search distance around the stop [m].          |
+| `model_planning_factor_id.inference_mode.obstacle_search_distance`  | `10.0`  | Object search distance ahead of the stop [m].           |
 
 ##### Stop Point Fixer
 

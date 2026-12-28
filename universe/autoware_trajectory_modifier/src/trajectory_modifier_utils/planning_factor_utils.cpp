@@ -15,6 +15,7 @@
 #include "autoware/trajectory_modifier/trajectory_modifier_utils/planning_factor_utils.hpp"
 
 #include <autoware_utils_geometry/boost_geometry.hpp>
+#include <autoware_utils_geometry/boost_polygon_utils.hpp>
 #include <autoware_utils_geometry/geometry.hpp>
 #include <rclcpp/duration.hpp>
 
@@ -23,6 +24,7 @@
 #include <lanelet2_core/Attribute.h>
 #include <lanelet2_core/LaneletMap.h>
 
+#include <algorithm>
 #include <set>
 #include <string>
 #include <vector>
@@ -156,6 +158,18 @@ std::optional<std::string> find_stop_line_reason(
     reason += (reason.empty() ? "" : ", ") + subtype;
   }
   return reason;
+}
+
+bool is_object_ahead(
+  const autoware_perception_msgs::msg::PredictedObjects & objects,
+  const geometry_msgs::msg::Pose & front_pose, const double width, const double search_distance)
+{
+  const auto search_area =
+    autoware_utils_geometry::to_footprint(front_pose, search_distance, 0.0, width);
+  return std::any_of(objects.objects.begin(), objects.objects.end(), [&](const auto & object) {
+    return boost::geometry::intersects(
+      search_area, autoware_utils_geometry::to_polygon2d_safe(object));
+  });
 }
 
 }  // namespace autoware::trajectory_modifier::utils

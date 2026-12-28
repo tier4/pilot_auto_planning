@@ -689,6 +689,13 @@ trajectory_modifier_params:
         read_only: false
         validation:
           bounds<>: [0.0, 50.0]
+      obstacle_search_distance:
+        type: double
+        default_value: 10.0
+        description: Distance ahead of the vehicle front at the stop to search for an object [m]
+        read_only: false
+        validation:
+          bounds<>: [0.0, 50.0]
   use_akima_spline_interpolation:
     type: bool
     default_value: false

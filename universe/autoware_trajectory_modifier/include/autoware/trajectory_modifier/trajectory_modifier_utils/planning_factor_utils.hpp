@@ -15,6 +15,7 @@
 #ifndef AUTOWARE__TRAJECTORY_MODIFIER__TRAJECTORY_MODIFIER_UTILS__PLANNING_FACTOR_UTILS_HPP_
 #define AUTOWARE__TRAJECTORY_MODIFIER__TRAJECTORY_MODIFIER_UTILS__PLANNING_FACTOR_UTILS_HPP_
 
+#include <autoware_perception_msgs/msg/predicted_objects.hpp>
 #include <autoware_planning_msgs/msg/trajectory_point.hpp>
 #include <geometry_msgs/msg/pose.hpp>
 
@@ -83,6 +84,14 @@ PlanningFactorDetectionResult detect_planning_factors(
 std::optional<std::string> find_stop_line_reason(
   const lanelet::LaneletMap & lanelet_map, const geometry_msgs::msg::Pose & front_pose,
   double search_distance);
+
+/**
+ * @brief Check whether any object overlaps the area of @p width that extends @p search_distance
+ * ahead of @p front_pose.
+ */
+bool is_object_ahead(
+  const autoware_perception_msgs::msg::PredictedObjects & objects,
+  const geometry_msgs::msg::Pose & front_pose, double width, double search_distance);
 
 }  // namespace autoware::trajectory_modifier::utils
 
