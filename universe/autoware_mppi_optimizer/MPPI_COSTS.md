@@ -384,9 +384,9 @@ On the GPU, road/drivable distances use a 1024 x 1024, 0.15 m 2D texture and obs
 a 512 x 512 x H, 0.30 m 3D texture. Hardware interpolation smooths the sampled field. Samples
 outside a texture grid fall back to exact segment/OBB geometry, rather than using clamped texture
 coordinates. CPU breakdowns use analytic geometry, so texture-resolution differences are expected.
-Vegetation has a distinct CPU/GPU approximation and out-of-grid policy, described in section 9.5.
-The obstacle texture includes stationary and moving hypotheses; the 2D field contains road borders,
-drivable boundaries, and vegetation. Obstacle rollout queries select a layer center rather than
+Vegetation uses a point index described in section 9.5.
+The obstacle texture includes stationary and moving hypotheses. The 2D field contains road borders
+and drivable boundaries. Obstacle rollout queries select a layer center rather than
 interpolating across time.
 
 ### 9.1 Obstacle barrier
@@ -511,11 +511,11 @@ is included in the `obstacle` breakdown field, using
 `W_vegetation = crash_contact_penalty / max(vegetation_safe_margin, 1e-3)^2` and activation margin
 `vegetation_collision_margin + vegetation_safe_margin`.
 
-CPU clearance is signed point-to-ego-OBB distance. GPU soft clearance uses the four-circle
-approximation against a rasterized distance field, subtracts `2.5 × grid_resolution` conservatively,
-and returns `-1000 m` outside the grid. Thus vegetation CPU/GPU soft costs need not match exactly.
-Hard eligibility instead confirms screened contact against original points in the inflated ego
-footprint; texture/circle contact alone does not exclude a rollout. `ignore_obstacles` removes
+CPU and GPU share a bounding volume hierarchy over local vegetation points. The closest
+signed Euclidean distance to the ego rectangle determines a single quadratic barrier,
+so repeated returns do not multiply the cost. Beyond the activation margin the cost is zero.
+Independently, any point inside the rectangle expanded on both axes by the collision
+margin makes a rollout ineligible, including at the corners. `ignore_obstacles` removes
 vegetation as well as object hypotheses. See [DistanceMapTexture.md](DistanceMapTexture.md).
 
 ## 10. Terminal composition
