@@ -50,14 +50,23 @@ std::string ModelPlanningFactorID::infer_stop_reason(
   if (!params_.inference_mode.enable) {
     return "";
   }
-  if (!input.lanelet_map) {
-    return "unknown";
-  }
   const auto front_pose = autoware_utils_geometry::calc_offset_pose(
     stop_pose, context_->vehicle_info.max_longitudinal_offset_m, 0.0, 0.0);
-  const auto reason = utils::find_stop_line_reason(
-    *input.lanelet_map, front_pose, params_.inference_mode.stop_line_search_distance);
-  return reason.value_or("unknown");
+
+  std::string reason;
+  if (input.lanelet_map) {
+    const auto stop_line_reason = utils::find_stop_line_reason(
+      *input.lanelet_map, front_pose, params_.inference_mode.stop_line_search_distance);
+    reason = stop_line_reason.value_or("");
+  }
+  if (
+    input.predicted_objects &&
+    utils::is_object_ahead(
+      *input.predicted_objects, front_pose, context_->vehicle_info.vehicle_width_m,
+      params_.inference_mode.obstacle_search_distance)) {
+    reason += reason.empty() ? "obstacle" : ", obstacle";
+  }
+  return reason.empty() ? "unknown" : reason;
 }
 
 void ModelPlanningFactorID::add_detected_factors(
