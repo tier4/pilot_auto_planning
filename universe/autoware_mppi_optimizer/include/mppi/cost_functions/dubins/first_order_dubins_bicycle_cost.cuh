@@ -459,7 +459,7 @@ public:
   /** Host diagnostic: successful cache-build launches over this object's lifetime. */
   std::uint64_t obstacleAxesBuildCount() const { return obstacle_axes_build_count_; }
 
-  /** Local-frame vegetation points; indexed for exact collision and barrier queries. */
+  /** Index local points for host queries immediately and publish to the GPU with the runtime data. */
   void setVegetationPoints(const std::vector<autoware::mppi_optimizer::VegetationPoint> & points);
 
   void setRoadBorderSegments(const std::vector<autoware::mppi_optimizer::Segment> & segments);
@@ -692,7 +692,7 @@ private:
     bool obstacle_geometry_changed, bool road_border_geometry_changed,
     bool drivable_area_geometry_changed);
   __host__ void distanceMapStateToDevice();
-  __host__ void uploadVegetationCollisionPoints();
+  __host__ void uploadVegetationIndex();
   __host__ void releaseDistanceMapResources();
   __host__ void ensureObstacleCostmapResources();
   __host__ void ensureStaticCostmapResources();
@@ -701,6 +701,7 @@ private:
   bool preferred_lane_center_texture_enabled_ = true;
   bool data_update_active_ = false;
   bool runtime_data_dirty_ = false;
+  bool vegetation_index_dirty_ = false;
   bool obstacle_axes_dirty_ = true;
   std::uint64_t obstacle_axes_build_count_ = 0;
   bool distance_map_refresh_pending_ = false;

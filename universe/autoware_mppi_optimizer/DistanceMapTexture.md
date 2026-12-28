@@ -44,8 +44,10 @@ A new planning timestamp alone is not a map-rebuild condition. The optional cent
 segment maps have separate dirty/validity state. Reference/corridor changes also update cached
 projection deltas and group bounds.
 
-Updating vegetation replaces the point index independently of the texture dirty flags.
-An empty point set clears the device view and retains staging capacity for reuse.
+Updating vegetation rebuilds the host index immediately. During a batched update the GPU
+keeps the previous index until `commitDataUpdate()` uploads the final index and then the
+runtime snapshot that references it. An empty point set clears the device view at the
+same point and retains staging capacity for reuse. Vegetation changes leave textures intact.
 
 ## Generation and upload ordering
 

@@ -395,8 +395,11 @@ FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>:
   if (new_device_object) {
     obstacle_axes_dirty_ = true;
     refreshObstacleAxes();
+    if (!vegetation_nodes_.empty()) {
+      vegetation_index_dirty_ = true;
+      dataToDevice();
+    }
   }
-  if (!vegetation_nodes_.empty()) uploadVegetationCollisionPoints();
   if (!data_update_active_) refreshPreferredLaneCenterTexture();
 }
 
@@ -544,6 +547,12 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
   if (runtime_data_.size() == 0) {
     runtime_data_.resize(1);
     runtime_data_.data()[0] = runtime_data_device_;
+  }
+  // Reusing or growing the index allocation invalidates the previous device snapshot.
+  // Wait until this snapshot is ready to publish before touching that allocation.
+  if (vegetation_index_dirty_) {
+    uploadVegetationIndex();
+    vegetation_index_dirty_ = false;
   }
   {
     mppi::instrumentation::ScopedNvtxRange range(
@@ -911,7 +920,8 @@ void FirstOrderDubinsBicycleCostImpl<CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAM
 {
   if (points.empty() && vegetation_nodes_.empty()) return;
   vegetation_nodes_ = mppi::vegetation::build(points);
-  uploadVegetationCollisionPoints();
+  vegetation_index_dirty_ = true;
+  dataToDevice();
 }
 
 template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>

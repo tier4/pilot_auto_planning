@@ -808,18 +808,12 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
 
 template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>
 __host__ void FirstOrderDubinsBicycleCostImpl<
-  CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::uploadVegetationCollisionPoints()
+  CLASS_T, NUM_TIMESTEPS, PARAMS_T, DYN_PARAMS_T>::uploadVegetationIndex()
 {
   auto & data = this->runtimeData();
-  if (!this->GPUMemStatus_) {
-    data.vegetation_index_ = nullptr;
-    data.vegetation_node_count_ = 0;
-    return;
-  }
   if (vegetation_nodes_.empty()) {
     data.vegetation_index_ = nullptr;
     data.vegetation_node_count_ = 0;
-    this->dataToDevice();
     return;
   }
   if (vegetation_collision_upload_done_ != nullptr) {
@@ -850,7 +844,6 @@ __host__ void FirstOrderDubinsBicycleCostImpl<
   HANDLE_ERROR(cudaEventRecord(vegetation_collision_upload_done_, this->stream_));
   data.vegetation_index_ = vegetation_collision_device_;
   data.vegetation_node_count_ = static_cast<int>(vegetation_nodes_.size());
-  this->dataToDevice();
 }
 
 template <class CLASS_T, int NUM_TIMESTEPS, class PARAMS_T, class DYN_PARAMS_T>

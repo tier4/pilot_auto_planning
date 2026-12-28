@@ -1099,6 +1099,52 @@ TEST_F(DistanceMapGpuTest, VegetationSurvivesStaticMapUpdatesAndClearsBetweenCyc
   EXPECT_FALSE(sampleVegetationCollision(*cost_, 5.0F, 0.0F, stream()));
 }
 
+TEST_F(DistanceMapGpuTest, VegetationChangesReachDeviceOnlyAtCommit)
+{
+  const auto collision = [&] { return sampleVegetationCollision(*cost_, 0.0F, 0.0F, stream()); };
+  cost_->setVegetationPoints({{10.0, 10.0}});
+  ASSERT_FALSE(collision());
+
+  // Reuse the existing allocation. The host may query the staged geometry immediately.
+  cost_->beginDataUpdate();
+  cost_->setVegetationPoints({{0.0, 0.0}});
+  EXPECT_TRUE(cost_->egoIntersectsVegetation(0.0F, 0.0F, 0.0F));
+  ASSERT_FALSE(collision());
+  cost_->commitDataUpdate();
+  ASSERT_TRUE(collision());
+
+  // Growth must keep the old device allocation alive through the end of staging.
+  cost_->beginDataUpdate();
+  cost_->setVegetationPoints({{10.0, 10.0}, {20.0, 20.0}});
+  EXPECT_TRUE(collision());
+  cost_->commitDataUpdate();
+  ASSERT_FALSE(collision());
+
+  cost_->beginDataUpdate();
+  cost_->setVegetationPoints({});
+  cost_->setVegetationPoints({{0.0, 0.0}});
+  EXPECT_FALSE(collision());
+  cost_->commitDataUpdate();
+  ASSERT_TRUE(collision());
+
+  cost_->beginDataUpdate();
+  cost_->setVegetationPoints({});
+  EXPECT_TRUE(collision());
+  cost_->commitDataUpdate();
+  EXPECT_FALSE(collision());
+}
+
+TEST_F(DistanceMapGpuTest, VegetationSurvivesDeviceReinitialization)
+{
+  cost_->freeCudaMem();
+  cost_->setVegetationPoints({{0.0, 0.0}});
+  cost_->GPUSetup();
+  ASSERT_TRUE(sampleVegetationCollision(*cost_, 0.0F, 0.0F, stream()));
+  cost_->freeCudaMem();
+  cost_->GPUSetup();
+  EXPECT_TRUE(sampleVegetationCollision(*cost_, 0.0F, 0.0F, stream()));
+}
+
 TEST_F(DistanceMapGpuTest, VegetationRolloutSafetyMatchesExactFootprintNearClearance)
 {
   auto params = cost_->getParams();
