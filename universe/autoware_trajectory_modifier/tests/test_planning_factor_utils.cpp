@@ -27,6 +27,9 @@
 namespace autoware::trajectory_modifier::utils::test
 {
 
+using autoware_perception_msgs::msg::PredictedObject;
+using autoware_perception_msgs::msg::PredictedObjects;
+using autoware_perception_msgs::msg::Shape;
 using autoware_planning_msgs::msg::TrajectoryPoint;
 
 namespace
@@ -283,6 +286,67 @@ TEST_F(StopLineReasonTest, JoinsMultipleSubtypes)
   EXPECT_EQ(
     find_stop_line_reason(map_, make_pose(stop_line_x - 2.0, 0.0), search_distance),
     "crosswalk, traffic_light");
+}
+
+class ObjectAheadTest : public ::testing::Test
+{
+protected:
+  static constexpr double width = 2.0;
+  static constexpr double search_distance = 10.0;
+
+  // 4 m x 2 m box centered at (x, y)
+  static PredictedObjects make_object(const double x, const double y)
+  {
+    PredictedObject object;
+    object.kinematics.initial_pose_with_covariance.pose.position.x = x;
+    object.kinematics.initial_pose_with_covariance.pose.position.y = y;
+    object.shape.type = Shape::BOUNDING_BOX;
+    object.shape.dimensions.x = 4.0;
+    object.shape.dimensions.y = 2.0;
+    PredictedObjects objects;
+    objects.objects.push_back(object);
+    return objects;
+  }
+
+  geometry_msgs::msg::Pose front_pose_;
+};
+
+TEST_F(ObjectAheadTest, ObjectWithinDistance)
+{
+  EXPECT_TRUE(is_object_ahead(make_object(11.0, 0.0), front_pose_, width, search_distance));
+}
+
+TEST_F(ObjectAheadTest, ObjectBeyondDistance)
+{
+  EXPECT_FALSE(is_object_ahead(make_object(13.0, 0.0), front_pose_, width, search_distance));
+}
+
+TEST_F(ObjectAheadTest, ObjectBehind)
+{
+  EXPECT_FALSE(is_object_ahead(make_object(-3.0, 0.0), front_pose_, width, search_distance));
+}
+
+TEST_F(ObjectAheadTest, ObjectPartlyInWidth)
+{
+  EXPECT_TRUE(is_object_ahead(make_object(5.0, 1.5), front_pose_, width, search_distance));
+}
+
+TEST_F(ObjectAheadTest, ObjectOfAnotherLane)
+{
+  EXPECT_FALSE(is_object_ahead(make_object(5.0, 3.0), front_pose_, width, search_distance));
+}
+
+TEST_F(ObjectAheadTest, SearchFollowsHeading)
+{
+  const auto objects = make_object(0.0, 5.0);
+  EXPECT_FALSE(is_object_ahead(objects, front_pose_, width, search_distance));
+  front_pose_.orientation = autoware_utils_geometry::create_quaternion_from_yaw(M_PI_2);
+  EXPECT_TRUE(is_object_ahead(objects, front_pose_, width, search_distance));
+}
+
+TEST_F(ObjectAheadTest, NoObjects)
+{
+  EXPECT_FALSE(is_object_ahead(PredictedObjects{}, front_pose_, width, search_distance));
 }
 
 }  // namespace autoware::trajectory_modifier::utils::test

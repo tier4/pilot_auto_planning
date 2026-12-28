@@ -35,6 +35,9 @@ using autoware::trajectory_modifier::plugin::ProcessingResult;
 using autoware::trajectory_modifier::plugin::TrajectoryPoints;
 using autoware_internal_planning_msgs::msg::PlanningFactor;
 using autoware_internal_planning_msgs::msg::PlanningFactorArray;
+using autoware_perception_msgs::msg::PredictedObject;
+using autoware_perception_msgs::msg::PredictedObjects;
+using autoware_perception_msgs::msg::Shape;
 using autoware_planning_msgs::msg::TrajectoryPoint;
 
 TrajectoryPoint make_point(
@@ -84,6 +87,19 @@ std::shared_ptr<lanelet::LaneletMap> make_map_with_stop_line(
   return map;
 }
 
+// 4 m x 2 m box whose rear face is at x
+PredictedObjects::ConstSharedPtr make_object_at(const double x)
+{
+  PredictedObject object;
+  object.kinematics.initial_pose_with_covariance.pose.position.x = x + 2.0;
+  object.shape.type = Shape::BOUNDING_BOX;
+  object.shape.dimensions.x = 4.0;
+  object.shape.dimensions.y = 2.0;
+  auto objects = std::make_shared<PredictedObjects>();
+  objects->objects.push_back(object);
+  return objects;
+}
+
 }  // namespace
 
 class ModelPlanningFactorIDIntegrationTest : public ::testing::Test
@@ -110,6 +126,7 @@ protected:
     params_.model_planning_factor_id.slowdown_accel_threshold = -0.3;
     params_.model_planning_factor_id.inference_mode.enable = true;
     params_.model_planning_factor_id.inference_mode.stop_line_search_distance = 5.0;
+    params_.model_planning_factor_id.inference_mode.obstacle_search_distance = 10.0;
 
     context_ = std::make_shared<TrajectoryModifierContext>(node_.get());
     plugin_ = std::make_unique<ModelPlanningFactorID>();
@@ -125,19 +142,36 @@ protected:
     node_.reset();
   }
 
-  std::string stop_reason_with_stop_line_at(
-    const double offset_from_front, const std::string & reg_elem_subtype = "")
+  double front_x_at_stop() const
   {
     constexpr double stop_x = 3.0;
-    const double front_x = stop_x + context_->vehicle_info.max_longitudinal_offset_m;
+    return stop_x + context_->vehicle_info.max_longitudinal_offset_m;
+  }
+
+  std::string stop_reason(TrajectoryModifierData data)
+  {
     auto trajectory = make_stop_trajectory();
-    TrajectoryModifierData data;
-    data.lanelet_map = make_map_with_stop_line(front_x + offset_from_front, reg_elem_subtype);
     plugin_->process(trajectory, data);
 
     const auto factors = plugin_->get_planning_factors();
     EXPECT_EQ(factors.size(), 1u);
     return factors.empty() ? "" : factors.front().detail;
+  }
+
+  std::string stop_reason_with_stop_line_at(
+    const double offset_from_front, const std::string & reg_elem_subtype = "")
+  {
+    TrajectoryModifierData data;
+    data.lanelet_map =
+      make_map_with_stop_line(front_x_at_stop() + offset_from_front, reg_elem_subtype);
+    return stop_reason(data);
+  }
+
+  std::string stop_reason_with_object_at(const double offset_from_front)
+  {
+    TrajectoryModifierData data;
+    data.predicted_objects = make_object_at(front_x_at_stop() + offset_from_front);
+    return stop_reason(data);
   }
 
   std::shared_ptr<rclcpp::Node> node_;
@@ -206,6 +240,26 @@ TEST_F(ModelPlanningFactorIDIntegrationTest, LabelsStopFarFromStopLineAsUnknown)
   const double search_distance =
     params_.model_planning_factor_id.inference_mode.stop_line_search_distance;
   EXPECT_EQ(stop_reason_with_stop_line_at(search_distance + 1.0), "unknown");
+}
+
+TEST_F(ModelPlanningFactorIDIntegrationTest, LabelsStopBehindObject)
+{
+  EXPECT_EQ(stop_reason_with_object_at(6.0), "obstacle");
+}
+
+TEST_F(ModelPlanningFactorIDIntegrationTest, LabelsStopFarFromObjectAsUnknown)
+{
+  const double search_distance =
+    params_.model_planning_factor_id.inference_mode.obstacle_search_distance;
+  EXPECT_EQ(stop_reason_with_object_at(search_distance + 1.0), "unknown");
+}
+
+TEST_F(ModelPlanningFactorIDIntegrationTest, LabelsStopWithStopLineAndObject)
+{
+  TrajectoryModifierData data;
+  data.lanelet_map = make_map_with_stop_line(front_x_at_stop() + 2.0, "crosswalk");
+  data.predicted_objects = make_object_at(front_x_at_stop() + 6.0);
+  EXPECT_EQ(stop_reason(data), "crosswalk, obstacle");
 }
 
 TEST_F(ModelPlanningFactorIDIntegrationTest, InferenceModeDisabledLeavesDetailEmpty)
