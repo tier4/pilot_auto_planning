@@ -85,6 +85,8 @@ void ModelPlanningFactorID::add_detected_factors(
 ProcessingResult ModelPlanningFactorID::process(
   TrajectoryPoints & traj_points, TrajectoryModifierData & input)
 {
+  autoware_utils_debug::ScopedTimeTrack st("ModelPlanningFactorID::process", *get_time_keeper());
+
   if (!enabled_ || (!params_.enable_stop && !params_.enable_slowdown) || traj_points.empty()) {
     return ProcessingResult::Unchanged;
   }
