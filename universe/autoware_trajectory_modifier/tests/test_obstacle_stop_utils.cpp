@@ -65,6 +65,7 @@ TrajectoryShape create_shape(
 {
   TrajectoryShape shape;
   shape.detection_traj = trajectory;
+  shape.full_trajectory = trajectory;
   shape.trajectory_length = trajectory_length;
   shape.forward_traj_length = trajectory_length - ego_arc_length;
   shape.ego_front_offset = ego_front_offset;

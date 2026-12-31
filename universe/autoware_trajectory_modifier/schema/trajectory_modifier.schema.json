@@ -467,6 +467,38 @@
                   "minimum": 0.0,
                   "maximum": 100.0
                 },
+                "lateral_exit": {
+                  "type": "object",
+                  "description": "Reach-time ramp for the lateral-exit time margin used by obstacle stop",
+                  "properties": {
+                    "near_margin": {
+                      "type": "number",
+                      "description": "Time margin [s] required for a lateral exit when ego reach time is at or below near_reach_time",
+                      "default": 0.5,
+                      "minimum": 0
+                    },
+                    "far_margin": {
+                      "type": "number",
+                      "description": "Time margin [s] required for a lateral exit when ego reach time is at or above far_reach_time",
+                      "default": 0.2,
+                      "minimum": 0
+                    },
+                    "near_reach_time": {
+                      "type": "number",
+                      "description": "Ego reach time [s] at or below which near_margin is used",
+                      "default": 2.0,
+                      "minimum": 0
+                    },
+                    "far_reach_time": {
+                      "type": "number",
+                      "description": "Ego reach time [s] at or above which far_margin is used",
+                      "default": 5.0,
+                      "minimum": 0
+                    }
+                  },
+                  "required": [],
+                  "additionalProperties": false
+                },
                 "lateral_margin": {
                   "type": "object",
                   "description": "Lateral margin on top of ego width from trajectory, per object or pointcloud class [m]",

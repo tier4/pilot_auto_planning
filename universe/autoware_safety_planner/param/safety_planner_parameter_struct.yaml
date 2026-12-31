@@ -445,6 +445,35 @@ safety_planner:
         default_value: 0.1
         read_only: true
         description: the shape of an object is expanded by this much [m]
+      lateral_exit:
+        near_margin:
+          type: double
+          default_value: 0.5
+          read_only: true
+          description: Time margin [s] required for a lateral exit when ego reach time is at or below near_reach_time
+          validation:
+            bounds<>: [0.0, 10.0]
+        far_margin:
+          type: double
+          default_value: 0.2
+          read_only: true
+          description: Time margin [s] required for a lateral exit when ego reach time is at or above far_reach_time
+          validation:
+            bounds<>: [0.0, 10.0]
+        near_reach_time:
+          type: double
+          default_value: 2.0
+          read_only: true
+          description: Ego reach time [s] at or below which near_margin is used
+          validation:
+            bounds<>: [0.0, 30.0]
+        far_reach_time:
+          type: double
+          default_value: 5.0
+          read_only: true
+          description: Ego reach time [s] at or above which far_margin is used
+          validation:
+            bounds<>: [0.0, 30.0]
       lateral_margin: &base_lateral_margin
         base:
           &default_margin {

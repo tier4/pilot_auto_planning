@@ -60,7 +60,8 @@ public:
       const auto & p = params_.objects;
       object_filter_->set_params(
         p.target_objects.bbox, p.target_objects.polygon, p.stopped_velocity_th, p.safety_buffer,
-        p.low_velocity_th);
+        p.low_velocity_th, p.lateral_exit.near_margin, p.lateral_exit.far_margin,
+        p.lateral_exit.near_reach_time, p.lateral_exit.far_reach_time);
       pointcloud_filter_->set_params(p.target_objects.pointcloud);
     }
 
